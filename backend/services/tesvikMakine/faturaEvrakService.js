@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const path = require('path');
 const mongoose = require('mongoose');
 const MachineProcess = require('../../models/MachineProcess');
-const { EVRAK_ALANLARI, EVRAK_BOYUTU, EVRAK_SAYISI } = require('../../constants/faturaEvrak');
+const { EVRAK_ALANLARI, EVRAK_BOYUTU, EVRAK_SAYISI, zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
 const mps = require('./machineProcessService');
 const resolver = require('./certificateResolver');
@@ -79,6 +79,68 @@ function istekIdDogrula(istekId) {
   }
 }
 
+async function evraklarlaKaydet({ listType, mevcutEvraklar = [], dosyalar = {}, kaydet, sonucuOku, evraklariAl }) {
+  const alanlar = EVRAK_ALANLARI[listType];
+  if (!alanlar || Object.keys(dosyalar).some((alan) => !Object.hasOwn(alanlar, alan))) {
+    throw hata('Bu liste için dosya alanları geçersiz.', 'FATURA_EVRAK_TURU', 400);
+  }
+  const ekler = Object.entries(alanlar).flatMap(([alan, ayar]) => (dosyalar[alan] || []).map((dosya) => faturaEvrakDosyasi(dosya, ayar)));
+  if (ekler.length > EVRAK_SAYISI) throw hata('Bir seferde en fazla 6 dosya yüklenebilir.', 'FATURA_EVRAK_ADEDI', 400);
+  zorunluEvraklariDogrula(listType, [...mevcutEvraklar, ...ekler]);
+  const dosyaOzetiDegeri = dosyaOzeti(ekler);
+  const evraklar = [];
+  let temizle = true;
+  try {
+    for (const { buffer, ...ek } of ekler) {
+      const depo = await faturaEvrakDeposu.kaydet({ buffer, mimeType: ek.mimeType });
+      evraklar.push({ ...ek, depo });
+    }
+    let sonuc;
+    try { sonuc = await kaydet(evraklar, dosyaOzetiDegeri); }
+    catch (error) {
+      let mevcut;
+      try { mevcut = await sonucuOku(); } catch (_) { temizle = false; throw error; }
+      if (!evraklar.length || !evraklar.every((ek) => evraklariAl(mevcut)?.some((e) => String(e._id) === String(ek._id)))) throw error;
+      sonuc = mevcut;
+    }
+    temizle = !evraklar.every((ek) => evraklariAl(sonuc)?.some((e) => String(e._id) === String(ek._id)));
+    return sonuc;
+  } finally {
+    if (temizle) await mps.faturaEvrakDepolariniSil(evraklar.map((e) => e.depo));
+  }
+}
+
+function kayitOzeti(girdi, dosyalarOzeti) {
+  const alanlar = ['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl', 'tutarParaBirimi', 'giren'];
+  const veri = Object.fromEntries(alanlar.filter((a) => Object.hasOwn(girdi, a)).map((a) => [a, girdi[a]]));
+  return crypto.createHash('sha256').update(JSON.stringify([veri, dosyalarOzeti])).digest('hex');
+}
+
+async function makineKaleminiKaydet({ proc, kalemId, girdi, kim, dosyalar, duzenle = false }) {
+  istekIdDogrula(girdi.istekId);
+  const id = kalemId || new mongoose.Types.ObjectId(girdi.istekId
+    ? crypto.createHash('sha256').update(`${proc._id}:${kim.kaynak || 'personel'}:${girdi.istekId}`).digest('hex').slice(0, 24) : undefined);
+  const mevcut = mps.faturaKalemleriniOku(proc).find((k) => String(k._id) === String(id));
+  if (duzenle && !mevcut) throw hata('Fatura kalemi bulunamadı.', 'FATURA_YOK', 404);
+  const evraklariAl = (p) => p?.faturalar?.find((k) => String(k._id) === String(id))?.evraklar;
+  const sonuc = await evraklarlaKaydet({
+    listType: proc.listType, mevcutEvraklar: mevcut?.evraklar, dosyalar,
+    kaydet: async (evraklar, dosyaImzasi) => {
+      if (!duzenle && !girdi.istekId) throw hata('Kayıt kimliği eksik. Formu yeniden açın.', 'BAD_REQUEST_ID', 400);
+      const istekOzeti = kayitOzeti({ ...girdi, giren: kim.girenAdi || kim.performedByLabel || kim.user?.adSoyad || '' }, dosyaImzasi);
+      const ekler = evraklar.map((e) => ({ ...e, ...(girdi.istekId && { istekId: girdi.istekId }), istekOzeti }));
+      const secenekler = { ...kim, kalemId: id, evraklar: ekler, zorunluEvrak: true, istekOzeti, istekId: girdi.istekId };
+      if (duzenle) await mps.faturaKalemiGuncelle(proc, id, girdi, secenekler);
+      else await mps.faturaKalemiEkle(proc, girdi, secenekler);
+      return proc;
+    },
+    sonucuOku: () => MachineProcess.findById(proc._id), evraklariAl
+  });
+  // Yanıtı kaybolan yazım yeniden okunmuş olabilir; çağıranların elindeki belge de güncel kalsın.
+  if (sonuc !== proc) proc.init(sonuc.toObject());
+  return { proc, kalemId: String(id) };
+}
+
 async function kalemeEvrakYukle({ baglamiYukle, ekleriKaydet, kaydiTekrarOku, istekId, dosyalar = {} }) {
   istekIdDogrula(istekId);
   let baglam = await baglamiYukle();
@@ -148,4 +210,4 @@ function evrakYukle({ baglamiYukle, kalemId, kaynak, istekId, dosyalar }) {
   });
 }
 
-module.exports = { evrakYukle, kalemeEvrakYukle, personelFaturaEvrakBaglami, istekIdDogrula };
+module.exports = { evrakYukle, kalemeEvrakYukle, evraklarlaKaydet, makineKaleminiKaydet, personelFaturaEvrakBaglami, istekIdDogrula };

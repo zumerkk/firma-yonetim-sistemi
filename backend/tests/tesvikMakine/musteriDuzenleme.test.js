@@ -11,6 +11,7 @@ const portal = require('../../services/musteriPortal/portalService');
 const harcama = require('../../services/tesvikMakine/harcamaService');
 const mps = require('../../services/tesvikMakine/machineProcessService');
 const router = require('../../routes/musteriPortal');
+const depo = require('../../services/tesvikMakine/faturaEvrakDeposu');
 
 jest.setTimeout(60_000);
 const app = express();
@@ -31,6 +32,15 @@ const ek = {
   depo: { provider: 'cloudinary', dosyaYolu: '12345678-1234-1234-1234-123456789012.pdf' },
   istekId: 'onceki-yukleme', istekOzeti: 'onceki-ozet'
 };
+const tamEvraklar = (listType = 'local') => (listType === 'import'
+  ? ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf']
+  : ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf']).map((tur) => ({
+  ...ek, _id: new mongoose.Types.ObjectId(), tur,
+  dosyaAdi: `${tur}.${tur === 'fatura_xml' ? 'xml' : 'pdf'}`,
+  mimeType: tur === 'fatura_xml' ? 'application/xml' : 'application/pdf'
+}));
+const pdf = Buffer.from('%PDF-1.4\nSentetik test\n%%EOF\n');
+const xml = Buffer.from('<?xml version="1.0"?><Invoice><ID>TEST</ID></Invoice>');
 let mongo;
 let sunucu;
 let tokenler;
@@ -66,7 +76,7 @@ async function makineOlustur({ model = 'Tesvik', listType = 'local', kaynak = 'p
   return MachineProcess.create({
     tesvikModel: model, tesvikId: belgeId, rowId: listType === 'local' ? 'Y1' : 'I1', listType, currency: listType === 'local' ? 'TRY' : 'EUR',
     notes: 'Özel süreç notu', updatedByUserId: personel, ...kapsam,
-    faturalar: [{ ...temel, kaynak, girenAdi: 'İlk giren kişi', girisTarihi: new Date('2025-10-02'), tutarParaBirimi: 'TRY', evraklar: [ek], ...kalem }]
+    faturalar: [{ ...temel, kaynak, girenAdi: 'İlk giren kişi', girisTarihi: new Date('2025-10-02'), tutarParaBirimi: 'TRY', evraklar: tamEvraklar(listType), ...kalem }]
   });
 }
 
@@ -109,7 +119,7 @@ test.each(Object.keys(modelMap))('%s harcamalarında her gider grubunun firma ve
     for (const kaynak of ['personel', 'firma']) {
       const kayit = await HarcamaKalemi.create({
         tesvikModel: model, tesvikId: belgeId, ...temel, kategori, altKategori, kaynak,
-        girenAdi: 'İlk giren kişi', olusturanKullanici: personel, sonGuncelleyen: personel, evraklar: [ek]
+        girenAdi: 'İlk giren kişi', olusturanKullanici: personel, sonGuncelleyen: personel, evraklar: tamEvraklar()
       });
       const onceki = await HarcamaKalemi.findById(kayit._id).select('+evraklar.depo +evraklar.istekId +evraklar.istekOzeti').lean();
       const yanit = await request(sunucu).patch(harcamaYolu(kayit.id, model)).send({
@@ -149,9 +159,12 @@ test('aynı satır ve kalem kimliğine rağmen farklı belge veya belge türü d
   expect((await MachineProcess.findOne({ tesvikModel: 'Tesvik', tesvikId: baskaId })).faturalar[0].tutar).toBe(100);
 });
 
-test('eski fatura özeti ve dövizli ithal kalem para birimi değişmeden düzenlenir', async () => {
+test('eski fatura özeti eksik evraklarla tamamlanır, dövizli ithal kalem özgün para biriminde düzenlenir', async () => {
+  jest.spyOn(depo, 'kaydet').mockResolvedValue({ provider: 'local', dosyaYolu: 'legacy-fixture.pdf' });
+  jest.spyOn(depo, 'sil').mockResolvedValue();
   const eski = await MachineProcess.create({ tesvikModel: 'Tesvik', tesvikId: belgeId, rowId: 'Y1', listType: 'local', invoiceNo: 'ESKI', invoiceRealizedValue: 25 });
-  const sonuc = await request(sunucu).patch(makineYolu(eski.id)).send({ rowId: 'Y1', tutar: 50 }).expect(200);
+  const sonuc = await request(sunucu).patch(makineYolu(eski.id)).field('veri', JSON.stringify({ rowId: 'Y1', tutar: 50 }))
+    .attach('faturaPdf', pdf, 'fatura.pdf').attach('faturaXml', xml, { filename: 'fatura.xml', contentType: 'application/xml' }).attach('yevmiyePdf', pdf, 'yevmiye.pdf').expect(200);
   expect(sonuc.body.data.kalemler).toEqual([expect.objectContaining({ _id: eski.id, no: 'ESKI', tutar: 50, duzenlenebilir: true })]);
   const ithal = await makineOlustur({ listType: 'import', kalem: { tutarParaBirimi: 'EUR', malBedeliTl: 350 } });
   const yol = makineYolu(ithal.faturalar[0].id);
@@ -160,16 +173,16 @@ test('eski fatura özeti ve dövizli ithal kalem para birimi değişmeden düzen
   expect(degisiklik.body.data.kalemler[0]).toMatchObject({ tutarParaBirimi: 'EUR', malBedeliTl: 500.25 });
 });
 
-test('doğrulama hataları, silme isteği ve süresi kapatılan bağlantı kalemleri değiştirmez', async () => {
+test('doğrulama hataları, yanlış kapsamlı silme ve kapatılan bağlantı kalemleri değiştirmez', async () => {
   const proc = await makineOlustur();
   const id = proc.faturalar[0].id;
   const endpoint = makineYolu(id);
   for (const degisiklik of [{ tutar: 0 }, { tutar: true }, { tutar: 'abc' }, { adet: -1 }, { tarih: '2025-02-30' }, { no: '' }, { yevmiyeNo: 7 }, { kaynak: 'firma' }]) {
     await request(sunucu).patch(endpoint).send({ rowId: 'Y1', ...degisiklik }).expect(400);
   }
-  await request(sunucu).delete(endpoint).send({ rowId: 'Y1' }).expect(404);
-  const gider = await HarcamaKalemi.create({ tesvikModel: 'Tesvik', tesvikId: belgeId, ...temel, kategori: 'arazi', altKategori: 'arazi' });
-  await request(sunucu).delete(harcamaYolu(gider.id)).expect(404);
+  await request(sunucu).delete(endpoint).send({ rowId: 'Y2' }).expect(404);
+  const gider = await HarcamaKalemi.create({ tesvikModel: 'Tesvik', tesvikId: belgeId, ...temel, kategori: 'arazi', altKategori: 'arazi', evraklar: tamEvraklar() });
+  await request(sunucu).delete(harcamaYolu(new mongoose.Types.ObjectId())).expect(404);
   await portal.linkKapat('Tesvik', belgeId);
   for (const adres of [endpoint, harcamaYolu(gider.id)]) {
     const yanit = await request(sunucu).patch(adres).send({ rowId: 'Y1', tutar: 999 }).expect(404);
@@ -190,15 +203,13 @@ test('makine güncellemesindeki eşzamanlı retry bağlantı yetkisini yeniden k
 });
 
 test('harcama okunduktan sonra kapatılan bağlantı yazımdan önce yeniden denetlenir', async () => {
-  const gider = await HarcamaKalemi.create({ tesvikModel: 'Tesvik', tesvikId: belgeId, ...temel, kategori: 'arazi', altKategori: 'arazi' });
+  const gider = await HarcamaKalemi.create({ tesvikModel: 'Tesvik', tesvikId: belgeId, ...temel, kategori: 'arazi', altKategori: 'arazi', evraklar: tamEvraklar() });
   const findOne = HarcamaKalemi.findOne.bind(HarcamaKalemi);
-  jest.spyOn(HarcamaKalemi, 'findOne').mockImplementationOnce((filtre) => ({
-    select: async (alanlar) => {
-      const mevcut = await findOne(filtre).select(alanlar);
-      await portal.linkKapat('Tesvik', belgeId);
-      return mevcut;
-    }
-  }));
+  jest.spyOn(HarcamaKalemi, 'findOne').mockImplementationOnce(async (filtre) => {
+    const mevcut = await findOne(filtre);
+    await portal.linkKapat('Tesvik', belgeId);
+    return mevcut;
+  });
   await request(sunucu).patch(harcamaYolu(gider.id)).send({ tutar: 999 }).expect(404);
   expect((await HarcamaKalemi.findById(gider._id)).tutar).toBe(100);
 });

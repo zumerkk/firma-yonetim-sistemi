@@ -61,7 +61,11 @@ afterEach(async () => {
   await HarcamaKalemi.deleteMany({});
 });
 
-const ekle = (yol = adres(), govde = veri) => request(app).post(yol).auth(editor, { type: 'bearer' }).send(govde);
+const ekle = (yol = adres(), govde = veri) => request(app).post(yol).auth(editor, { type: 'bearer' })
+  .field('veri', JSON.stringify({ istekId: `fixture-${new mongoose.Types.ObjectId()}`, ...govde }))
+  .attach('faturaPdf', pdf, 'ilk-fatura.pdf')
+  .attach('faturaXml', xml, { filename: 'ilk-fatura.xml', contentType: 'application/xml' })
+  .attach('yevmiyePdf', pdf, 'ilk-yevmiye.pdf');
 
 test('iki belge modeli ayrı harcama listeleri döndürür, kalemler giriş sırasına göre gelir', async () => {
   await request(app).get(adres()).expect(401);
@@ -74,7 +78,7 @@ test('iki belge modeli ayrı harcama listeleri döndürür, kalemler giriş sır
   await request(app).post(adres()).auth(okuyucu, { type: 'bearer' }).send(veri).expect(403);
   const ilk = (await ekle().expect(201)).body.data;
   const sonraki = (await ekle(adres(), { ...veri, kategori: 'arazi', altKategori: 'arazi', no: 'FT-002', tarih: '2026-10-01' }).expect(201)).body.data;
-  expect(ilk).toMatchObject({ ...veri, tarih: '2026-11-01T00:00:00.000Z', girenAdi: 'Test Editör', evraklar: [] });
+  expect(ilk).toMatchObject({ ...veri, tarih: '2026-11-01T00:00:00.000Z', girenAdi: 'Test Editör', evraklar: expect.arrayContaining([expect.objectContaining({ tur: 'fatura_pdf' }), expect.objectContaining({ tur: 'fatura_xml' }), expect.objectContaining({ tur: 'yevmiye_pdf' })]) });
   await ekle(adres('YeniTesvik'), { ...veri, kategori: 'bina', altKategori: 'anaBina', no: 'FT-003' }).expect(201);
   const liste = await request(app).get(adres()).auth(okuyucu, { type: 'bearer' }).expect(200);
   expect(liste.body.data.kalemler.map((k) => k._id)).toEqual([ilk._id, sonraki._id]);
@@ -121,7 +125,7 @@ test('her türden birden çok evrak eklenir, yalnız yetkili aynı belge ve kale
   await request(app).post(yol).auth(editor, { type: 'bearer' }).attach('beyannamePdf', pdf, 'beyanname.pdf').expect(400);
   const yuklenen = await yukle().auth(editor, { type: 'bearer' }).expect(200);
   const ekler = yuklenen.body.data.evraklar;
-  expect(ekler.map((e) => e.tur)).toEqual(['fatura_pdf', 'fatura_pdf', 'fatura_xml', 'fatura_xml', 'yevmiye_pdf', 'yevmiye_pdf']);
+  expect(ekler.slice(3).map((e) => e.tur)).toEqual(['fatura_pdf', 'fatura_pdf', 'fatura_xml', 'fatura_xml', 'yevmiye_pdf', 'yevmiye_pdf']);
   for (const ek of ekler) {
     expect(ek).not.toHaveProperty('depo');
     expect(ek).not.toHaveProperty('istekId');

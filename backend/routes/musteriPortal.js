@@ -5,6 +5,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { authenticate, authorize } = require('../middleware/auth');
 const faturaDosyalariniAl = require('../middleware/faturaEvrakYukleme');
+const kalemKaydiYukleme = require('../middleware/kalemKaydiYukleme');
 const portal = require('../services/musteriPortal/portalService');
 const ozelNotlar = require('../services/tesvik/belgeOzelNotlar');
 
@@ -19,7 +20,7 @@ router.use((_req, res, next) => {
 function hataGonder(res, err) {
   const status = err.status || 500;
   if (status >= 500) console.error('🚨 [musteriPortal]', err && (err.stack || err.message));
-  res.status(status).json({ success: false, message: status >= 500 ? 'İşlem yapılamadı. Lütfen tekrar deneyin.' : err.message });
+  res.status(status).json({ success: false, message: status >= 500 ? 'İşlem yapılamadı. Lütfen tekrar deneyin.' : err.message, ...(err.eksikEvraklar && { eksikEvraklar: err.eksikEvraklar }) });
 }
 
 const gonder = (fn) => async (req, res) => {
@@ -59,9 +60,18 @@ const kalemSiniri = rateLimit({
 
 router.get('/:token', gonder((req) => portal.portalVerisi(req.params.token)));
 router.get('/:token/gerceklesme', gonder((req) => portal.firmaGerceklesmesi(req.params.token)));
-router.post('/:token/fatura-kalemi', kalemSiniri, gonder((req) => portal.firmaKalemiEkle(req.params.token, req.body || {})));
-router.patch('/:token/fatura-kalemi/:kalemId', kalemSiniri,
-  gonder((req) => portal.firmaKalemiGuncelle(req.params.token, req.params.kalemId, req.body || {})));
+const tokeniDogrula = async (req, res, next) => {
+  try {
+    if (!await portal.belgeBul(req.params.token, { yalnizKimlik: true })) throw Object.assign(new Error('Bağlantı bulunamadı veya geçersiz. Lütfen danışmanınızla iletişime geçin.'), { status: 404 });
+    next();
+  } catch (error) { hataGonder(res, error); }
+};
+router.post('/:token/fatura-kalemi', kalemSiniri, tokeniDogrula, kalemKaydiYukleme,
+  gonder((req) => portal.firmaKalemiEkle(req.params.token, req.body || {}, req.files || {})));
+router.patch('/:token/fatura-kalemi/:kalemId', kalemSiniri, tokeniDogrula, kalemKaydiYukleme,
+  gonder((req) => portal.firmaKalemiGuncelle(req.params.token, req.params.kalemId, req.body || {}, req.files || {})));
+router.delete('/:token/fatura-kalemi/:kalemId', kalemSiniri,
+  gonder((req) => portal.firmaKalemiSil(req.params.token, req.params.kalemId, req.body || {})));
 
 async function faturaBaglantisiniDogrula(req, res, next) {
   try {
@@ -75,10 +85,12 @@ router.post('/:token/fatura-kalemi/:kalemId/evrak', kalemSiniri, faturaBaglantis
   gonder((req) => portal.firmaFaturaEvrakiYukle(req.params.token, req.params.kalemId, req.body, req.files)));
 
 router.get('/:token/harcamalar', gonder((req) => portal.firmaHarcamalariListele(req.params.token)));
-router.post('/:token/harcamalar', kalemSiniri,
-  gonder((req) => portal.firmaHarcamaKalemiEkle(req.params.token, req.body || {})));
-router.patch('/:token/harcamalar/:kalemId', kalemSiniri,
-  gonder((req) => portal.firmaHarcamaKalemiGuncelle(req.params.token, req.params.kalemId, req.body || {})));
+router.post('/:token/harcamalar', kalemSiniri, tokeniDogrula, kalemKaydiYukleme,
+  gonder((req) => portal.firmaHarcamaKalemiEkle(req.params.token, req.body || {}, req.files || {})));
+router.patch('/:token/harcamalar/:kalemId', kalemSiniri, tokeniDogrula, kalemKaydiYukleme,
+  gonder((req) => portal.firmaHarcamaKalemiGuncelle(req.params.token, req.params.kalemId, req.body || {}, req.files || {})));
+router.delete('/:token/harcamalar/:kalemId', kalemSiniri,
+  gonder((req) => portal.firmaHarcamaKalemiSil(req.params.token, req.params.kalemId)));
 
 async function harcamaBaglantisiniDogrula(req, res, next) {
   try {

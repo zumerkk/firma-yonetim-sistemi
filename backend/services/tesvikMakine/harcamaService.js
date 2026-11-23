@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
 const { HARCAMA_KATEGORILERI } = require('../../constants/harcama');
 const { yevmiyeKaydiniOku } = require('../../utils/yevmiyeKaydi');
-const { kalemeEvrakYukle, istekIdDogrula } = require('./faturaEvrakService');
+const { kalemeEvrakYukle, evraklarlaKaydet, istekIdDogrula } = require('./faturaEvrakService');
+const { zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
 const { faturaEvrakDepolariniSil } = require('./machineProcessService');
 const evrakDeposu = require('./faturaEvrakDeposu');
 const resolver = require('./certificateResolver');
@@ -24,7 +25,7 @@ async function belgeFiltresi({ tesvikModel, tesvikId }) {
 
 function kalemFiltresi(belge, kalemId) {
   if (!mongoose.isObjectIdOrHexString(kalemId)) throw kalemYok();
-  return { ...belge, _id: kalemId };
+  return { ...belge, _id: kalemId, silinmeTarihi: null };
 }
 
 function metin(deger, etiket, uzunluk) {
@@ -69,22 +70,22 @@ function kalemVerisi(govde, mevcut = {}) {
 }
 
 function listele(belge) {
-  return HarcamaKalemi.find(belge).sort({ createdAt: 1, _id: 1 });
+  return HarcamaKalemi.find({ ...belge, silinmeTarihi: null }).sort({ createdAt: 1, _id: 1 });
 }
 
-async function kalemiKaydet(belge, veri, { kaynak, girenAdi, kullaniciId, istekId, yetkiyiDogrula }) {
+async function kalemiKaydet(belge, veri, { kaynak, girenAdi, kullaniciId, istekId, yetkiyiDogrula, evraklar = [], dosyaImzasi, kalemId }) {
   istekIdDogrula(istekId);
   const { yevmiyeNo, yevmiyeTarihi, ...digerAlanlar } = veri;
   // Boş yevmiye alanları daha eski istemcilerden gelen tekrarların özetini değiştirmez.
   const kayit = { ...digerAlanlar, ...(yevmiyeNo && { yevmiyeNo }), ...(yevmiyeTarihi && { yevmiyeTarihi }) };
-  const yeniKalem = { ...belge, ...kayit, kaynak, girenAdi, olusturanKullanici: kullaniciId };
+  const yeniKalem = { ...belge, ...kayit, ...(kalemId && { _id: kalemId }), kaynak, girenAdi, olusturanKullanici: kullaniciId, evraklar };
   if (istekId) await HarcamaKalemi.init();
   if (yetkiyiDogrula) await yetkiyiDogrula();
   if (!istekId) return HarcamaKalemi.create(yeniKalem);
 
   const ozeteAlinan = kaynak === 'firma' ? { ...kayit, girenAdi } : kayit;
-  const istekOzeti = createHash('sha256').update(JSON.stringify(ozeteAlinan)).digest('hex');
-  const filtre = { ...belge, olusturanKullanici: kullaniciId ?? null, istekId };
+  const istekOzeti = createHash('sha256').update(JSON.stringify(dosyaImzasi ? [ozeteAlinan, dosyaImzasi] : ozeteAlinan)).digest('hex');
+  const filtre = { ...belge, olusturanKullanici: kullaniciId ?? null, istekId, silinmeTarihi: null };
   try {
     return await HarcamaKalemi.create({ ...yeniKalem, istekId, istekOzeti });
   } catch (error) {
@@ -95,24 +96,31 @@ async function kalemiKaydet(belge, veri, { kaynak, girenAdi, kullaniciId, istekI
   }
 }
 
-function ekle(belge, govde, user) {
+function ekle(belge, govde, user, ekler = {}) {
   return kalemiKaydet(belge, kalemVerisi(govde), {
-    kaynak: 'personel', girenAdi: (user.adSoyad || '').slice(0, 120), kullaniciId: user._id, istekId: govde.istekId
+    kaynak: 'personel', girenAdi: (user.adSoyad || '').slice(0, 120), kullaniciId: user._id, istekId: govde.istekId, ...ekler
   });
 }
 
-function firmaKalemiEkle(belge, govde, yetkiyiDogrula) {
+function firmaKalemiEkle(belge, govde, yetkiyiDogrula, ekler = {}) {
   const girenAdi = metin(govde.giren ?? '', 'Adınız', 120);
   if (!girenAdi) throw hata(400, 'Adınızı yazın.');
   const veri = kalemVerisi(govde);
   if (veri.tarih > new Date(Date.now() + 864e5)) throw hata(400, 'Fatura tarihi ileri bir tarih olamaz.');
-  return kalemiKaydet(belge, veri, { kaynak: 'firma', girenAdi, istekId: govde.istekId, yetkiyiDogrula });
+  return kalemiKaydet(belge, veri, { kaynak: 'firma', girenAdi, istekId: govde.istekId, yetkiyiDogrula, ...ekler });
 }
 
-async function guncelle(filtre, govde, user, { yetkiyiDogrula, duzenleyenAdi } = {}) {
-  if (!KALEM_ALANLARI.some((ad) => Object.hasOwn(govde, ad))) throw hata(400, 'Güncellenecek bir kalem bilgisi girin.');
-  const mevcut = await HarcamaKalemi.findOne(filtre).select([...KALEM_ALANLARI, '__v'].join(' '));
+async function guncelle(filtre, govde, user, { yetkiyiDogrula, duzenleyenAdi, evraklar = [], zorunluEvrak, istekOzeti } = {}) {
+  if (!evraklar.length && !KALEM_ALANLARI.some((ad) => Object.hasOwn(govde, ad))) throw hata(400, 'Güncellenecek bir kalem bilgisi girin.');
+  const mevcut = await HarcamaKalemi.findOne({ ...filtre, silinmeTarihi: null }).select([...KALEM_ALANLARI, '__v', 'evraklar'].join(' ')).schemaLevelProjections(false);
   if (!mevcut) throw kalemYok();
+  const onceki = govde.istekId && mevcut.evraklar.find((e) => e.istekId === govde.istekId);
+  if (onceki) {
+    if (onceki.istekOzeti !== istekOzeti) throw hata(409, 'Bu yükleme kimliği farklı bilgilerle kullanılmış.');
+    if (yetkiyiDogrula) await yetkiyiDogrula();
+    return HarcamaKalemi.findOne(filtre);
+  }
+  if (zorunluEvrak) zorunluEvraklariDogrula('local', [...mevcut.evraklar, ...evraklar]);
   const veri = kalemVerisi(govde, mevcut);
   if (yetkiyiDogrula && Object.hasOwn(govde, 'tarih') && veri.tarih > new Date(Date.now() + 864e5)) {
     throw hata(400, 'Fatura tarihi ileri bir tarih olamaz.');
@@ -124,21 +132,47 @@ async function guncelle(filtre, govde, user, { yetkiyiDogrula, duzenleyenAdi } =
       ...(user && { sonGuncelleyen: user._id }),
       ...(duzenleyenAdi !== undefined && { sonFirmaDuzenlemesi: { ad: duzenleyenAdi, tarih: new Date() } })
     },
+    ...(evraklar.length && { $push: { evraklar: { $each: evraklar } } }),
     $inc: { __v: 1 }
   }, { new: true, runValidators: true });
   if (!kalem) throw hata(409, 'Harcama kalemi değişti. Sayfayı yenileyip tekrar deneyin.');
   return kalem;
 }
 
-async function sil(filtre) {
-  const kalem = await HarcamaKalemi.findOneAndDelete(filtre).select('+evraklar.depo');
+async function sil(filtre, { yetkiyiDogrula } = {}) {
+  const { silinmeTarihi, ...kimlik } = filtre;
+  if (yetkiyiDogrula) await yetkiyiDogrula();
+  const kalem = await HarcamaKalemi.findOneAndUpdate(kimlik, { $set: { silinmeTarihi: new Date() }, $inc: { __v: 1 } }, { new: true }).select('+evraklar.depo');
   if (!kalem) throw kalemYok();
-  await faturaEvrakDepolariniSil(kalem.evraklar.map((e) => e.depo).filter(Boolean));
+  const kalanlar = await faturaEvrakDepolariniSil(kalem.evraklar.map((e) => e.depo).filter(Boolean));
+  const kalanEvraklar = kalem.evraklar.filter((e) => kalanlar.some((d) => d.dosyaYolu === e.depo?.dosyaYolu));
+  await HarcamaKalemi.updateOne({ _id: kalem._id }, { $set: { evraklar: kalanEvraklar } });
   return { _id: kalem._id };
 }
 
+async function evrakliKaydet({ belge, govde, user, filtre, yetkiyiDogrula, duzenleyenAdi, dosyalar = {} }) {
+  istekIdDogrula(govde.istekId);
+  const id = filtre?._id || new mongoose.Types.ObjectId();
+  const mevcut = filtre ? await HarcamaKalemi.findOne(filtre) : null;
+  if (filtre && !mevcut) throw kalemYok();
+  const sonucFiltre = filtre || { ...belge, olusturanKullanici: user?._id ?? null, istekId: govde.istekId, silinmeTarihi: null };
+  return evraklarlaKaydet({
+    listType: 'local', mevcutEvraklar: mevcut?.evraklar, dosyalar,
+    kaydet: (evraklar, dosyaImzasi) => {
+      if (!filtre && !govde.istekId) throw hata(400, 'Kayıt kimliği eksik. Formu yeniden açın.');
+      const istekOzeti = createHash('sha256').update(JSON.stringify([Object.fromEntries(KALEM_ALANLARI.filter((a) => Object.hasOwn(govde, a)).map((a) => [a, govde[a]])), dosyaImzasi])).digest('hex');
+      const ekler = evraklar.map((e) => ({ ...e, ...(govde.istekId && { istekId: govde.istekId }), istekOzeti }));
+      const secenekler = { yetkiyiDogrula, duzenleyenAdi, evraklar: ekler, dosyaImzasi, kalemId: id, zorunluEvrak: true, istekOzeti };
+      if (filtre) return guncelle(filtre, govde, user, secenekler);
+      if (user) return ekle(belge, govde, user, secenekler);
+      return firmaKalemiEkle(belge, govde, yetkiyiDogrula, secenekler);
+    },
+    sonucuOku: () => HarcamaKalemi.findOne(sonucFiltre), evraklariAl: (kalem) => kalem?.evraklar
+  });
+}
+
 async function evrakBaglami(filtre) {
-  const kalem = await HarcamaKalemi.findOne(filtre).select(OZEL_EVRAK_ALANLARI);
+  const kalem = await HarcamaKalemi.findOne({ ...filtre, silinmeTarihi: null }).select(OZEL_EVRAK_ALANLARI);
   if (!kalem) throw kalemYok();
   return { listType: 'local', kalem };
 }
@@ -173,4 +207,4 @@ async function evrakIndir(filtre, evrakId) {
   return { evrak, buffer: await evrakDeposu.oku(evrak.depo) };
 }
 
-module.exports = { belgeFiltresi, kalemFiltresi, listele, ekle, firmaKalemiEkle, guncelle, sil, evrakBaglami, evrakYukle, evrakIndir };
+module.exports = { belgeFiltresi, kalemFiltresi, listele, ekle, firmaKalemiEkle, evrakliKaydet, guncelle, sil, evrakBaglami, evrakYukle, evrakIndir };

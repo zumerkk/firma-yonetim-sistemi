@@ -249,6 +249,13 @@ test('eski fatura özeti açılış göçü beklemeden müşteriye görünür', 
 
 const pdf = Buffer.from('%PDF-1.7\nFatura evrakı');
 const xml = Buffer.from('<?xml version="1.0"?>\n<?xml-stylesheet type="text/xsl" href="fatura.xsl"?>\n<Invoice xmlns="urn:fatura"><ID>F-1</ID></Invoice>');
+const faturaIstegi = (token, govde) => {
+  const istek = request(app).post(`/musteri-belge/${token}/fatura-kalemi`)
+    .field('veri', JSON.stringify({ istekId: `fixture-${new ObjectId()}`, ...govde }));
+  if (govde.listType === 'import') istek.attach('beyannamePdf', pdf, 'beyanname.pdf').attach('yurtdisiFaturaPdf', pdf, 'fatura.pdf');
+  else istek.attach('faturaPdf', pdf, 'fatura.pdf').attach('faturaXml', xml, { filename: 'fatura.xml', contentType: 'application/xml' });
+  return istek.attach('yevmiyePdf', pdf, 'yevmiye.pdf');
+};
 const faturaEkle = (token, ek = {}) => portal.firmaKalemiEkle(token, {
   listType: 'local', rowId: 'R1', tarih: '2026-10-10', no: 'F-1', tutar: 10, giren: 'Ali', ...ek
 });
@@ -256,10 +263,10 @@ const faturaEkle = (token, ek = {}) => portal.firmaKalemiEkle(token, {
 test.each([['local', 'yerli', 'R1'], ['import', 'ithal', 'I1']])('müşteri %s kaleminin yevmiye bilgilerini kaydedebilir ve görebilir', async (listType, liste, rowId) => {
   const token = await linkUret();
   const yol = `/musteri-belge/${token}`;
+  sahteDepo();
   const govde = { listType, rowId, tarih: '2026-10-10', no: 'K-01', tutar: 10, tutarParaBirimi: 'TRY', giren: 'Ali' };
-  await request(app).post(`${yol}/fatura-kalemi`).send({ ...govde, yevmiyeTarihi: '2026-10-32' }).expect(400);
-  const { body: { data } } = await request(app).post(`${yol}/fatura-kalemi`)
-    .send({ ...govde, yevmiyeNo: ' 00042 ', yevmiyeTarihi: '2026-10-11' }).expect(200);
+  await faturaIstegi(token, { ...govde, yevmiyeTarihi: '2026-10-32' }).expect(400);
+  const { body: { data } } = await faturaIstegi(token, { ...govde, yevmiyeNo: ' 00042 ', yevmiyeTarihi: '2026-10-11' }).expect(200);
   const yevmiye = { yevmiyeNo: '00042', yevmiyeTarihi: '2026-10-11T00:00:00.000Z' };
   expect(data.kalemler).toHaveLength(1);
   expect(data.kalemler[0]).toMatchObject(yevmiye);
@@ -331,7 +338,7 @@ test('çoklu yerli fatura ekleri yüklenir, künye lokatörleri saklı kalır, d
   expect((await MachineProcess.findById(proc._id)).faturalar).toHaveLength(0);
 });
 
-test('geçersiz bağlantı multipart ayrıştırmadan reddedilir; yanlış alan, satır ve personel kalemi dosya alamaz', async () => {
+test('geçersiz bağlantı multiparttan önce reddedilir; yanlış alan ve satır yazamaz, aynı belgenin personel kalemi evrak alır', async () => {
   const { kaydet } = sahteDepo();
   const token = await linkUret();
   const yerli = await faturaEkle(token);
@@ -342,12 +349,13 @@ test('geçersiz bağlantı multipart ayrıştırmadan reddedilir; yanlış alan,
   await request(app).post(evrakYolu('kisa', yerli.yeniKalemId)).set('Content-Type', 'multipart/form-data').send('bozuk').expect(404);
   await request(app).post(evrakYolu(token, ithal.yeniKalemId)).field('rowId', 'I1').attach('faturaPdf', pdf, 'Fatura.pdf').expect(400);
   await request(app).post(evrakYolu(token, yerli.yeniKalemId)).field('rowId', 'R1').attach('beyannamePdf', pdf, 'Beyanname.pdf').expect(400);
-  await request(app).post(evrakYolu(token, personelKalemi.id)).field('rowId', 'R1').attach('faturaPdf', pdf, 'Fatura.pdf').expect(404);
   await request(app).post(evrakYolu(token, yerli.yeniKalemId)).field('rowId', 'R2').attach('faturaPdf', pdf, 'Fatura.pdf').expect(404);
   expect(kaydet).not.toHaveBeenCalled();
+  await request(app).post(evrakYolu(token, personelKalemi.id)).field('rowId', 'R1').attach('faturaPdf', pdf, 'Fatura.pdf').expect(200);
+  expect(kaydet).toHaveBeenCalledTimes(1);
 });
 
-test('müşteri kendi ithal beyannamesine üç PDF türünü ekler; farklı belgeye ve personel kalemine yazamaz', async () => {
+test('müşteri ithal beyannamesine ve aynı belgenin personel kaydına PDF ekler; farklı belgeye yazamaz', async () => {
   const { kaydet } = sahteDepo();
   const token = await linkUret();
   const { yeniKalemId } = await faturaEkle(token, { listType: 'import', rowId: 'I1', tutarParaBirimi: 'TRY' });
@@ -360,9 +368,11 @@ test('müşteri kendi ithal beyannamesine üç PDF türünü ekler; farklı belg
   });
   await request(app).post(evrakYolu(digerToken, yeniKalemId)).field('rowId', 'I1')
     .attach('beyannamePdf', pdf, 'Beyanname.pdf').expect(404);
-  await request(app).post(evrakYolu(token, personelKalemi.id)).field('rowId', 'I1')
-    .attach('beyannamePdf', pdf, 'Beyanname.pdf').expect(404);
   expect(kaydet).not.toHaveBeenCalled();
+  await request(app).post(evrakYolu(token, personelKalemi.id)).field('rowId', 'I1')
+    .attach('beyannamePdf', pdf, 'Beyanname.pdf').expect(200);
+  expect(kaydet).toHaveBeenCalledTimes(1);
+  kaydet.mockClear();
 
   const yukle = () => request(app).post(evrakYolu(token, yeniKalemId)).field('rowId', 'I1')
     .field('istekId', 'ithal-evrak-1').attach('beyannamePdf', pdf, 'Beyanname.pdf')

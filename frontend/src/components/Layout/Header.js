@@ -97,7 +97,7 @@ const Header = ({ onSidebarToggle }) => {
           <Box component="button" type="button" onClick={() => navigate('/dashboard')} aria-label="GM Planlama — Dashboard"
             sx={{ display: 'flex', alignItems: 'center', gap: 1, border: 0, bgcolor: 'transparent', p: 0.5, borderRadius: 1, cursor: 'pointer', color: 'inherit', minWidth: 0,
               '&:focus-visible': { outline: '2px solid #2563eb' } }}>
-            <Box component="img" src={`${process.env.PUBLIC_URL || ''}/favicon.svg`} alt="" sx={{ width: 30, height: 30, flexShrink: 0 }} />
+            <Box component="img" src={`${process.env.PUBLIC_URL || ''}/brandmark-20261123.png`} alt="" sx={{ width: 30, height: 30, flexShrink: 0 }} />
             <Typography component="span" sx={{ display: { xs: 'none', sm: 'block' }, fontWeight: 700, fontSize: '0.95rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
               GM Planlama
             </Typography>

@@ -22,6 +22,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli, { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from '../../components/Tesvik/KalemEvrakPaneli';
+import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { birimEtiketi } from '../../utils/makineFormat';
@@ -73,6 +74,8 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
   const [proc, setProc] = useState(null);
   const [yukleniyor, setYukleniyor] = useState(false);
   const [form, setForm] = useState(BOS);
+  const [dosyalar, setDosyalar] = useState({});
+  const kayitIstekId = useRef(null);
   const [duzenlenen, setDuzenlenen] = useState(null); // kalem _id
   const yevmiyeBaslangici = useRef(null);
   const [mesgul, setMesgul] = useState(false);
@@ -103,7 +106,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
     if (!open || !makine) return undefined;
     let iptal = false;
     const istekler = evrakIstekleri.current;
-    setProc(null); setForm(BOS); setDuzenlenen(null); setHata(''); setBilgi('');
+    setProc(null); setForm(BOS); setDosyalar({}); setDuzenlenen(null); setHata(''); setBilgi('');
     setEvrakiAcikKalem(null); setEvrakHatasi(null); setYuklenenEvraklar([]);
     setEvrakYukleniyor(false);
     setYukleniyor(true);
@@ -126,6 +129,8 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
     };
   }, [open, makine, tesvikModel, tesvikId, duzenlenebilir]);
 
+  useEffect(() => { kayitIstekId.current = null; }, [form, dosyalar]);
+
   const kalemler = proc?.faturalar || [];
   const evrakEklenebilir = duzenlenebilir;
   const evrakSutunu = evrakEklenebilir || kalemler.some((kalem) => kalemEvraklari(kalem, evrakTurleri).length);
@@ -137,17 +142,19 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
   }, {});
   const toplamAdet = kalemler.reduce((t, k) => t + (Number(k.adet) || 0), 0);
   const kilitli = mesgul || evrakYukleniyor;
-  const kapat = () => { if (!yuklemeIstegi.current) onClose(); };
+  const kapat = () => { if (!kilitli && !yuklemeIstegi.current) onClose(); };
 
   const alan = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const sonuc = (data, mesaj) => {
     setProc((p) => ({ ...p, ...data }));
-    setForm(BOS); setDuzenlenen(null); setBilgi(mesaj); setHata('');
+    setForm(BOS); setDosyalar({}); setDuzenlenen(null); setBilgi(mesaj); setHata('');
     if (onChanged) onChanged();
   };
 
   const kaydet = async () => {
     if (!proc || kilitli || !duzenlenebilir || malBedeliHatasi) return;
+    const eksik = eksikEvrakMesaji({ ithal, dosyalar, evraklar: duzenlenenKalem?.evraklar });
+    if (eksik) { setHata(eksik); setBilgi(''); return; }
     setMesgul(true); setHata(''); setBilgi('');
     const govde = {
       tarih: form.tarih || null, no: form.no, icerik: form.icerik,
@@ -160,20 +167,27 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
     if (form.yevmiyeTarihi !== ilkYevmiye.yevmiyeTarihi) govde.yevmiyeTarihi = form.yevmiyeTarihi || null;
     if (!dovizliKalem) govde.tutarParaBirimi = 'TRY';
     if (dovizliKalem && form.malBedeliTl !== undefined) govde.malBedeliTl = form.malBedeliTl;
+    const yeniDosyaVar = Object.values(dosyalar).some((liste) => liste.length);
+    if (!duzenlenen || yeniDosyaVar) {
+      if (!kayitIstekId.current) kayitIstekId.current = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      govde.istekId = kayitIstekId.current;
+    }
+    const gonderilecek = yeniDosyaVar ? evrakliFormData(govde, dosyalar) : govde;
     try {
       const data = duzenlenen
-        ? await svc.faturaKalemiGuncelle(proc._id, duzenlenen, govde)
-        : await svc.faturaKalemiEkle(proc._id, govde);
+        ? await svc.faturaKalemiGuncelle(proc._id, duzenlenen, gonderilecek)
+        : await svc.faturaKalemiEkle(proc._id, gonderilecek);
       sonuc(data, duzenlenen ? 'Kalem güncellendi' : 'Kalem kaydedildi');
       if (evrakEklenebilir && !duzenlenen && data?.yeniKalemId) setEvrakiAcikKalem(data.yeniKalemId);
     } catch (e) {
-      setHata(e?.response?.data?.message || 'Kaydedilemedi');
+      setHata(await hataMesaji(e, 'Kalem ve evrakları kaydedilemedi.'));
     } finally { setMesgul(false); }
   };
 
   const duzenle = (k) => {
     yevmiyeBaslangici.current = { yevmiyeNo: k.yevmiyeNo?.trim() || '', yevmiyeTarihi: isoGun(k.yevmiyeTarihi) };
     setDuzenlenen(k._id);
+    setDosyalar({});
     setForm({
       ...BOS, tarih: k.tarih ? String(k.tarih).slice(0, 10) : '', no: k.no || '', icerik: k.icerik || '',
       ...yevmiyeBaslangici.current,
@@ -263,7 +277,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
     <Dialog open={open} onClose={kapat} maxWidth="md" fullWidth scroll="paper">
       <DialogTitle sx={{ pr: 6, fontWeight: 700 }}>
         {etiket.baslik}
-        <IconButton onClick={kapat} disabled={evrakYukleniyor} sx={{ position: 'absolute', right: 8, top: 8 }} aria-label="Kapat"><CloseIcon /></IconButton>
+        <IconButton onClick={kapat} disabled={kilitli} sx={{ position: 'absolute', right: 8, top: 8 }} aria-label="Kapat"><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         {/* Makine bilgisi */}
@@ -375,10 +389,10 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
               <Grid container spacing={1}>
                 <Grid item xs={6} sm={3}>
                   <TextField fullWidth size="small" type="date" label={etiket.tarih} InputLabelProps={{ shrink: true }}
-                    value={form.tarih} onChange={alan('tarih')} />
+                    value={form.tarih} onChange={alan('tarih')} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={6} sm={3}>
-                  <TextField fullWidth size="small" label={etiket.no} value={form.no} onChange={alan('no')} />
+                  <TextField fullWidth size="small" label={etiket.no} value={form.no} onChange={alan('no')} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={6} sm={3}>
                   <TextField fullWidth size="small" label="Yevmiye No" value={form.yevmiyeNo} onChange={alan('yevmiyeNo')}
@@ -389,25 +403,30 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
                     value={form.yevmiyeTarihi} onChange={alan('yevmiyeTarihi')} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} />
+                  <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={8} sm={4}>
                   <TutarAlani fullWidth size="small" label={dovizliKalem ? `Kalem Tutarı – Mal Bedeli (${formParaBirimi})` : tutarEtiketi}
                     value={form.tutar} simge={PARA_SIMGESI[formParaBirimi] || formParaBirimi}
-                    onChange={(v) => setForm((f) => ({ ...f, tutar: v }))} />
+                    onChange={(v) => setForm((f) => ({ ...f, tutar: v }))} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={4} sm={2}>
                   <TextField fullWidth size="small" type="number" label="Adet" value={form.adet} onChange={alan('adet')}
-                    inputProps={{ min: 0 }} />
+                    inputProps={{ min: 0 }} disabled={kilitli} />
                 </Grid>
                 {dovizliKalem && <Grid item xs={8} sm={4}>
                   <TutarAlani key={duzenlenen} fullWidth size="small" label="Mal Bedeli TL" value={malBedeliTl ?? 0} bosDeger={null}
                     error={malBedeliHatasi} helperText={malBedeliHatasi ? 'En fazla iki ondalık haneli, pozitif tutar girin.' : undefined}
-                    onChange={(v) => setForm((f) => ({ ...f, malBedeliTl: v }))} />
+                    onChange={(v) => setForm((f) => ({ ...f, malBedeliTl: v }))} disabled={kilitli} />
                 </Grid>}
+                <Grid item xs={12}>
+                  <KalemEvrakGirdileri key={duzenlenen || 'yeni'} ithal={ithal} dosyalar={dosyalar}
+                    evraklar={duzenlenenKalem?.evraklar} disabled={kilitli}
+                    onChange={(secim) => { setDosyalar(secim); setHata(''); }} />
+                </Grid>
                 <Grid item xs={12} sm={dovizliKalem ? 8 : 12}>
                   <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ height: '100%' }} alignItems="center">
-                    {duzenlenen && <Button onClick={() => { setDuzenlenen(null); setForm(BOS); }} disabled={kilitli}>Vazgeç</Button>}
+                    {duzenlenen && <Button onClick={() => { setDuzenlenen(null); setForm(BOS); setDosyalar({}); }} disabled={kilitli}>Vazgeç</Button>}
                     <Button variant="contained" startIcon={mesgul ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />}
                       onClick={kaydet} disabled={kilitli || !formDolu || malBedeliHatasi}>
                       Kaydet
@@ -421,7 +440,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
         {hata && <Alert severity="error" sx={{ mt: 2 }}>{hata}</Alert>}
         {bilgi && <Alert severity="success" sx={{ mt: 2 }}>{bilgi}</Alert>}
       </DialogContent>
-      <DialogActions><Button onClick={kapat} disabled={evrakYukleniyor}>Kapat</Button></DialogActions>
+      <DialogActions><Button onClick={kapat} disabled={kilitli}>Kapat</Button></DialogActions>
     </Dialog>
   );
 }

@@ -252,7 +252,7 @@ const kalemGorunumu = (k, surec = {}) => ({
   tutarParaBirimi: mps.faturaKalemiParaBirimi(k, surec),
   malBedeliTl: k.malBedeliTl,
   kaynak: k.kaynak === 'firma' ? 'firma' : 'personel',
-  duzenlenebilir: true,
+  duzenlenebilir: true, silinebilir: true, evrakEklenebilir: true,
   girenAdi: k.kaynak === 'firma' ? (k.girenAdi || '') : '',
   girisTarihi: k.girisTarihi || null,
   evraklar: firmaEvraklari(k.evraklar || [])
@@ -309,7 +309,7 @@ async function firmaGerceklesmesi(token) {
 }
 
 /** Firma bir makineye fatura veya ithal beyanname kalemi girer. */
-async function firmaKalemiEkle(token, govde = {}) {
+async function firmaKalemiEkle(token, govde = {}, dosyalar) {
   const { tesvikModel, belge } = await belgeBulVeyaHata(token);
   const listType = govde.listType === 'import' ? 'import' : 'local';
   const satir = resolver.findMachineRow(belge, listType, govde.rowId);
@@ -330,14 +330,20 @@ async function firmaKalemiEkle(token, govde = {}) {
 
   const proc = await mps.ensureProcess({ tesvikModel, tesvikId: belge._id, listType, rowId: satir.rowId });
   await firmaBaglantisiniDogrula({ tesvikModel, tesvikId: belge._id }, token);
-  const kalemId = new mongoose.Types.ObjectId();
-  await mps.faturaKalemiEkle(proc, {
+  let kalemId = new mongoose.Types.ObjectId();
+  const girdi = {
     tarih, no, icerik: govde.icerik, tutar, adet,
+    ...(govde.istekId && { istekId: govde.istekId }),
     ...(Object.hasOwn(govde, 'yevmiyeNo') && { yevmiyeNo: govde.yevmiyeNo }),
     ...(Object.hasOwn(govde, 'yevmiyeTarihi') && { yevmiyeTarihi: govde.yevmiyeTarihi })
-  }, {
+  };
+  const kim = {
     kaynak: 'firma', girenAdi: giren, kalemId, eskiIstemci: govde.tutarParaBirimi !== 'TRY'
-  });
+  };
+  if (dosyalar !== undefined) {
+    const sonuc = await faturaEvrakService.makineKaleminiKaydet({ proc, girdi, kim: { ...kim, yetkiyiDogrula: () => firmaBaglantisiniDogrula({ tesvikModel, tesvikId: belge._id }, token) }, dosyalar });
+    kalemId = sonuc.kalemId;
+  } else await mps.faturaKalemiEkle(proc, girdi, kim);
   return { ...makineGorunumu(satir, listType, proc), yeniKalemId: String(kalemId) };
 }
 
@@ -349,7 +355,7 @@ async function firmaFaturaEvrakBaglami(token, kalemId, rowId) {
   const proc = await MachineProcess.findOne({
     tesvikModel, tesvikId: belge._id, listType: { $in: ['local', 'import'] },
     ...(rowId !== undefined ? { rowId } : {}),
-    faturalar: { $elemMatch: { _id: kalemId, kaynak: 'firma' } }
+    'faturalar._id': kalemId
   }).select(mps.FATURA_EVRAK_OZEL_ALANLARI);
   const satir = proc && resolver.findMachineRow(belge, proc.listType, proc.rowId);
   if (!satir) throw bulunamadi();
@@ -360,12 +366,12 @@ async function firmaFaturaEvrakiYukle(token, kalemId, { rowId, istekId } = {}, d
   if (rowId === undefined) throw hata('Makine satırı zorunludur.', 'ROW_NOT_FOUND', 400);
   const { proc, satir } = await faturaEvrakService.evrakYukle({
     baglamiYukle: () => firmaFaturaEvrakBaglami(token, kalemId, rowId),
-    kalemId, kaynak: 'firma', istekId, dosyalar
+    kalemId, istekId, dosyalar
   });
   return makineGorunumu(satir, proc.listType, proc);
 }
 
-async function firmaFaturaKalemBaglami(token, kalemId, { rowId, listType } = {}) {
+async function firmaFaturaKalemBaglami(token, kalemId, { rowId, listType } = {}, { silinenOlabilir = false } = {}) {
   const { tesvikModel, belge } = await belgeBulVeyaHata(token, { yalnizMakineListeleri: true });
   const bulunamadi = () => hata('Fatura veya beyanname kalemi bu belgede bulunamadı. Sayfayı yenileyip tekrar deneyin.', 'FATURA_YOK', 404);
   if (!mongoose.isObjectIdOrHexString(kalemId)) throw bulunamadi();
@@ -375,11 +381,12 @@ async function firmaFaturaKalemBaglami(token, kalemId, { rowId, listType } = {})
   const proc = await MachineProcess.findOne({
     tesvikModel, tesvikId: belge._id, rowId,
     listType: listType || { $in: ['local', 'import'] },
-    $or: [{ 'faturalar._id': kalemId }, { _id: kalemId, 'faturalar.0': { $exists: false } }]
+    $or: [{ 'faturalar._id': kalemId }, { _id: kalemId, 'faturalar.0': { $exists: false } }, ...(silinenOlabilir ? [{ 'silinenFaturaKalemleri.kalemId': kalemId }] : [])]
   }).select(mps.FATURA_EVRAK_OZEL_ALANLARI);
   const satir = proc && resolver.findMachineRow(belge, proc.listType, proc.rowId);
   const kalem = proc && mps.faturaKalemleriniOku(proc).find((kayit) => String(kayit._id) === String(kalemId));
-  if (!satir || !kalem) throw bulunamadi();
+  const silinen = silinenOlabilir && proc?.silinenFaturaKalemleri?.some((k) => String(k.kalemId) === String(kalemId));
+  if (!satir || (!kalem && !silinen)) throw bulunamadi();
   const yetkiyiDogrula = async (guncel) => {
     if (guncel && (guncel.tesvikModel !== tesvikModel || String(guncel.tesvikId) !== String(belge._id)
       || guncel.rowId !== rowId || guncel.listType !== proc.listType)) throw bulunamadi();
@@ -425,11 +432,21 @@ function firmaFaturaDuzeltmesi(govde) {
   return girdi;
 }
 
-async function firmaKalemiGuncelle(token, kalemId, govde = {}) {
+async function firmaKalemiGuncelle(token, kalemId, govde = {}, dosyalar) {
   const { proc, satir, yetkiyiDogrula } = await firmaFaturaKalemBaglami(token, kalemId, govde);
-  const girdi = firmaFaturaDuzeltmesi(govde);
+  const girdi = Object.keys(dosyalar || {}).length && !['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl'].some((a) => Object.hasOwn(govde, a)) ? {} : firmaFaturaDuzeltmesi(govde);
+  if (govde.istekId) girdi.istekId = govde.istekId;
   const ad = firmaDuzenleyenAdi(govde);
-  await mps.faturaKalemiGuncelle(proc, kalemId, girdi, { yetkiyiDogrula, performedByLabel: ad ? `Firma — ${ad}` : 'Firma' });
+  const kim = { yetkiyiDogrula, performedByLabel: ad ? `Firma — ${ad}` : 'Firma' };
+  if (dosyalar !== undefined) await faturaEvrakService.makineKaleminiKaydet({ proc, kalemId, girdi, kim, dosyalar, duzenle: true });
+  else await mps.faturaKalemiGuncelle(proc, kalemId, girdi, kim);
+  await yetkiyiDogrula();
+  return makineGorunumu(satir, proc.listType, proc);
+}
+
+async function firmaKalemiSil(token, kalemId, govde = {}) {
+  const { proc, satir, yetkiyiDogrula } = await firmaFaturaKalemBaglami(token, kalemId, govde, { silinenOlabilir: true });
+  await mps.faturaKalemiSil(proc, kalemId, { yetkiyiDogrula, performedByLabel: 'Firma' });
   await yetkiyiDogrula();
   return makineGorunumu(satir, proc.listType, proc);
 }
@@ -441,9 +458,9 @@ function harcamaGorunumu(kalem) {
     tarih: kalem.tarih, no: kalem.no, tutar: kalem.tutar, adet: kalem.adet,
     yevmiyeNo: kalem.yevmiyeNo ?? null, yevmiyeTarihi: kalem.yevmiyeTarihi ?? null,
     icerik: kalem.icerik || '', girenAdi: firmaKaydi ? kalem.girenAdi : '',
-    kaynak: firmaKaydi ? 'firma' : 'personel', evrakEklenebilir: firmaKaydi, duzenlenebilir: true,
+    kaynak: firmaKaydi ? 'firma' : 'personel', evrakEklenebilir: true, duzenlenebilir: true, silinebilir: true,
     createdAt: kalem.createdAt, updatedAt: kalem.updatedAt,
-    evraklar: firmaKaydi ? firmaEvraklari(kalem.evraklar || []) : []
+    evraklar: firmaEvraklari(kalem.evraklar || [])
   };
 }
 
@@ -460,24 +477,36 @@ async function firmaHarcamalariListele(token) {
   return { kalemler: kalemler.map(harcamaGorunumu), kategoriler: HARCAMA_KATEGORILERI };
 }
 
-async function firmaHarcamaKalemiEkle(token, govde) {
+async function firmaHarcamaKalemiEkle(token, govde, dosyalar) {
   const { filtre, yetkiyiDogrula } = await firmaHarcamaBelgesi(token);
-  const kalem = await harcama.firmaKalemiEkle(filtre, govde, yetkiyiDogrula);
+  const kalem = dosyalar !== undefined
+    ? await harcama.evrakliKaydet({ belge: filtre, govde, yetkiyiDogrula, dosyalar })
+    : await harcama.firmaKalemiEkle(filtre, govde, yetkiyiDogrula);
   await yetkiyiDogrula();
   return harcamaGorunumu(kalem);
 }
 
-async function firmaHarcamaKalemiGuncelle(token, kalemId, govde = {}) {
+async function firmaHarcamaKalemiGuncelle(token, kalemId, govde = {}, dosyalar) {
   const { filtre, yetkiyiDogrula } = await firmaHarcamaBelgesi(token);
   const duzenleyenAdi = firmaDuzenleyenAdi(govde);
-  const kalem = await harcama.guncelle(harcama.kalemFiltresi(filtre, kalemId), govde, null, { yetkiyiDogrula, duzenleyenAdi });
+  const hedef = harcama.kalemFiltresi(filtre, kalemId);
+  const kalem = dosyalar !== undefined
+    ? await harcama.evrakliKaydet({ filtre: hedef, govde, yetkiyiDogrula, duzenleyenAdi, dosyalar })
+    : await harcama.guncelle(hedef, govde, null, { yetkiyiDogrula, duzenleyenAdi });
   await yetkiyiDogrula();
   return harcamaGorunumu(kalem);
+}
+
+async function firmaHarcamaKalemiSil(token, kalemId) {
+  const { filtre, yetkiyiDogrula } = await firmaHarcamaBelgesi(token);
+  const sonuc = await harcama.sil(harcama.kalemFiltresi(filtre, kalemId), { yetkiyiDogrula });
+  await yetkiyiDogrula();
+  return sonuc;
 }
 
 async function firmaHarcamaEvrakYetkisi(token, kalemId) {
   const { filtre, yetkiyiDogrula } = await firmaHarcamaBelgesi(token);
-  return { filtre: harcama.kalemFiltresi({ ...filtre, kaynak: 'firma' }, kalemId), yetkiyiDogrula };
+  return { filtre: harcama.kalemFiltresi(filtre, kalemId), yetkiyiDogrula };
 }
 
 async function firmaHarcamaEvrakBaglami(token, kalemId) {
@@ -493,9 +522,9 @@ async function firmaHarcamaEvrakiYukle(token, kalemId, { istekId } = {}, dosyala
 }
 
 module.exports = {
-  SAYFA_YOLU, linkGetir, linkUret, linkKapat, belgeBul, portalVerisi, firmaGerceklesmesi, firmaKalemiEkle, firmaKalemiGuncelle,
+  SAYFA_YOLU, linkGetir, linkUret, linkKapat, belgeBul, portalVerisi, firmaGerceklesmesi, firmaKalemiEkle, firmaKalemiGuncelle, firmaKalemiSil,
   firmaFaturaEvrakBaglami, firmaFaturaEvrakiYukle,
-  firmaHarcamalariListele, firmaHarcamaKalemiEkle, firmaHarcamaKalemiGuncelle, firmaHarcamaEvrakBaglami, firmaHarcamaEvrakiYukle,
+  firmaHarcamalariListele, firmaHarcamaKalemiEkle, firmaHarcamaKalemiGuncelle, firmaHarcamaKalemiSil, firmaHarcamaEvrakBaglami, firmaHarcamaEvrakiYukle,
   // test için
   belgeGorunumu, kalemGorunumu
 };

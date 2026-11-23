@@ -17,4 +17,21 @@ const EVRAK_ALANLARI = {
 
 const EVRAK_TURLERI = [...new Set(Object.values(EVRAK_ALANLARI).flatMap((alanlar) => Object.values(alanlar).map((e) => e.tur)))];
 
-module.exports = { EVRAK_BOYUTU, EVRAK_SAYISI, EVRAK_ALANLARI, EVRAK_TURLERI };
+const EVRAK_ETIKETLERI = {
+  fatura_pdf: 'Fatura PDF', fatura_xml: 'Fatura XML', yevmiye_pdf: 'Yevmiye Kaydı PDF',
+  beyanname_pdf: 'Beyanname PDF', yurtdisi_fatura_pdf: 'Yurt Dışı Fatura PDF'
+};
+
+function eksikEvraklariBul(listType, evraklar = []) {
+  return Object.entries(EVRAK_ALANLARI[listType]).filter(([, { tur }]) => !evraklar.some((e) => e.tur === tur))
+    .map(([alan, { tur }]) => ({ alan, tur, etiket: EVRAK_ETIKETLERI[tur] }));
+}
+
+function zorunluEvraklariDogrula(listType, evraklar) {
+  const eksikEvraklar = eksikEvraklariBul(listType, evraklar);
+  if (eksikEvraklar.length) throw Object.assign(new Error(`Eksik evraklar: ${eksikEvraklar.map((e) => e.etiket).join(', ')} yükleyin.`), {
+    status: 400, code: 'ZORUNLU_EVRAK_EKSIK', eksikEvraklar
+  });
+}
+
+module.exports = { EVRAK_BOYUTU, EVRAK_SAYISI, EVRAK_ALANLARI, EVRAK_TURLERI, eksikEvraklariBul, zorunluEvraklariDogrula };

@@ -56,7 +56,7 @@ async function envanter() {
     hepsi.push(kayit('cariHareket', d.dosyaYolu, d.dosyaAdi, d.dosyaBoyutu, d.dosyaTipi));
   }
 
-  const harcamalar = HarcamaKalemi.find({ 'evraklar.0': { $exists: true } })
+  const harcamalar = HarcamaKalemi.find({ silinmeTarihi: null, 'evraklar.0': { $exists: true } })
     .select('evraklar').schemaLevelProjections(false).lean().cursor();
   for await (const harcama of harcamalar) {
     for (const evrak of harcama.evraklar) hepsi.push(ozelKayit('harcamaTakip', evrak));

@@ -12,6 +12,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import EditIcon from '@mui/icons-material/Edit';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import api, { uploadPost } from '../../utils/axios';
 import svc from '../../services/tesvikMakineService';
 import { birimEtiketi } from '../../utils/makineFormat';
@@ -22,6 +23,7 @@ import { YatirimCinsiTablosu, UrunTablosu, OzelSartTablosu, DestekUnsuruTablosu 
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli from '../../components/Tesvik/KalemEvrakPaneli';
+import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import { HARCAMA_SEKMELERI, GERCEKLESME_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
 import Harcamalar from '../TesvikMakine/Harcamalar';
 import GerceklesmeOzeti from '../TesvikMakine/GerceklesmeOzeti';
@@ -201,10 +203,12 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   const kod = ithal ? 'USD' : 'TRY';
   const etiket = ithal ? { tarih: 'Beyanname Tarihi', no: 'Beyanname No' } : { tarih: 'Fatura Tarihi', no: 'Fatura Sayısı' };
   const [form, setForm] = useState(BOS_KALEM);
+  const [dosyalar, setDosyalar] = useState({});
   const [duzenlenen, setDuzenlenen] = useState(null);
   const [giren, setGiren] = useState(() => { try { return localStorage.getItem(GIREN_ANAHTARI) || ''; } catch (_) { return ''; } });
   const [islem, setIslem] = useState('');
   const devamEdenIstek = useRef(null);
+  const sonKayitIstegi = useRef(null);
   const [evrakKalemiId, setEvrakKalemiId] = useState(null);
   const [hata, setHata] = useState('');
   const [bilgi, setBilgi] = useState('');
@@ -214,9 +218,12 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   if (dovizliKalem) degerler.malBedeliTl = form.malBedeliTl;
   const degisenler = duzenlenen ? Object.fromEntries(Object.entries(degerler)
     .filter(([alan, deger]) => deger !== duzenlenen.ilkDegerler[alan])) : degerler;
+  const kayitliEvraklar = duzenlenen ? makine.kalemler.find((kalem) => kalem._id === duzenlenen.id)?.evraklar || [] : [];
+  const dosyaVar = Object.values(dosyalar).some((liste) => liste.length > 0);
+  const evrakHatasi = eksikEvrakMesaji({ ithal, evraklar: kayitliEvraklar, dosyalar });
   const malBedeliHatasi = dovizliKalem && form.malBedeliTl != null
     && (!(form.malBedeliTl > 0) || !/^\d{1,13}(?:\.\d{1,2})?$/.test(String(form.malBedeliTl)));
-  const formGecerli = Object.keys(degisenler).length > 0
+  const formGecerli = (Object.keys(degisenler).length > 0 || dosyaVar)
     && (!Object.hasOwn(degisenler, 'tarih') || form.tarih)
     && (!Object.hasOwn(degisenler, 'no') || form.no.trim())
     && (!Object.hasOwn(degisenler, 'tutar') || Number(form.tutar) > 0)
@@ -252,6 +259,8 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   const formuTemizle = () => {
     setDuzenlenen(null);
     setForm(BOS_KALEM);
+    setDosyalar({});
+    sonKayitIstegi.current = null;
   };
 
   const duzenle = (kalem) => {
@@ -262,6 +271,9 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
       tutar: Number(kalem.tutar) || 0, adet: kalem.adet || '', malBedeliTl: kalem.malBedeliTl ?? null
     };
     setForm(ilkForm);
+    setDosyalar({});
+    sonKayitIstegi.current = null;
+    setEvrakKalemiId(null);
     setDuzenlenen({
       id: kalem._id, paraBirimi: ithal ? kalem.tutarParaBirimi || kod : 'TRY',
       ilkDegerler: { ...kalemAlanlari(ilkForm), malBedeliTl: ilkForm.malBedeliTl }
@@ -271,6 +283,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
 
   const kaydet = async () => {
     if (devamEdenIstek.current || !formGecerli) return;
+    if (evrakHatasi) return;
     const yevmiyeNo = form.yevmiyeNo.trim();
     const yevmiyeTarihi = form.yevmiyeTarihi || null;
     const yevmiyeBilgisi = [
@@ -284,10 +297,16 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
     try {
       const govde = { listType: makine.listType, rowId: makine.rowId, ...degisenler, giren: giren.trim() };
       if (!duzenlenen && ithal) govde.tutarParaBirimi = 'TRY';
+      const icerik = JSON.stringify(govde);
+      if (!sonKayitIstegi.current || sonKayitIstegi.current.icerik !== icerik || sonKayitIstegi.current.dosyalar !== dosyalar) {
+        sonKayitIstegi.current = { icerik, dosyalar, id: window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      }
+      if (dosyaVar) govde.istekId = sonKayitIstegi.current.id;
+      const gonderilecek = dosyaVar ? evrakliFormData(govde, dosyalar) : govde;
       const secenekler = { signal: denetim.signal };
       const sonuc = duzenlenen
-        ? await svc.musteriFaturaKalemiGuncelle(token, duzenlenen.id, govde, secenekler)
-        : (await api.post(`/musteri-belge/${encodeURIComponent(token)}/fatura-kalemi`, govde, secenekler)).data?.data;
+        ? await svc.musteriFaturaKalemiGuncelle(token, duzenlenen.id, gonderilecek, secenekler)
+        : await svc.musteriFaturaKalemiEkle(token, gonderilecek, secenekler);
       if (denetim.signal.aborted) return;
       const guncel = makineYaniti(sonuc);
       try { localStorage.setItem(GIREN_ANAHTARI, giren); } catch (_) { /* gizli sekme */ }
@@ -296,7 +315,27 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
       onKaydedildi(guncel);
       if (guncel.yeniKalemId) setEvrakKalemiId(guncel.yeniKalemId);
     } catch (e) {
-      if (!denetim.signal.aborted) setHata(e?.response?.data?.message || e?.message || 'Kaydedilemedi. Lütfen tekrar deneyin.');
+      if (!denetim.signal.aborted) setHata(e?.kullaniciMesaji || e?.response?.data?.message || e?.message || 'Kaydedilemedi. Lütfen tekrar deneyin.');
+    } finally { islemiBitir(denetim); }
+  };
+
+  const sil = async (kalem) => {
+    if (devamEdenIstek.current || !kalem.silinebilir) return;
+    if (!window.confirm(`${etiket.no}: ${kalem.no || '—'}\n\nBu kalem ve bağlı evrakları silinsin mi?`)) return;
+    const denetim = islemiBaslat('sil');
+    if (!denetim) return;
+    setHata(''); setBilgi('');
+    try {
+      const sonuc = await svc.musteriFaturaKalemiSil(token, kalem._id,
+        { rowId: makine.rowId, listType: makine.listType }, { signal: denetim.signal });
+      if (denetim.signal.aborted) return;
+      const guncel = makineYaniti(sonuc);
+      if (duzenlenen?.id === kalem._id) formuTemizle();
+      if (String(evrakKalemiId) === String(kalem._id)) setEvrakKalemiId(null);
+      onKaydedildi(guncel);
+      setBilgi('Kalem silindi.');
+    } catch (e) {
+      if (!denetim.signal.aborted) setHata(e?.kullaniciMesaji || e?.response?.data?.message || e?.message || 'Silinemedi. Lütfen tekrar deneyin.');
     } finally { islemiBitir(denetim); }
   };
 
@@ -346,7 +385,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
               </TableHead>
               <TableBody>
                 {makine.kalemler.map((k) => {
-                  const yuklenebilir = k.kaynak === 'firma' && !!k._id;
+                  const yuklenebilir = !!k._id && (k.evrakEklenebilir ?? k.kaynak === 'firma');
                   const evraklarAcik = yuklenebilir && String(evrakKalemiId) === String(k._id);
                   return (
                     <React.Fragment key={k._id}>
@@ -378,6 +417,8 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>
                           {k.duzenlenebilir && <IconButton size="small" aria-label={`${k.no || 'Kalem'} düzenle`}
                             disabled={!!islem} onClick={() => duzenle(k)}><EditIcon fontSize="small" /></IconButton>}
+                          {k.silinebilir && <IconButton size="small" color="error" aria-label={`${k.no || 'Kalem'} sil`}
+                            disabled={!!islem} onClick={() => sil(k)}><DeleteOutlineIcon fontSize="small" /></IconButton>}
                         </TableCell>
                       </TableRow>
                       {evraklarAcik && (
@@ -442,6 +483,9 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
                 onChange={(e) => setGiren(e.target.value)} disabled={!!islem} />
             </Grid>
           </Grid>
+          <KalemEvrakGirdileri key={duzenlenen?.id || 'yeni'} ithal={ithal} dosyalar={dosyalar}
+            onChange={setDosyalar} disabled={!!islem} evraklar={kayitliEvraklar} />
+          {evrakHatasi && <Alert severity="info" sx={{ mt: 1 }}>{evrakHatasi}</Alert>}
         </Box>
         {hata && <Alert severity="error" sx={{ mt: 2 }}>{hata}</Alert>}
         {bilgi && <Alert severity="success" sx={{ mt: 2 }}>{bilgi}</Alert>}

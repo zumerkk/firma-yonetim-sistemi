@@ -1,10 +1,14 @@
 // 🛠️ Teşvik Makine Teçhizat Yönetimi - Frontend API servisi
-import api, { uploadPost } from '../utils/axios';
+import api, { uploadPost, uploadPatch } from '../utils/axios';
 
 const base = '/tesvik-makine';
 const d = (r) => r.data?.data;
 const harcamaYolu = (model, belgeId) => `${base}/certificates/${model}/${belgeId}/harcamalar`;
 const musteriBelgeYolu = (token) => `/musteri-belge/${encodeURIComponent(token)}`;
+const veriYaz = (method, url, veri, options) => {
+  if (veri instanceof FormData) return (method === 'post' ? uploadPost : uploadPatch)(url, veri, options).then(d);
+  return (options === undefined ? api[method](url, veri) : api[method](url, veri, options)).then(d);
+};
 
 const tesvikMakineService = {
   // Meta & dashboard
@@ -22,22 +26,28 @@ const tesvikMakineService = {
   getCertReminders: (m, id) => api.get(`${base}/certificates/${m}/${id}/reminders`).then(d),
   getCertTimeline: (m, id) => api.get(`${base}/certificates/${m}/${id}/timeline`).then(d),
   harcamalariGetir: (m, id, { signal } = {}) => api.get(harcamaYolu(m, id), { signal }).then(d),
-  harcamaEkle: (m, id, veri) => api.post(harcamaYolu(m, id), veri).then(d),
-  harcamaGuncelle: (m, id, kalemId, veri) => api.patch(`${harcamaYolu(m, id)}/${kalemId}`, veri).then(d),
+  harcamaEkle: (m, id, veri, options) => veriYaz('post', harcamaYolu(m, id), veri, options),
+  harcamaGuncelle: (m, id, kalemId, veri, options) => veriYaz('patch', `${harcamaYolu(m, id)}/${kalemId}`, veri, options),
   harcamaSil: (m, id, kalemId) => api.delete(`${harcamaYolu(m, id)}/${kalemId}`).then(d),
   harcamaEvrakiYukle: (m, id, kalemId, formData, options) =>
     uploadPost(`${harcamaYolu(m, id)}/${kalemId}/evrak`, formData, options).then(d),
   harcamaEvrakiIndir: (m, id, kalemId, evrakId) =>
     api.get(`${harcamaYolu(m, id)}/${kalemId}/evrak/${evrakId}`, { responseType: 'blob', timeout: 120000 }),
   musteriHarcamalariniGetir: (token, options) => api.get(`${musteriBelgeYolu(token)}/harcamalar`, options).then(d),
-  musteriHarcamaEkle: (token, veri, options) => api.post(`${musteriBelgeYolu(token)}/harcamalar`, veri, options).then(d),
+  musteriHarcamaEkle: (token, veri, options) => veriYaz('post', `${musteriBelgeYolu(token)}/harcamalar`, veri, options),
   musteriHarcamaGuncelle: (token, kalemId, veri, options) =>
-    api.patch(`${musteriBelgeYolu(token)}/harcamalar/${encodeURIComponent(kalemId)}`, veri, options).then(d),
+    veriYaz('patch', `${musteriBelgeYolu(token)}/harcamalar/${encodeURIComponent(kalemId)}`, veri, options),
+  musteriHarcamaSil: (token, kalemId, options) =>
+    api.delete(`${musteriBelgeYolu(token)}/harcamalar/${encodeURIComponent(kalemId)}`, options).then(d),
   musteriHarcamaEvrakiYukle: (token, kalemId, formData, options) =>
     uploadPost(`${musteriBelgeYolu(token)}/harcamalar/${encodeURIComponent(kalemId)}/evrak`, formData, options).then(d),
   musteriGerceklesmesiniGetir: (token, options) => api.get(`${musteriBelgeYolu(token)}/gerceklesme`, options).then(d),
+  musteriFaturaKalemiEkle: (token, veri, options) =>
+    veriYaz('post', `${musteriBelgeYolu(token)}/fatura-kalemi`, veri, options),
   musteriFaturaKalemiGuncelle: (token, kalemId, veri, options) =>
-    api.patch(`${musteriBelgeYolu(token)}/fatura-kalemi/${encodeURIComponent(kalemId)}`, veri, options).then(d),
+    veriYaz('patch', `${musteriBelgeYolu(token)}/fatura-kalemi/${encodeURIComponent(kalemId)}`, veri, options),
+  musteriFaturaKalemiSil: (token, kalemId, veri, options) =>
+    api.delete(`${musteriBelgeYolu(token)}/fatura-kalemi/${encodeURIComponent(kalemId)}`, { ...options, data: veri }).then(d),
   getGerceklesme: (m, id, { signal } = {}) =>
     api.get(`${base}/certificates/${m}/${id}/gerceklesme`, { signal }).then(d),
 
@@ -46,8 +56,8 @@ const tesvikMakineService = {
   getProcess: (id) => api.get(`${base}/process/${id}`).then(d),
   updateFields: (id, body) => api.patch(`${base}/process/${id}/fields`, body).then(d),
   // Çoklu fatura kalemi — toplamlar makine ana listesine yansır
-  faturaKalemiEkle: (id, kalem) => api.post(`${base}/process/${id}/fatura-kalemleri`, kalem).then(d),
-  faturaKalemiGuncelle: (id, kalemId, kalem) => api.patch(`${base}/process/${id}/fatura-kalemleri/${kalemId}`, kalem).then(d),
+  faturaKalemiEkle: (id, kalem, options) => veriYaz('post', `${base}/process/${id}/fatura-kalemleri`, kalem, options),
+  faturaKalemiGuncelle: (id, kalemId, kalem, options) => veriYaz('patch', `${base}/process/${id}/fatura-kalemleri/${kalemId}`, kalem, options),
   faturaKalemiSil: (id, kalemId) => api.delete(`${base}/process/${id}/fatura-kalemleri/${kalemId}`).then(d),
   faturaKalemiEvrakYukle: (id, kalemId, formData, options) =>
     uploadPost(`${base}/process/${id}/fatura-kalemleri/${kalemId}/evrak`, formData, options).then(d),

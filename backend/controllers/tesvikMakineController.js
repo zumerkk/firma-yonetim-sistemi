@@ -60,12 +60,12 @@ function fail(res, err) {
     BAD_INPUT: 400, EMPTY_CONTENT: 400,
     FATURA_GECERSIZ: 400, FATURA_YOK: 404, FATURA_CAKISMA: 409, BELGE_SURESI_DOLDU: 409
   };
-  const httpStatus = codeMap[err && err.code] || 500;
+  const httpStatus = codeMap[err && err.code] || err?.status || 500;
   if (httpStatus >= 500) console.error('🚨 [tesvikMakine] hata:', err && (err.stack || err.message));
   return res.status(httpStatus).json({
     success: false,
     message: err && err.message ? err.message : 'Beklenmeyen bir hata oluştu',
-    code: err && err.code, missing: err && err.missing
+    code: err && err.code, missing: err && err.missing, ...(err?.eksikEvraklar && { eksikEvraklar: err.eksikEvraklar })
   });
 }
 
@@ -479,8 +479,8 @@ exports.faturaEvrakiYukle = async (req, res) => {
 exports.faturaKalemiEkle = wrap(async (req, res) => {
   const proc = await loadProc(req.params.id);
   const govde = req.body || {};
-  const kalemId = new mongoose.Types.ObjectId();
-  await mps.faturaKalemiEkle(proc, govde, { user: req.user, kaynak: 'personel', kalemId, eskiIstemci: govde.tutarParaBirimi !== 'TRY' });
+  const { kalemId } = await faturaEvrakService.makineKaleminiKaydet({ proc, girdi: govde, dosyalar: req.files || {},
+    kim: { user: req.user, kaynak: 'personel', eskiIstemci: govde.tutarParaBirimi !== 'TRY' } });
   res.json({ success: true, message: 'Fatura kalemi kaydedildi', data: { ...faturaYaniti(proc.toJSON()), yeniKalemId: String(kalemId) } });
 });
 
@@ -488,7 +488,8 @@ exports.faturaKalemiEkle = wrap(async (req, res) => {
 exports.faturaKalemiGuncelle = wrap(async (req, res) => {
   const proc = await loadProc(req.params.id);
   const govde = req.body || {};
-  await mps.faturaKalemiGuncelle(proc, req.params.kalemId, govde, { user: req.user, eskiIstemci: govde.tutarParaBirimi !== 'TRY' });
+  await faturaEvrakService.makineKaleminiKaydet({ proc, kalemId: req.params.kalemId, girdi: govde, dosyalar: req.files || {}, duzenle: true,
+    kim: { user: req.user, eskiIstemci: govde.tutarParaBirimi !== 'TRY' } });
   res.json({ success: true, message: 'Fatura kalemi güncellendi', data: faturaYaniti(proc.toJSON()) });
 });
 

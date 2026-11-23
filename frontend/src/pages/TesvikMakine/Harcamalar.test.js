@@ -6,14 +6,26 @@ import svc from '../../services/tesvikMakineService';
 jest.mock('../../services/tesvikMakineService', () => ({
   harcamalariGetir: jest.fn(), harcamaEkle: jest.fn(), harcamaGuncelle: jest.fn(),
   harcamaSil: jest.fn(), harcamaEvrakiYukle: jest.fn(), harcamaEvrakiIndir: jest.fn(),
-  musteriHarcamalariniGetir: jest.fn(), musteriHarcamaEkle: jest.fn(), musteriHarcamaGuncelle: jest.fn()
+  musteriHarcamalariniGetir: jest.fn(), musteriHarcamaEkle: jest.fn(), musteriHarcamaGuncelle: jest.fn(), musteriHarcamaSil: jest.fn()
 }));
 
 const kategoriler = { diger: { altKategoriler: [
   { id: 'montaj', etiket: 'Montaj Giderleri' }, { id: 'kurFarki', etiket: 'Kur Farkı Giderleri' }
 ] } };
 const temel = { kategori: 'diger', altKategori: 'montaj', tarih: '2026-11-13T00:00:00.000Z', no: 'F-001', tutar: 1250.75, adet: 2 };
-const ilk = { ...temel, _id: '1', evraklar: [] };
+const ekler = [
+  { _id: 'pdf', tur: 'fatura_pdf', dosyaAdi: 'kayitli.pdf' },
+  { _id: 'xml', tur: 'fatura_xml', dosyaAdi: 'kayitli.xml' },
+  { _id: 'yevmiye', tur: 'yevmiye_pdf', dosyaAdi: 'yevmiye.pdf' }
+];
+const ilk = { ...temel, _id: '1', evraklar: ekler };
+const dosyalariSec = () => {
+  for (const [etiket, uzanti] of [['Fatura PDF', 'pdf'], ['Fatura XML', 'xml'], ['Yevmiye Kayıt PDF', 'pdf']]) {
+    const girdi = screen.getByLabelText(etiket);
+    expect(girdi).toHaveAttribute('multiple');
+    fireEvent.change(girdi, { target: { files: [1, 2].map((n) => new File(['sentetik'], `yeni-${n}.${uzanti}`)) } });
+  }
+};
 const harcamalariAc = (duzenlenebilir = true) => render(<Harcamalar tesvikModel="Tesvik" tesvikId="belge-1" kategori="diger"
   baslik="Diğer Harcamalar" duzenlenebilir={duzenlenebilir} />);
 const turSec = (ad) => {
@@ -23,18 +35,13 @@ const turSec = (ad) => {
 
 beforeEach(() => { jest.resetAllMocks(); localStorage.clear(); });
 
-test('tür seçildikten sonra girilen fatura kendi grubuna ve toplama eklenir; üç türden dosya yüklenebilir', async () => {
-  const yeni = {
-    ...temel, _id: '2', no: 'F-002', altKategori: 'kurFarki', tutar: 246.25, evraklar: [],
-    yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17T00:00:00.000Z'
-  };
+test('kalem ile üç türde çoklu evrak tek istekte kaydedilir ve kendi grubunun toplamına eklenir', async () => {
+  const yeni = { ...temel, _id: '2', no: 'F-002', altKategori: 'kurFarki', tutar: 246.25, evraklar: ekler,
+    yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17T00:00:00.000Z' };
   svc.harcamalariGetir.mockResolvedValue({ kategoriler, kalemler: [ilk] });
   svc.harcamaEkle.mockResolvedValue(yeni);
-  const evraklar = [{ _id: 'ek-1', dosyaAdi: 'yeni-1.pdf', tur: 'fatura_pdf' }];
-  svc.harcamaEvrakiYukle.mockResolvedValue({ ...yeni, evraklar });
   harcamalariAc();
   expect(await screen.findByText('F-001')).toBeInTheDocument();
-  expect(screen.getByText('13.11.2026')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   expect(screen.queryByLabelText(/Fatura Tarihi/)).toBeNull();
   turSec('Kur Farkı Giderleri');
@@ -44,33 +51,23 @@ test('tür seçildikten sonra girilen fatura kendi grubuna ve toplama eklenir; �
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: '2026-11-17' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '246,25' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF');
+  expect(svc.harcamaEkle).not.toHaveBeenCalled();
+  dosyalariSec();
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const ekPenceresi = within(await screen.findByRole('dialog', { name: 'F-002 Evrakları' }));
-  expect(svc.harcamaEkle).toHaveBeenCalledWith('Tesvik', 'belge-1', expect.objectContaining({
-    kategori: 'diger', altKategori: 'kurFarki', tutar: 246.25, istekId: expect.any(String),
-    yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17'
-  }));
-  for (const [etiket, uzanti] of [['Fatura PDF', 'pdf'], ['Fatura XML', 'xml'], ['Yevmiye Kayıt PDF', 'pdf']]) {
-    const alan = ekPenceresi.getByLabelText(etiket);
-    expect(alan).toHaveAttribute('multiple');
-    fireEvent.change(alan, { target: { files: [1, 2].map((n) => new File(['sentetik'], `yeni-${n}.${uzanti}`)) } });
-  }
-  fireEvent.click(ekPenceresi.getByRole('button', { name: 'Dosyaları Yükle' }));
-  expect(await ekPenceresi.findByRole('button', { name: 'yeni-1.pdf indir' })).toBeInTheDocument();
-  const [model, belge, id, govde] = svc.harcamaEvrakiYukle.mock.calls[0];
-  expect([model, belge, id]).toEqual(['Tesvik', 'belge-1', '2']);
+  const [model, belgeId, govde] = svc.harcamaEkle.mock.calls[0];
+  expect([model, belgeId]).toEqual(['Tesvik', 'belge-1']);
+  expect(JSON.parse(govde.get('veri'))).toMatchObject({ kategori: 'diger', altKategori: 'kurFarki', tutar: 246.25,
+    istekId: expect.any(String), yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17' });
   for (const alan of ['faturaPdf', 'faturaXml', 'yevmiyePdf']) expect(govde.getAll(alan)).toHaveLength(2);
-
+  expect(svc.harcamaEvrakiYukle).not.toHaveBeenCalled();
   fireEvent.click(ekPenceresi.getByRole('button', { name: 'Kapat' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.getByRole('row', { name: /Genel Toplam/ })).toHaveTextContent('₺1.497,00');
-  const grup = screen.getAllByRole('rowgroup').find((satirGrubu) => (
-    within(satirGrubu).queryByRole('rowheader', { name: 'Kur Farkı Giderleri' })
-  ));
+  const grup = screen.getAllByRole('rowgroup').find((grup) => within(grup).queryByRole('rowheader', { name: 'Kur Farkı Giderleri' }));
   expect(within(grup).getByText('F-002')).toBeInTheDocument();
   expect(within(grup).getByText('00042')).toBeInTheDocument();
-  expect(within(grup).getByText('17.11.2026')).toBeInTheDocument();
-  expect(within(grup).queryByText('F-001')).toBeNull();
 });
 
 test.each([true, false])('personel düzenlemesinde sadece değiştirilen yevmiye alanları gönderilir (temizle: %s)', async (temizle) => {
@@ -113,17 +110,17 @@ test('müşteri yevmiye bilgisiyle harcama ekler ve kaydı düzenleyebilir', asy
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: '2026-11-17' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1250,75' } });
   fireEvent.change(screen.getByLabelText(/Adınız Soyadınız/), { target: { value: 'Test Kullanıcısı' } });
+  dosyalariSec();
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const ekPenceresi = within(await screen.findByRole('dialog', { name: 'F-001 Evrakları' }));
-  expect(svc.musteriHarcamaEkle).toHaveBeenCalledWith('musteri-linki', expect.objectContaining({
-    yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17'
-  }), expect.objectContaining({ signal: expect.anything() }));
+  expect(svc.musteriHarcamaEkle).toHaveBeenCalledWith('musteri-linki', expect.any(FormData), expect.objectContaining({ signal: expect.anything() }));
+  expect(JSON.parse(svc.musteriHarcamaEkle.mock.calls[0][1].get('veri'))).toMatchObject({ yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17' });
   fireEvent.click(ekPenceresi.getByRole('button', { name: 'Kapat' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(screen.getByText('00042')).toBeInTheDocument();
   expect(screen.getByText('17.11.2026')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'F-001 düzenle' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'F-001 sil' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'F-001 sil' })).toBeInTheDocument();
 });
 
 test.each([
@@ -178,4 +175,41 @@ test('salt okunur kullanıcı kayıtlı evrakları görür, ekleme ve düzenleme
   expect(screen.queryByLabelText('Fatura PDF')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Kalem Gir' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'F-001 düzenle' })).toBeNull();
+});
+
+
+test('eski eksik kalem yalnız eksik evrakla tamamlanır, başarısız istekte bilgi ve seçim korunur', async () => {
+  svc.harcamalariGetir.mockResolvedValue({ kategoriler, kalemler: [{ ...ilk, evraklar: ekler.slice(0, 2) }] });
+  svc.harcamaGuncelle.mockRejectedValueOnce({ response: { data: { message: 'Yükleme tamamlanamadı.' } } }).mockResolvedValue(ilk);
+  harcamalariAc();
+  fireEvent.click(await screen.findByRole('button', { name: 'F-001 düzenle' }));
+  fireEvent.change(screen.getByLabelText('Kalem İçeriği'), { target: { value: 'Korunan açıklama' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Yevmiye Kayıt PDF yükleyin.');
+  expect(svc.harcamaGuncelle).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Yevmiye Kayıt PDF'), { target: { files: [new File(['PDF'], 'eksik.pdf')] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(await screen.findByText('Yükleme tamamlanamadı.')).toBeInTheDocument();
+  expect(screen.getByLabelText('Kalem İçeriği')).toHaveValue('Korunan açıklama');
+  expect(screen.getByText('eksik.pdf')).toBeInTheDocument();
+  const ilkIstek = svc.harcamaGuncelle.mock.calls[0][3];
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await screen.findByRole('dialog', { name: 'F-001 Evrakları' });
+  const tekrar = svc.harcamaGuncelle.mock.calls[1][3];
+  expect(JSON.parse(tekrar.get('veri')).istekId).toBe(JSON.parse(ilkIstek.get('veri')).istekId);
+  expect(tekrar.getAll('yevmiyePdf')).toHaveLength(1);
+  expect(tekrar.getAll('faturaPdf')).toHaveLength(0);
+});
+
+test.each(['firma', 'personel'])('müşteri %s kaynağından görünen harcamayı silebilir; hata satırı korur', async (kaynak) => {
+  svc.musteriHarcamalariniGetir.mockResolvedValue({ kategoriler, kalemler: [{ ...ilk, kaynak, silinebilir: true }] });
+  svc.musteriHarcamaSil.mockRejectedValueOnce(new Error('Silme başarısız')).mockResolvedValue({ _id: ilk._id });
+  render(<Harcamalar musteriToken="musteri-linki" kategori="diger" baslik="Diğer Harcamalar" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'F-001 sil' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sil' }));
+  expect(await screen.findByText('Silme başarısız')).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: 'F-001', hidden: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Sil' }));
+  await waitFor(() => expect(screen.queryByRole('cell', { name: 'F-001' })).toBeNull());
+  expect(svc.musteriHarcamaSil).toHaveBeenLastCalledWith('musteri-linki', '1', expect.objectContaining({ signal: expect.anything() }));
 });

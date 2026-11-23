@@ -187,12 +187,17 @@ test.each([
     _id: belgeId, yatirimciUnvan: 'Sentetik Firma', musteriPortal: { token: musteriToken },
     makineListeleri: { [liste]: [{ rowId, makineId: '1', adiVeOzelligi: 'Test Makinesi', gumrukDovizKodu: 'EUR' }] }
   });
-  const kalem = await request(app).post(`${musteriYolu}/fatura-kalemi`)
-    .send({ rowId, listType, tarih: '2026-11-11', no: 'TEST-1', tutar: 123, tutarParaBirimi: 'TRY', adet: 1, giren: 'Test Müşteri' })
-    .expect(200);
-  const kalemId = kalem.body.data.yeniKalemId;
   const xml = Buffer.from('<?xml version="1.0"?><Invoice><ID>TEST-1</ID></Invoice>');
   const ithalMi = listType === 'import';
+  const kalem = await request(app).post(`${musteriYolu}/fatura-kalemi`)
+    .field('veri', JSON.stringify({ rowId, listType, tarih: '2026-11-11', no: 'TEST-1', tutar: 123,
+      tutarParaBirimi: 'TRY', adet: 1, giren: 'Test Müşteri', istekId: `sentetik-ilk-${listType}` }))
+    .attach(pdfAlan, icerik, { filename: 'ilk-belge.pdf', contentType: 'application/pdf' })
+    .attach(ucuncuAlan, ithalMi ? icerik : xml, { filename: `ilk-${ucuncuAd}`, contentType: ithalMi ? 'application/pdf' : 'application/xml' })
+    .attach('yevmiyePdf', icerik, { filename: 'ilk-yevmiye.pdf', contentType: 'application/pdf' })
+    .expect(200);
+  const kalemId = kalem.body.data.yeniKalemId;
+  const ilkEkler = kalem.body.data.kalemler.find((k) => k._id === kalemId).evraklar;
   expect(kalem.body.data).toMatchObject({ faturaTutarToplamlari: { TRY: 123 }, faturaToplami: 123 });
   try {
     const yukleme = await request(app).post(`${musteriYolu}/fatura-kalemi/${kalemId}/evrak`)
@@ -203,7 +208,9 @@ test.each([
       .attach('yevmiyePdf', icerik, { filename: 'yevmiye.pdf', contentType: 'application/pdf' })
       .expect(200);
     const ekler = yukleme.body.data.kalemler.find((k) => k._id === kalemId).evraklar;
-    expect(ekler.map((e) => e.dosyaAdi)).toEqual(['ek-1.pdf', 'ek-2.pdf', ucuncuAd, 'yevmiye.pdf']);
+    expect(ekler.map((e) => e.dosyaAdi)).toEqual([
+      ...ilkEkler.map((e) => e.dosyaAdi), 'ek-1.pdf', 'ek-2.pdf', ucuncuAd, 'yevmiye.pdf'
+    ]);
     const surec = await MachineProcess.findOne({ tesvikId: belgeId, rowId });
     for (const ek of ekler) {
       const yanit = await request(app).get(evrakYolu(surec, kalemId, ek._id)).auth(token, { type: 'bearer' })

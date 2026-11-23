@@ -114,7 +114,7 @@ async function belgeGerceklesmesi(tesvikModel, tesvikId) {
       'rowId listType currency faturaKalemleriKaydedildi invoiceRealizedValue invoiceRealizedQty invoiceNo invoiceDate',
       'faturalar.tarih faturalar.no faturalar.icerik faturalar.tutar faturalar.tutarParaBirimi faturalar.malBedeliTl faturalar.adet faturalar.kaynak'
     ].join(' ')).lean(),
-    HarcamaKalemi.find(kapsam).select('kategori altKategori tarih no icerik adet tutar kaynak').sort({ createdAt: 1, _id: 1 }).lean()
+    HarcamaKalemi.find({ ...kapsam, silinmeTarihi: null }).select('kategori altKategori tarih no icerik adet tutar kaynak').sort({ createdAt: 1, _id: 1 }).lean()
   ]);
   return gerceklesmeyiHesapla(belge, surecler, harcamalar);
 }

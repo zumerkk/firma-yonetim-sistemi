@@ -25,6 +25,7 @@ const mps = require('../../services/tesvikMakine/machineProcessService');
 const mailService = require('../../services/tesvikMakine/mailService');
 const ctrl = require('../../controllers/tesvikMakineController');
 const { uploadMultiple, ALLOWED_EXT } = require('../../middleware/tesvikUpload');
+const kalemKaydiYukleme = require('../../middleware/kalemKaydiYukleme');
 const { MAIL_TEMPLATE_CODE } = require('../../constants/tesvikMakineMail');
 const MachineProcess = require('../../models/MachineProcess');
 const MailLog = require('../../models/MailLog');
@@ -64,8 +65,8 @@ beforeAll(async () => {
   app.post('/bulk/mail/send', uploadMultiple('ekler'), ctrl.bulkMailSend);
   app.post('/process', ctrl.ensureProcess);
   app.get('/process/:id', ctrl.getProcess);
-  app.post('/process/:id/fatura-kalemleri', ctrl.faturaKalemiEkle);
-  app.patch('/process/:id/fatura-kalemleri/:kalemId', ctrl.faturaKalemiGuncelle);
+  app.post('/process/:id/fatura-kalemleri', kalemKaydiYukleme, ctrl.faturaKalemiEkle);
+  app.patch('/process/:id/fatura-kalemleri/:kalemId', kalemKaydiYukleme, ctrl.faturaKalemiGuncelle);
 });
 
 afterAll(async () => {
@@ -79,16 +80,24 @@ beforeEach(async () => {
   jest.restoreAllMocks();
 });
 
+const pdf = Buffer.from('%PDF-1.4\nSentetik test\n%%EOF\n');
+const xml = Buffer.from('<?xml version="1.0"?><Invoice><ID>TEST</ID></Invoice>');
+const kalemiEkle = (adres, veri, listType = 'import') => {
+  const istek = request(app).post(adres).field('veri', JSON.stringify({ istekId: `fixture-${new ObjectId()}`, ...veri }));
+  if (listType === 'import') istek.attach('beyannamePdf', pdf, 'beyanname.pdf').attach('yurtdisiFaturaPdf', pdf, 'fatura.pdf');
+  else istek.attach('faturaPdf', pdf, 'fatura.pdf').attach('faturaXml', xml, { filename: 'fatura.xml', contentType: 'application/xml' });
+  return istek.attach('yevmiyePdf', pdf, 'yevmiye.pdf');
+};
+
 test.each([['local', 'y1'], ['import', 'i1']])('%s kaleminin yevmiye bilgileri eklenir, korunur ve ayrı ayrı temizlenir', async (listType, rowId) => {
   const proc = await mps.ensureProcess(hedef(rowId, listType));
   const adres = `/process/${proc._id}/fatura-kalemleri`;
   const kalem = { no: 'K-01', tutar: 1250.25, tutarParaBirimi: 'TRY' };
-  await request(app).post(adres).send({ ...kalem, yevmiyeNo: 7 }).expect(400);
-  await request(app).post(adres).send({ ...kalem, yevmiyeNo: 'X'.repeat(101) }).expect(400);
-  await request(app).post(adres).send({ ...kalem, yevmiyeTarihi: '2026-02-29' }).expect(400);
-  await request(app).post(adres).send({ ...kalem, yevmiyeTarihi: '2024-02-29T00:00:00Z' }).expect(400);
-  const { body: { data } } = await request(app).post(adres)
-    .send({ ...kalem, yevmiyeNo: '  0007  ', yevmiyeTarihi: '2024-02-29' }).expect(200);
+  await kalemiEkle(adres, { ...kalem, yevmiyeNo: 7 }, listType).expect(400);
+  await kalemiEkle(adres, { ...kalem, yevmiyeNo: 'X'.repeat(101) }, listType).expect(400);
+  await kalemiEkle(adres, { ...kalem, yevmiyeTarihi: '2026-02-29' }, listType).expect(400);
+  await kalemiEkle(adres, { ...kalem, yevmiyeTarihi: '2024-02-29T00:00:00Z' }, listType).expect(400);
+  const { body: { data } } = await kalemiEkle(adres, { ...kalem, yevmiyeNo: '  0007  ', yevmiyeTarihi: '2024-02-29' }, listType).expect(200);
   const guncelle = (veri) => request(app).patch(`${adres}/${data.yeniKalemId}`).send(veri);
   const yevmiye = { yevmiyeNo: '0007', yevmiyeTarihi: '2024-02-29T00:00:00.000Z' };
   expect(data.faturalar).toHaveLength(1);
@@ -118,11 +127,10 @@ test.each([
   });
   const proc = await mps.ensureProcess({ tesvikModel, tesvikId: belgeId, rowId: 'I1', listType: 'import' });
   const adres = `/process/${proc._id}/fatura-kalemleri`;
-  const eski = await request(app).post(adres).send({ no: 'ESKI', tutar: 100, adet: 1 }).expect(200);
+  const eski = await kalemiEkle(adres, { no: 'ESKI', tutar: 100, adet: 1 }).expect(200);
   expect(eski.body.data.faturalar[0].tutarParaBirimi).toBe('EUR');
 
-  const yeni = await request(app).post(adres)
-    .send({ no: 'YENI', tutar: 1250.25, adet: 2, tutarParaBirimi: 'TRY' }).expect(200);
+  const yeni = await kalemiEkle(adres, { no: 'YENI', tutar: 1250.25, adet: 2, tutarParaBirimi: 'TRY' }).expect(200);
   const { yeniKalemId } = yeni.body.data;
   expect(yeni.body.data.faturalar.find((k) => k._id === yeniKalemId)).toMatchObject({ tutar: 1250.25, tutarParaBirimi: 'TRY' });
   expect(yeni.body.data).toMatchObject({ invoiceRealizedValue: 1250.25, faturaTutarToplamlari: { TRY: 1250.25, EUR: 100 } });

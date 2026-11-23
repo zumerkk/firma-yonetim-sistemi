@@ -1,3 +1,10 @@
+const fs = require('fs-extra');
+const os = require('os');
+const path = require('path');
+const TMP = path.join(os.tmpdir(), `musteri-harcama-jest-${Date.now()}`);
+process.env.TESVIK_UPLOAD_DIR = TMP;
+delete process.env.CLOUDINARY_STORAGE_ENABLED;
+
 const express = require('express');
 const mongoose = require('mongoose');
 const request = require('supertest');
@@ -41,6 +48,7 @@ afterAll(async () => {
   if (sunucu) await new Promise((resolve) => sunucu.close(resolve));
   await mongoose.disconnect();
   if (mongo) await mongo.stop();
+  await fs.remove(TMP);
 });
 
 beforeEach(async () => {
@@ -54,7 +62,10 @@ beforeEach(async () => {
 
 afterEach(() => jest.restoreAllMocks());
 
-const kalemEkle = (baglanti, girdi = veri) => request(sunucu).post(adres(baglanti)).send(girdi);
+const kalemEkle = (baglanti, girdi = veri) => request(sunucu).post(adres(baglanti))
+  .field('veri', JSON.stringify(girdi)).attach('faturaPdf', pdf, 'ilk-fatura.pdf')
+  .attach('faturaXml', xml, { filename: 'ilk-fatura.xml', contentType: 'application/xml' })
+  .attach('yevmiyePdf', pdf, 'ilk-yevmiye.pdf');
 const evrakYolu = (baglanti, id) => `${adres(baglanti)}/${id}/evrak`;
 const ekYukle = (baglanti, id) => request(sunucu).post(evrakYolu(baglanti, id)).attach('faturaPdf', pdf, 'fatura.pdf');
 
@@ -66,7 +77,7 @@ test('firma kalemleri yalnız linkin belge modelinde oluşturulur ve personel al
   }] } });
   const eklenen = await kalemEkle(token, { ...veri, tesvikModel: 'YeniTesvik', tesvikId: new mongoose.Types.ObjectId(),
     kaynak: 'personel', olusturanKullanici: personel._id, girenAdi: 'Sahte personel', evraklar: [{ tur: 'fatura_pdf' }] }).expect(200);
-  expect(eklenen.body.data).toMatchObject({ kaynak: 'firma', girenAdi: veri.giren, icerik: veri.icerik, evraklar: [], evrakEklenebilir: true });
+  expect(eklenen.body.data).toMatchObject({ kaynak: 'firma', girenAdi: veri.giren, icerik: veri.icerik, evraklar: expect.arrayContaining([expect.objectContaining({ tur: 'fatura_pdf' }), expect.objectContaining({ tur: 'fatura_xml' }), expect.objectContaining({ tur: 'yevmiye_pdf' })]), evrakEklenebilir: true });
   const ayni = await kalemEkle(token).expect(200);
   expect(ayni.body.data._id).toBe(eklenen.body.data._id);
   await kalemEkle(token, { ...veri, giren: 'Farklı kişi' }).expect(409);
@@ -77,10 +88,10 @@ test('firma kalemleri yalnız linkin belge modelinde oluşturulur ve personel al
   const yanit = await request(sunucu).get(adres(token)).expect('Cache-Control', 'private, no-store').expect(200);
   expect(Object.keys(yanit.body.data.kategoriler)).toEqual(expect.arrayContaining(['arazi', 'bina', 'diger']));
   expect(yanit.body.data.kalemler).toEqual(expect.arrayContaining([
-    expect.objectContaining({ _id: String(staff._id), kaynak: 'personel', girenAdi: '', icerik: 'Özel personel açıklaması', evraklar: [], evrakEklenebilir: false, duzenlenebilir: true }),
+    expect.objectContaining({ _id: String(staff._id), kaynak: 'personel', girenAdi: '', icerik: 'Özel personel açıklaması', evraklar: [expect.objectContaining({ tur: 'fatura_pdf', dosyaAdi: 'ozel-personel.pdf' })], evrakEklenebilir: true, duzenlenebilir: true }),
     expect.objectContaining({ _id: ayni.body.data._id, kaynak: 'firma', girenAdi: veri.giren, icerik: veri.icerik, evrakEklenebilir: true })
   ]));
-  expect(yanit.text).not.toMatch(/Özel Personel Adı|ozel-personel|depo-kimligi|tesvikId|tesvikModel|olusturanKullanici|sonGuncelleyen|istekOzeti|istekId/);
+  expect(yanit.text).not.toMatch(/Özel Personel Adı|depo-kimligi|tesvikId|tesvikModel|olusturanKullanici|sonGuncelleyen|istekOzeti|istekId/);
   expect((await request(sunucu).get(adres(digerToken)).expect(200)).body.data.kalemler).toEqual([]);
   expect((await kalemEkle(digerToken).expect(200)).body.data._id).not.toBe(ayni.body.data._id);
 
@@ -88,7 +99,7 @@ test('firma kalemleri yalnız linkin belge modelinde oluşturulur ve personel al
   await kalemEkle(token, { ...veri, altKategori: 'anaBina' }).expect(400);
   await kalemEkle('gecersiz', veri).expect(404);
   await request(sunucu).patch(`${adres(token)}/${ayni.body.data._id}`).send({ tutar: 200 }).expect(200);
-  await request(sunucu).delete(`${adres(token)}/${ayni.body.data._id}`).expect(404);
+  await request(sunucu).delete(`${adres(digerToken)}/${ayni.body.data._id}`).expect(404);
   const guncel = await harcama.guncelle({ ...belgeFiltresi, _id: ayni.body.data._id }, { tutar: 200, kaynak: 'personel' }, personel);
   expect(guncel).toMatchObject({ kaynak: 'firma', tutar: 200, sonGuncelleyen: personel._id });
   const ozet = await request(sunucu).get(`/api/musteri-belge/${token}/gerceklesme`).expect(200);
@@ -98,11 +109,14 @@ test('firma kalemleri yalnız linkin belge modelinde oluşturulur ve personel al
   ]);
 });
 
-test('firma sadece aynı belgedeki firma kalemine üç türden birden fazla dosya yükleyebilir', async () => {
+test('firma aynı belgenin tüm kaynaklarına evrak ekler, yabancı belgeye yazamaz ve her türden çok dosya yükleyebilir', async () => {
   const sahteKaydet = jest.spyOn(depo, 'kaydet').mockImplementation(async () => ({ provider: 'cloudinary', dosyaYolu: 'ozel-depo.pdf' }));
   const { _id } = (await kalemEkle(token).expect(200)).body.data;
   const staff = await harcama.ekle(belgeFiltresi, veri, personel);
-  await ekYukle(token, staff._id).expect(404);
+  sahteKaydet.mockClear();
+  await ekYukle(token, staff._id).expect(200);
+  expect(sahteKaydet).toHaveBeenCalledTimes(1);
+  sahteKaydet.mockClear();
   await ekYukle(digerToken, _id).expect(404);
   await ekYukle('gecersiz', _id).expect(404);
   await request(sunucu).post(evrakYolu(token, _id)).attach('beyannamePdf', pdf, 'beyanname.pdf').expect(400);
@@ -115,7 +129,7 @@ test('firma sadece aynı belgedeki firma kalemine üç türden birden fazla dosy
     .attach('yevmiyePdf', pdf, 'yevmiye-1.pdf').attach('yevmiyePdf', pdf, 'yevmiye-2.pdf');
   const yanit = await yukle().expect(200);
   const ekler = yanit.body.data.evraklar;
-  expect(ekler.map((ek) => ek.tur)).toEqual(['fatura_pdf', 'fatura_pdf', 'fatura_xml', 'fatura_xml', 'yevmiye_pdf', 'yevmiye_pdf']);
+  expect(ekler.slice(3).map((ek) => ek.tur)).toEqual(['fatura_pdf', 'fatura_pdf', 'fatura_xml', 'fatura_xml', 'yevmiye_pdf', 'yevmiye_pdf']);
   expect(yanit.text).not.toMatch(/ozel-depo|cloudinary|istekOzeti|istekId|sonGuncelleyen/);
   expect((await yukle().expect(200)).body.data.evraklar).toEqual(ekler);
   expect(sahteKaydet).toHaveBeenCalledTimes(6);
@@ -126,7 +140,7 @@ test('firma sadece aynı belgedeki firma kalemine üç türden birden fazla dosy
   await request(sunucu).get(adres(token)).expect(404);
   await kalemEkle(token).expect(404);
   await ekYukle(token, _id).expect(404);
-  expect((await ekYukle(yeniToken, _id).expect(200)).body.data.evraklar).toHaveLength(7);
+  expect((await ekYukle(yeniToken, _id).expect(200)).body.data.evraklar).toHaveLength(10);
 });
 
 test('dosya kaydedilirken kapatılan firma bağlantısı eki kaleme işlemez ve depo kopyasını siler', async () => {
@@ -139,7 +153,7 @@ test('dosya kaydedilirken kapatılan firma bağlantısı eki kaleme işlemez ve 
   const temizle = jest.spyOn(depo, 'sil').mockResolvedValue();
   await ekYukle(token, _id).expect(404);
   expect(temizle).toHaveBeenCalledWith(depoKaydi);
-  expect((await HarcamaKalemi.findById(_id)).evraklar).toHaveLength(0);
+  expect((await HarcamaKalemi.findById(_id)).evraklar).toHaveLength(3);
 });
 
 test('müşteri harcamaya yevmiye tarihi ve başında sıfır olan numara girebilir', async () => {

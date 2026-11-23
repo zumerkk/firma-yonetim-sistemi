@@ -122,8 +122,8 @@ api.interceptors.response.use(
 // ECONNABORTED ile kesilirdi. Bu helper yalnızca upload'lara uzun timeout + gerçek yüzde verir.
 export const UPLOAD_TIMEOUT = 10 * 60 * 1000; // 10 dk
 
-export const uploadPost = (url, formData, { onProgress, timeout = UPLOAD_TIMEOUT, signal } = {}) =>
-  api.post(url, formData, {
+const upload = (method, url, formData, { onProgress, timeout = UPLOAD_TIMEOUT, signal } = {}) =>
+  api[method](url, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout,
     signal,
@@ -134,5 +134,8 @@ export const uploadPost = (url, formData, { onProgress, timeout = UPLOAD_TIMEOUT
       onProgress({ pct, loaded: e.loaded, total: e.total });
     }
   });
+
+export const uploadPost = (url, formData, options) => upload('post', url, formData, options);
+export const uploadPatch = (url, formData, options) => upload('patch', url, formData, options);
 
 export default api;

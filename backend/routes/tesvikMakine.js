@@ -6,6 +6,7 @@ const router = express.Router();
 const { authenticate, authorize, adminAuth } = require('../middleware/auth');
 const { uploadMultiple, uploadSingle } = require('../middleware/tesvikUpload');
 const faturaDosyalariniAl = require('../middleware/faturaEvrakYukleme');
+const kalemKaydiYukleme = require('../middleware/kalemKaydiYukleme');
 const ctrl = require('../controllers/tesvikMakineController');
 const harcamalar = require('./tesvikHarcamalari');
 
@@ -81,8 +82,8 @@ router.get('/process/:id', ctrl.getProcess);
 router.get('/process/:id/fatura-kalemleri/:kalemId/evrak/:evrakId', ctrl.faturaEvrakiIndir);
 router.post('/process/:id/fatura-kalemleri/:kalemId/evrak', editor, ctrl.faturaEvrakYuklemeYetkisi, faturaDosyalariniAl, ctrl.faturaEvrakiYukle);
 router.patch('/process/:id/fields', editor, ctrl.updateProcessFields);
-router.post('/process/:id/fatura-kalemleri', editor, ctrl.faturaKalemiEkle);
-router.patch('/process/:id/fatura-kalemleri/:kalemId', editor, ctrl.faturaKalemiGuncelle);
+router.post('/process/:id/fatura-kalemleri', editor, kalemKaydiYukleme, ctrl.faturaKalemiEkle);
+router.patch('/process/:id/fatura-kalemleri/:kalemId', editor, kalemKaydiYukleme, ctrl.faturaKalemiGuncelle);
 router.delete('/process/:id/fatura-kalemleri/:kalemId', editor, ctrl.faturaKalemiSil);
 router.patch('/process/:id/status', editor, ctrl.updateProcessStatus);
 router.post('/process/:id/barcode', editor, ctrl.setBarcode);

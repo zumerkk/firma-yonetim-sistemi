@@ -9,6 +9,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import KalemEvrakPaneli from '../../components/Tesvik/KalemEvrakPaneli';
+import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import TutarAlani from '../../components/common/TutarAlani';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
@@ -30,6 +31,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
   const [yeniden, setYeniden] = useState(0);
   const [pencere, setPencere] = useState(null);
   const [form, setForm] = useState(BOS_KALEM);
+  const [dosyalar, setDosyalar] = useState({});
   const [islem, setIslem] = useState('');
   const [pencereHatasi, setPencereHatasi] = useState('');
   const [giren, setGiren] = useState(() => {
@@ -96,6 +98,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
       icerik: kalem.icerik || '', tutar: kalem.tutar, adet: kalem.adet || ''
     } : BOS_KALEM;
     setForm(ilkForm);
+    setDosyalar({});
     setPencere({ tur, id: kalem?._id, ilkForm });
   };
 
@@ -134,6 +137,9 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
   const kaydet = (event) => {
     event.preventDefault();
     if (!kalemEklenebilir || !formGecerli || (secili && !kalemDuzenlenebilir(secili))) return;
+    const eksik = eksikEvrakMesaji({ dosyalar, evraklar: secili?.evraklar });
+    if (eksik) { setPencereHatasi(eksik); return; }
+    const yeniDosyaVar = Object.values(dosyalar).some((liste) => liste.length);
     islemYap('kalem', async (signal) => {
       const { yevmiyeNo, yevmiyeTarihi, ...digerAlanlar } = form;
       const govde = {
@@ -142,7 +148,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
       const duzeltilenNo = yevmiyeNo.trim();
       if (!secili || duzeltilenNo !== pencere.ilkForm.yevmiyeNo) govde.yevmiyeNo = duzeltilenNo;
       if (!secili || yevmiyeTarihi !== pencere.ilkForm.yevmiyeTarihi) govde.yevmiyeTarihi = yevmiyeTarihi;
-      if (!secili) {
+      if (!secili || yeniDosyaVar) {
         if (!istekId.current) istekId.current = yeniIstekId();
         govde.istekId = istekId.current;
       }
@@ -156,20 +162,24 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
           ? Object.fromEntries(Object.entries(govde).filter(([alan, deger]) => (
             alan !== 'kategori' && deger !== ilkDegerler[alan]
           ))) : govde;
-        if (secili && !Object.keys(musteriGovdesi).length) {
+        if (secili && !Object.keys(musteriGovdesi).length && !yeniDosyaVar) {
           setPencere(null);
           return;
         }
         const veri = { ...musteriGovdesi, giren: giren.trim() };
+        const gonderilecek = yeniDosyaVar ? evrakliFormData(veri, dosyalar) : veri;
         sonuc = secili
-          ? await svc.musteriHarcamaGuncelle(musteriToken, secili._id, veri, { signal })
-          : await svc.musteriHarcamaEkle(musteriToken, veri, { signal });
+          ? await svc.musteriHarcamaGuncelle(musteriToken, secili._id, gonderilecek, { signal })
+          : await svc.musteriHarcamaEkle(musteriToken, gonderilecek, { signal });
         if (!signal.aborted) {
           try { localStorage.setItem(GIREN_ANAHTARI, giren.trim()); } catch { /* depolama kapalı */ }
         }
-      } else sonuc = secili
-        ? await svc.harcamaGuncelle(tesvikModel, tesvikId, secili._id, govde)
-        : await svc.harcamaEkle(tesvikModel, tesvikId, govde);
+      } else {
+        const gonderilecek = yeniDosyaVar ? evrakliFormData(govde, dosyalar) : govde;
+        sonuc = secili
+          ? await svc.harcamaGuncelle(tesvikModel, tesvikId, secili._id, gonderilecek, { signal })
+          : await svc.harcamaEkle(tesvikModel, tesvikId, gonderilecek, { signal });
+      }
       if (signal.aborted) return;
       kalemiYansit(sonuc);
       if (evrakEklenebilir(sonuc)) pencereAc('evrak', sonuc);
@@ -190,8 +200,10 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
     saveBlobResponse(response, evrak.dosyaAdi);
   }, setPencereHatasi, 'Evrak indirilemedi.');
 
-  const kalemiSil = () => islemYap('sil', async () => {
-    await svc.harcamaSil(tesvikModel, tesvikId, secili._id);
+  const kalemiSil = () => islemYap('sil', async (signal) => {
+    if (musteriToken) await svc.musteriHarcamaSil(musteriToken, secili._id, { signal });
+    else await svc.harcamaSil(tesvikModel, tesvikId, secili._id);
+    if (signal.aborted) return;
     setVeri((onceki) => ({ ...onceki, kalemler: onceki.kalemler.filter((k) => k._id !== secili._id) }));
     setPencere(null);
   }, setPencereHatasi, 'Harcama kalemi silinemedi.');
@@ -245,7 +257,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
                   </Button>}
                   {kalemDuzenlenebilir(k) && <IconButton size="small" aria-label={`${k.no} düzenle`}
                     onClick={() => pencereAc('form', k)}><EditIcon fontSize="small" /></IconButton>}
-                  {duzenlenebilir && <>
+                  {(musteriToken || duzenlenebilir) && <>
                     <IconButton size="small" color="error" aria-label={`${k.no} sil`} onClick={() => pencereAc('sil', k)}><DeleteOutlineIcon fontSize="small" /></IconButton>
                   </>}
                 </TableCell>
@@ -292,6 +304,10 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
                 <TextField label="Adınız Soyadınız" size="small" fullWidth required={!secili} inputProps={{ maxLength: 120 }}
                   value={giren} disabled={!!islem} onChange={(e) => { setGiren(e.target.value); formHatasiniTemizle(); }} />
               </Grid>}
+              <Grid item xs={12}>
+                <KalemEvrakGirdileri dosyalar={dosyalar} evraklar={secili?.evraklar} disabled={!!islem}
+                  onChange={(secim) => { setDosyalar(secim); formHatasiniTemizle(); }} />
+              </Grid>
             </Grid>}
             {pencereHatasi && <Alert severity="error" sx={{ mt: 2 }}>{pencereHatasi}</Alert>}
           </DialogContent>

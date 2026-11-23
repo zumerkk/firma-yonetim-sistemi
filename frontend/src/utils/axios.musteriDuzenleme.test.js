@@ -1,5 +1,5 @@
 import { AxiosError } from 'axios';
-import api, { clearConnectionIssues } from './axios';
+import api, { clearConnectionIssues, uploadPatch, UPLOAD_TIMEOUT } from './axios';
 import { saveActivity, SESSION_EVENT } from './authSession';
 
 beforeEach(() => {
@@ -10,9 +10,11 @@ beforeEach(() => {
 });
 
 test.each([
-  '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1',
-  '/musteri-belge/test-baglantisi/harcamalar/kalem-1'
-])('müşteri düzeltmesi personel oturumunu taşımaz ve ret yanıtı oturumu kapatmaz (%s)', async (url) => {
+  ['patch', '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1'],
+  ['patch', '/musteri-belge/test-baglantisi/harcamalar/kalem-1'],
+  ['delete', '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1'],
+  ['delete', '/musteri-belge/test-baglantisi/harcamalar/kalem-1']
+])('müşteri %s isteği personel oturumunu taşımaz ve ret yanıtı oturumu kapatmaz (%s)', async (method, url) => {
   const oturumOlayi = jest.fn();
   window.addEventListener(SESSION_EVENT, oturumOlayi);
   const adapter = jest.fn(async (config) => {
@@ -21,15 +23,38 @@ test.each([
     throw new AxiosError('Bağlantı geçersiz.', 'ERR_BAD_REQUEST', config, {}, response);
   });
   try {
-    await expect(api.patch(url, { no: 'F-2' }, {
-      adapter, headers: { Authorization: 'Bearer test-personel-oturumu' }
-    })).rejects.toMatchObject({ response: { status: 401 } });
+    const options = { adapter, headers: { Authorization: 'Bearer test-personel-oturumu' } };
+    const request = method === 'delete' ? api.delete(url, { ...options, data: { rowId: 'R1' } }) : api.patch(url, { no: 'F-2' }, options);
+    await expect(request).rejects.toMatchObject({ response: { status: 401 } });
     expect(adapter).toHaveBeenCalledTimes(1);
     expect(oturumOlayi).not.toHaveBeenCalled();
     expect(localStorage.getItem('token')).toBe('test-personel-oturumu');
   } finally {
     window.removeEventListener(SESSION_EVENT, oturumOlayi);
   }
+});
+
+test('atomik multipart düzeltme uzun yükleme süresini ve iptal sinyalini korur', async () => {
+  const oncekiAdapter = api.defaults.adapter;
+  const denetim = new AbortController();
+  const ilerleme = jest.fn();
+  const form = new FormData();
+  form.append('veri', JSON.stringify({ rowId: 'R1' }));
+  form.append('faturaPdf', new File(['pdf'], 'fatura.pdf', { type: 'application/pdf' }));
+  api.defaults.adapter = async (config) => {
+    expect(config.method).toBe('patch');
+    expect(config.data).toBe(form);
+    expect(config.timeout).toBe(UPLOAD_TIMEOUT);
+    expect(config.signal).toBe(denetim.signal);
+    expect(config.headers.get('Content-Type')).toBe('multipart/form-data');
+    expect(config.headers.has('Authorization')).toBe(false);
+    config.onUploadProgress({ loaded: 50, total: 100 });
+    return { status: 200, statusText: 'OK', headers: {}, config, data: { success: true } };
+  };
+  try {
+    await uploadPatch('/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1', form, { signal: denetim.signal, onProgress: ilerleme });
+    expect(ilerleme).toHaveBeenCalledWith({ pct: 50, loaded: 50, total: 100 });
+  } finally { api.defaults.adapter = oncekiAdapter; }
 });
 
 test('personel belge yönetimi yetkilendirilmiş oturumla devam eder', async () => {

@@ -18,6 +18,7 @@ const schema = new mongoose.Schema({
   girenAdi: { type: String, default: '', maxlength: 120 },
   olusturanKullanici: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   sonGuncelleyen: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  silinmeTarihi: { type: Date, select: false },
   sonFirmaDuzenlemesi: {
     ad: { type: String, maxlength: 120 },
     tarih: { type: Date }

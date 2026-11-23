@@ -81,6 +81,10 @@ const machineProcessSchema = new mongoose.Schema({
     }, { _id: true })],
     default: []
   },
+  silinenFaturaKalemleri: {
+    type: [{ kalemId: mongoose.Schema.Types.ObjectId, depolar: [mongoose.Schema.Types.Mixed] }],
+    default: [], select: false
+  },
   // Son kalem silindiğinde makine listesindeki eski gerçekleşme tutarı tekrar hesaba katılmasın.
   faturaKalemleriKaydedildi: { type: Boolean, default: false },
 

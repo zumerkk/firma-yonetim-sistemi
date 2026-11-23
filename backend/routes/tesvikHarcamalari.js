@@ -1,6 +1,7 @@
 const express = require('express');
 const { authorize } = require('../middleware/auth');
 const faturaDosyalariniAl = require('../middleware/faturaEvrakYukleme');
+const kalemKaydiYukleme = require('../middleware/kalemKaydiYukleme');
 const { HARCAMA_KATEGORILERI } = require('../constants/harcama');
 const harcama = require('../services/tesvikMakine/harcamaService');
 
@@ -15,7 +16,8 @@ const istek = (fn) => async (req, res, next) => {
     if (status >= 500) console.error('Harcama Takip:', error.message);
     res.status(status).json({
       success: false,
-      message: status < 500 || status === 503 ? error.message : 'Harcama işlemi tamamlanamadı. Lütfen tekrar deneyin.'
+      message: status < 500 || status === 503 ? error.message : 'Harcama işlemi tamamlanamadı. Lütfen tekrar deneyin.',
+      ...(error.eksikEvraklar && { eksikEvraklar: error.eksikEvraklar })
     });
   }
 };
@@ -37,8 +39,8 @@ router.param('kalemId', istek((req, _res, next) => {
 router.get('/', yanitla(async (req) => ({
   kalemler: await harcama.listele(req.harcamaBelgesi), kategoriler: HARCAMA_KATEGORILERI
 })));
-router.post('/', editor, yanitla((req) => harcama.ekle(req.harcamaBelgesi, req.body || {}, req.user), 201));
-router.patch('/:kalemId', editor, yanitla((req) => harcama.guncelle(req.harcamaFiltresi, req.body || {}, req.user)));
+router.post('/', editor, kalemKaydiYukleme, yanitla((req) => harcama.evrakliKaydet({ belge: req.harcamaBelgesi, govde: req.body || {}, user: req.user, dosyalar: req.files || {} }), 201));
+router.patch('/:kalemId', editor, kalemKaydiYukleme, yanitla((req) => harcama.evrakliKaydet({ filtre: req.harcamaFiltresi, govde: req.body || {}, user: req.user, dosyalar: req.files || {} })));
 router.delete('/:kalemId', editor, yanitla((req) => harcama.sil(req.harcamaFiltresi)));
 
 const evrakYuklemeYetkisi = istek(async (req, _res, next) => {

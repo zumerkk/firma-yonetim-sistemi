@@ -25,9 +25,10 @@ const kdvMuafiyetService = require('./kdvMuafiyetService');
 const { resolveTemplate } = require('./mailTemplateProvider');
 const { belgeSuresiDurumu, mailGonderilebilirMi } = require('../../utils/belgeGecerlilik');
 const { yevmiyeKaydiniOku } = require('../../utils/yevmiyeKaydi');
+const { zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
 
 const { MACHINE_STATUS } = status;
-const FATURA_EVRAK_OZEL_ALANLARI = '+faturalar.evraklar.depo +faturalar.evraklar.istekId +faturalar.evraklar.istekOzeti';
+const FATURA_EVRAK_OZEL_ALANLARI = '+faturalar.evraklar.depo +faturalar.evraklar.istekId +faturalar.evraklar.istekOzeti +silinenFaturaKalemleri';
 
 // ───────────────────────── Yardımcılar ─────────────────────────
 function reminderDays() {
@@ -413,6 +414,7 @@ async function faturaKaydiniBitir(proc, degistir, not, user, performedByLabel, k
     kaydedilen = await MachineProcess.findOneAndUpdate(
       { _id: taze._id, __v: taze.__v === undefined ? { $exists: false } : taze.__v },
       { $set: { faturalar: taze.faturalar.toObject(), faturaKalemleriKaydedildi: true, invoiceRealizedValue: taze.invoiceRealizedValue,
+        silinenFaturaKalemleri: taze.silinenFaturaKalemleri,
         invoiceRealizedQty: taze.invoiceRealizedQty, invoiceNo: taze.invoiceNo, invoiceDate: taze.invoiceDate || null,
         updatedByUserId: user ? user._id : taze.updatedByUserId }, $inc: { __v: 1 } },
       { new: true, runValidators: true }
@@ -435,7 +437,7 @@ function faturaHatasi(mesaj, code = 'FATURA_GECERSIZ') {
 }
 
 /** @param {{kaynak?: 'personel'|'firma', girenAdi?: string}} kim */
-async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel', girenAdi = '', kalemId, eskiIstemci = false } = {}) {
+async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel', girenAdi = '', kalemId, eskiIstemci = false, evraklar = [], istekOzeti, zorunluEvrak = false, yetkiyiDogrula } = {}) {
   const tutarParaBirimi = eskiIstemci ? faturaKalemiParaBirimi({ kaynak }, proc) : 'TRY';
   const kalem = faturaKalemiTemizle({
     ...girdi, ...yevmiyeKaydiniOku(girdi), _id: kalemId, kaynak, tutarParaBirimi, malBedeliTl: undefined, girisTarihi: new Date(),
@@ -444,14 +446,31 @@ async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel',
   if (!kalem) throw faturaHatasi('Fatura tarihi, sayısı, içeriği veya tutarından en az birini girin.');
   if (kalem.tutar < 0 || kalem.adet < 0) throw faturaHatasi('Tutar ve adet eksi olamaz.');
   const kim = kaynak === 'firma' ? `Firma${kalem.girenAdi ? ` — ${kalem.girenAdi}` : ''}` : '';
-  return faturaKaydiniBitir(proc, (p) => p.faturalar.push(kalem), `Fatura kalemi eklendi${kalem.no ? `: ${kalem.no}` : ''}${kim ? ` (${kim})` : ''}`, user, kim);
+  return faturaKaydiniBitir(proc, (p) => {
+    if (kalemId && p.silinenFaturaKalemleri.some((k) => String(k.kalemId) === String(kalemId))) {
+      throw faturaHatasi('Bu kayıt daha önce silinmiş. Yeni bir kayıt için formu yeniden açın.', 'FATURA_CAKISMA');
+    }
+    const mevcut = kalemId && p.faturalar.id(kalemId);
+    if (mevcut) {
+      if (!istekOzeti || mevcut.evraklar[0]?.istekOzeti !== istekOzeti) throw faturaHatasi('Bu kayıt kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
+      return;
+    }
+    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, evraklar);
+    p.faturalar.push({ ...kalem, evraklar });
+  }, `Fatura kalemi eklendi${kalem.no ? `: ${kalem.no}` : ''}${kim ? ` (${kim})` : ''}`, user, kim, undefined, yetkiyiDogrula);
 }
 
-async function faturaKalemiGuncelle(proc, kalemId, girdi, { user = null, eskiIstemci = false, yetkiyiDogrula, performedByLabel } = {}) {
+async function faturaKalemiGuncelle(proc, kalemId, girdi, { user = null, eskiIstemci = false, yetkiyiDogrula, performedByLabel, evraklar = [], zorunluEvrak = false, istekOzeti, istekId } = {}) {
   const yevmiye = yevmiyeKaydiniOku(girdi);
   return faturaKaydiniBitir(proc, (p) => {
     const mevcut = p.faturalar.id(kalemId);
     if (!mevcut) throw faturaHatasi('Fatura kalemi bulunamadı.', 'FATURA_YOK');
+    const oncekiIstek = istekId && mevcut.evraklar.find((e) => e.istekId === istekId);
+    if (oncekiIstek) {
+      if (oncekiIstek.istekOzeti !== istekOzeti) throw faturaHatasi('Bu yükleme kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
+      return;
+    }
+    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, [...mevcut.evraklar, ...evraklar]);
     const tutarParaBirimi = faturaKalemiParaBirimi(mevcut, p);
     let malBedeliTl = mevcut.malBedeliTl;
     if (Object.hasOwn(girdi, 'malBedeliTl')) {
@@ -469,24 +488,36 @@ async function faturaKalemiGuncelle(proc, kalemId, girdi, { user = null, eskiIst
       throw faturaHatasi('TL tutarını güncellemek için sayfayı yenileyip tekrar deneyin.');
     }
     mevcut.set({ tarih: yeni.tarih, no: yeni.no, icerik: yeni.icerik, tutar: yeni.tutar, adet: yeni.adet, tutarParaBirimi, malBedeliTl, ...yevmiye });
+    mevcut.evraklar.push(...evraklar);
   }, 'Fatura kalemi düzeltildi', user, performedByLabel, undefined, yetkiyiDogrula);
 }
 
-async function faturaKalemiSil(proc, kalemId, { user = null } = {}) {
+async function faturaKalemiSil(proc, kalemId, { user = null, yetkiyiDogrula, performedByLabel } = {}) {
   let silinecekler;
   return faturaKaydiniBitir(proc, (p) => {
     const mevcut = p.faturalar.id(kalemId);
-    if (!mevcut) throw faturaHatasi('Fatura kalemi bulunamadı.', 'FATURA_YOK');
+    const silinen = p.silinenFaturaKalemleri.find((k) => String(k.kalemId) === String(kalemId));
+    if (!mevcut) {
+      if (!silinen) throw faturaHatasi('Fatura kalemi bulunamadı.', 'FATURA_YOK');
+      silinecekler = silinen.depolar;
+      return;
+    }
     silinecekler = mevcut.evraklar.map((e) => e.depo).filter(Boolean);
+    p.silinenFaturaKalemleri.push({ kalemId: mevcut._id, depolar: silinecekler });
     mevcut.deleteOne();
-  }, 'Fatura kalemi silindi', user, undefined, () => faturaEvrakDepolariniSil(silinecekler));
+  }, 'Fatura kalemi silindi', user, performedByLabel, async () => {
+    const kalanlar = await faturaEvrakDepolariniSil(silinecekler);
+    await MachineProcess.updateOne({ _id: proc._id, 'silinenFaturaKalemleri.kalemId': kalemId }, { $set: { 'silinenFaturaKalemleri.$.depolar': kalanlar } });
+  }, yetkiyiDogrula);
 }
 
 async function faturaEvrakDepolariniSil(depolar) {
+  const kalanlar = [];
   for (const depo of depolar) {
     try { await faturaEvrakDeposu.sil(depo); }
-    catch (error) { console.warn('Fatura ekinin depo kopyası silinemedi:', error.message); }
+    catch (error) { kalanlar.push(depo); console.warn('Fatura ekinin depo kopyası silinemedi:', error.message); }
   }
+  return kalanlar;
 }
 
 function faturaEvraklariniEkle({ surecId, tesvikModel, tesvikId, rowId, listType, kalemId, kaynak, evraklar, istekId }) {

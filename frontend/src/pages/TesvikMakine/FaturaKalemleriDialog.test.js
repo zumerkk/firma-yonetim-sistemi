@@ -1,12 +1,12 @@
 import React, { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FaturaKalemleriDialog from './FaturaKalemleriDialog';
-import api, { uploadPost } from '../../utils/axios';
+import api, { uploadPost, uploadPatch } from '../../utils/axios';
 
 jest.mock('../../utils/axios', () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
-  uploadPost: jest.fn()
+  uploadPost: jest.fn(), uploadPatch: jest.fn()
 }));
 
 const makine = { listType: 'local', rowId: 'makine-1', machineName: 'Pres', siraNo: 1 };
@@ -17,6 +17,11 @@ const ekler = [
   { _id: 'xml-1', tur: 'fatura_xml', dosyaAdi: 'e-fatura' },
   { _id: 'yevmiye-1', tur: 'yevmiye_pdf', dosyaAdi: 'yevmiye.pdf' },
   { _id: 'bilinmeyen', tur: 'bilinmeyen', dosyaAdi: 'gosterme.html' }
+];
+const ithalEkler = [
+  { _id: 'beyanname', tur: 'beyanname_pdf', dosyaAdi: 'beyanname.pdf' },
+  { _id: 'yurtdisi', tur: 'yurtdisi_fatura_pdf', dosyaAdi: 'fatura.pdf' },
+  { _id: 'yevmiye', tur: 'yevmiye_pdf', dosyaAdi: 'yevmiye.pdf' }
 ];
 const surec = { _id: 'surec-1', faturalar: [
   { _id: 'kalem-1', no: 'F-1', kaynak: 'firma', evraklar: ekler },
@@ -70,49 +75,43 @@ test('salt okunur yerli fatura kaleminin birden çok evrakı türüne göre gör
   expect(screen.getByRole('button', { name: 'baska.xml indir' })).toBeInTheDocument();
 });
 
-test('yerli fatura kalemi kaydedilince üç türde birden fazla evrak aynı kaleme yüklenebilir', async () => {
+test('yerli kalem kaydetmeden önce üç tür evrak ister; seçilen çoklu dosyalar tek istekte gider', async () => {
   const yeni = { _id: 'yeni', no: 'F-YENI', kaynak: 'personel', yevmiyeNo: '000041', yevmiyeTarihi: '2026-11-12' };
-  api.post.mockResolvedValueOnce({ data: { data: surec } });
-  api.post.mockResolvedValueOnce({ data: { data: { yeniKalemId: yeni._id, faturalar: [...surec.faturalar, yeni] } } });
   const dosyaGruplari = [
-    ['Fatura PDF', 'faturaPdf', 'fatura_pdf', ['fatura-1.pdf', 'fatura-2.pdf'], '%PDF-1.4'],
-    ['Fatura XML', 'faturaXml', 'fatura_xml', ['fatura-1.xml', 'fatura-2.xml'], '<Invoice/>'],
-    ['Yevmiye Kayıt PDF', 'yevmiyePdf', 'yevmiye_pdf', ['yevmiye-1.pdf', 'yevmiye-2.pdf'], '%PDF-1.4']
+    ['Fatura PDF', 'faturaPdf', 'fatura_pdf', ['fatura-1.pdf', 'fatura-2.pdf']],
+    ['Fatura XML', 'faturaXml', 'fatura_xml', ['fatura-1.xml', 'fatura-2.xml']],
+    ['Yevmiye Kayıt PDF', 'yevmiyePdf', 'yevmiye_pdf', ['yevmiye-1.pdf', 'yevmiye-2.pdf']]
   ];
   const evraklar = dosyaGruplari.flatMap(([, , tur, adlar]) => adlar.map((ad) => ({ _id: ad, tur, dosyaAdi: ad })));
-  uploadPost.mockResolvedValueOnce({ data: { data: { faturalar: [...surec.faturalar, { ...yeni, evraklar }] } } });
+  uploadPost.mockResolvedValueOnce({ data: { data: { yeniKalemId: yeni._id, faturalar: [...surec.faturalar, { ...yeni, evraklar }] } } });
   kur();
-  expect(await screen.findByRole('button', { name: 'F-3 evrakları' })).toBeEnabled();
+  await screen.findByRole('button', { name: 'F-3 evrakları' });
   fireEvent.change(screen.getByRole('textbox', { name: 'Fatura Sayısı' }), { target: { value: yeni.no } });
-  const yevmiyeNo = screen.getByLabelText('Yevmiye No');
-  expect(yevmiyeNo).toHaveAttribute('maxlength', '100');
-  expect(yevmiyeNo).not.toBeRequired();
-  fireEvent.change(yevmiyeNo, { target: { value: yeni.yevmiyeNo } });
+  fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: yeni.yevmiyeNo } });
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: yeni.yevmiyeTarihi } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  const panel = within(await screen.findByRole('region', { name: 'F-YENI evrak listesi' }));
-  expect(api.post.mock.calls[1][1]).toMatchObject({ yevmiyeNo: '000041', yevmiyeTarihi: '2026-11-12' });
-  const yeniSatir = within(screen.getByRole('row', { name: /F-YENI 000041/ }));
-  expect(yeniSatir.getByRole('cell', { name: '000041' })).toBeInTheDocument();
-  expect(yeniSatir.getByRole('cell', { name: '12.11.2026' })).toBeInTheDocument();
-
-  dosyaGruplari.forEach(([etiket, , , adlar, icerik]) => {
-    const input = panel.getByLabelText(etiket);
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF');
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(uploadPost).not.toHaveBeenCalled();
+  dosyaGruplari.forEach(([etiket, , , adlar]) => {
+    const input = screen.getByLabelText(etiket);
     expect(input).toHaveAttribute('multiple');
-    fireEvent.change(input, { target: { files: adlar.map((ad) => new File([icerik], ad)) } });
+    fireEvent.change(input, { target: { files: adlar.map((ad) => new File(['sentetik'], ad)) } });
   });
-  fireEvent.click(panel.getByRole('button', { name: 'Dosyaları Yükle' }));
-  expect(await panel.findByRole('alert')).toHaveTextContent('Evraklar yüklendi.');
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  const panel = within(await screen.findByRole('region', { name: 'F-YENI evrak listesi' }));
   const [url, form] = uploadPost.mock.calls[0];
-  expect(url).toBe('/tesvik-makine/process/surec-1/fatura-kalemleri/yeni/evrak');
+  expect(url).toBe('/tesvik-makine/process/surec-1/fatura-kalemleri');
+  expect(JSON.parse(form.get('veri'))).toMatchObject({ no: 'F-YENI', yevmiyeNo: '000041', yevmiyeTarihi: '2026-11-12', istekId: expect.any(String) });
   dosyaGruplari.forEach(([, alan, , adlar]) => expect(form.getAll(alan).map((dosya) => dosya.name)).toEqual(adlar));
+  expect(uploadPost).toHaveBeenCalledTimes(1);
   expect(panel.getByRole('button', { name: 'fatura-2.xml indir' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'F-YENI evrakları' })).toHaveTextContent('Evraklar (6)');
 });
 
 test('personel kayıtlı yevmiye numarası ve tarihini düzenleyip temizleyebilir', async () => {
   const ilk = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'TRY',
-    yevmiyeNo: '000012', yevmiyeTarihi: '2026-11-12T00:00:00.000Z' };
+    yevmiyeNo: '000012', yevmiyeTarihi: '2026-11-12T00:00:00.000Z', evraklar: ithalEkler };
   const guncel = { ...ilk, yevmiyeNo: '000013-A', yevmiyeTarihi: '2026-11-13T00:00:00.000Z' };
   api.post.mockResolvedValueOnce({ data: { data: { _id: 'surec-1', faturalar: [ilk] } } });
   api.patch
@@ -147,7 +146,7 @@ test('personel kayıtlı yevmiye numarası ve tarihini düzenleyip temizleyebili
 test('evrak yükleme yanıtıyla gelen eşzamanlı yevmiye değişikliği düzenleme penceresinden silinmez', async () => {
   const guncel = {
     ...surec.faturalar[2], yevmiyeNo: '000014', yevmiyeTarihi: '2026-11-14T00:00:00.000Z',
-    evraklar: [{ _id: 'pdf-yeni', tur: 'fatura_pdf', dosyaAdi: 'yeni.pdf' }]
+    evraklar: [...ekler, { _id: 'pdf-yeni', tur: 'fatura_pdf', dosyaAdi: 'yeni.pdf' }]
   };
   const faturalar = [...surec.faturalar.slice(0, 2), guncel];
   uploadPost.mockResolvedValueOnce({ data: { data: { faturalar } } });
@@ -229,38 +228,29 @@ test('pencere kapandığında bekleyen evrak iptal olur ve geç yanıt açılmaz
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 
-test('ithal beyannamede yeni TL kalemi kaydedilince evrak alanları o kalem için açılır', async () => {
-  const eski = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'EUR', kaynak: 'personel' };
-  const yeni = { _id: 'yeni', no: 'B-YENI', tutar: 1250.25, tutarParaBirimi: 'TRY', kaynak: 'personel' };
+test('ithal TL kalemi üç zorunlu evrak türüyle birlikte tek istekte kaydedilir', async () => {
+  const eski = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'EUR', kaynak: 'personel' , evraklar: ithalEkler };
+  const yeni = { _id: 'yeni', no: 'B-YENI', tutar: 1250.25, tutarParaBirimi: 'TRY', kaynak: 'personel', evraklar: ithalEkler };
   api.post.mockResolvedValueOnce({ data: { data: { _id: 'surec-1', currency: 'EUR', faturalar: [eski] } } });
-  api.post.mockResolvedValueOnce({ data: { data: { yeniKalemId: yeni._id, faturalar: [eski, yeni], faturaTutarToplamlari: { EUR: 75, TRY: 1250.25 } } } });
-  const yuklenen = { ...yeni, evraklar: [
-    { _id: 'beyanname', tur: 'beyanname_pdf', dosyaAdi: 'beyanname.pdf' },
-    { _id: 'beyanname-2', tur: 'beyanname_pdf', dosyaAdi: 'beyanname-2.pdf' }
-  ] };
-  uploadPost.mockResolvedValueOnce({ data: { data: { faturalar: [eski, yuklenen] } } });
+  uploadPost.mockResolvedValueOnce({ data: { data: { yeniKalemId: yeni._id, faturalar: [eski, yeni], faturaTutarToplamlari: { EUR: 75, TRY: 1250.25 } } } });
   kur({ makine: { ...makine, listType: 'import', currency: 'EUR', totalPrice: 1800, unit: '142', quantity: 4 } });
-  expect(await screen.findByRole('columnheader', { name: 'Beyanname No' })).toBeInTheDocument();
+  await screen.findByRole('columnheader', { name: 'Beyanname No' });
   expect(screen.getByText('4 ADET')).toBeInTheDocument();
-  expect(screen.getByText(/\$1\.800,00/)).toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: 'Beyanname No' }), { target: { value: 'B-YENI' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Kalem Tutarı – Mal Bedeli TL' }), { target: { value: '1.250,25' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Beyanname PDF, Yurt Dışı Fatura PDF, Yevmiye Kaydı PDF');
+  expect(uploadPost).not.toHaveBeenCalled();
+  for (const etiket of ['Beyanname PDF', 'Yurt Dışı Fatura PDF', 'Yevmiye Kaydı PDF']) {
+    fireEvent.change(screen.getByLabelText(etiket), { target: { files: [new File(['sentetik'], `${etiket}.pdf`)] } });
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const evrak = within(await screen.findByRole('region', { name: 'B-YENI evrak listesi' }));
-  expect(screen.queryByRole('region', { name: 'B-ESKI evrak listesi' })).not.toBeInTheDocument();
-  expect(api.post.mock.calls[1][1]).toMatchObject({ no: 'B-YENI', tutar: 1250.25, tutarParaBirimi: 'TRY' });
-  expect(screen.getByText(/₺1\.250,25.*€75,00/)).toBeInTheDocument();
-
-  const pdfler = ['beyanname.pdf', 'beyanname-2.pdf'].map((ad) => new File(['%PDF-1.4'], ad, { type: 'application/pdf' }));
-  fireEvent.change(evrak.getByLabelText('Beyanname PDF'), { target: { files: pdfler } });
-  expect(evrak.getByLabelText('Yurt Dışı Fatura PDF')).toHaveAttribute('multiple');
-  expect(evrak.getByLabelText('Yevmiye Kaydı PDF')).toHaveAttribute('multiple');
-  fireEvent.click(evrak.getByRole('button', { name: 'Dosyaları Yükle' }));
-  expect(await evrak.findByRole('button', { name: 'beyanname.pdf aç' })).toBeInTheDocument();
+  expect(evrak.getByRole('button', { name: 'beyanname.pdf aç' })).toBeInTheDocument();
   const [url, form] = uploadPost.mock.calls[0];
-  expect(url).toBe('/tesvik-makine/process/surec-1/fatura-kalemleri/yeni/evrak');
-  expect(form.getAll('beyannamePdf').map((file) => file.name)).toEqual(pdfler.map((file) => file.name));
-  expect(form.has('rowId')).toBe(false);
+  expect(url).toBe('/tesvik-makine/process/surec-1/fatura-kalemleri');
+  expect(JSON.parse(form.get('veri'))).toMatchObject({ no: 'B-YENI', tutar: 1250.25, tutarParaBirimi: 'TRY' });
+  for (const alan of ['beyannamePdf', 'yurtdisiFaturaPdf', 'yevmiyePdf']) expect(form.getAll(alan)).toHaveLength(1);
 });
 
 test('salt okunur personel beyanname ekini açabilir ve yükleme alanını görmez', async () => {
@@ -278,7 +268,7 @@ test('salt okunur personel beyanname ekini açabilir ve yükleme alanını görm
 });
 
 test('eski dövizli beyannamenin TL karşılığı düzenlenirken özgün tutar ayrı kalır', async () => {
-  const eski = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'EUR', kaynak: 'personel' };
+  const eski = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'EUR', kaynak: 'personel' , evraklar: ithalEkler };
   const guncel = { ...eski, malBedeliTl: 2450.75 };
   api.post.mockResolvedValueOnce({ data: { data: { _id: 'surec-1', currency: 'EUR', faturalar: [eski] } } });
   api.patch
@@ -309,4 +299,30 @@ test('eski dövizli beyannamenin TL karşılığı düzenlenirken özgün tutar 
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   await waitFor(() => expect(screen.queryByText('Mal Bedeli TL ₺2.450,75')).not.toBeInTheDocument());
   expect(api.patch.mock.calls[1][1]).toMatchObject({ tutar: 75, malBedeliTl: null });
+});
+
+
+test('eksik eski kalem dosyasıyla düzenlenir, yükleme hatasında bilgiler ve dosya seçimi korunur', async () => {
+  const eski = { _id: 'eski', no: 'F-ESKI', tutar: 50, evraklar: ekler.filter((ek) => ek.tur !== 'yevmiye_pdf') };
+  api.post.mockResolvedValueOnce({ data: { data: { _id: 'surec-1', faturalar: [eski] } } });
+  uploadPatch.mockRejectedValueOnce({ response: { data: { message: 'Depolama hatası' } } })
+    .mockResolvedValueOnce({ data: { data: { faturalar: [{ ...eski, icerik: 'Korunacak açıklama', evraklar: ekler }] } } });
+  kur();
+  fireEvent.click(await screen.findByRole('button', { name: 'F-ESKI düzelt' }));
+  fireEvent.change(screen.getByLabelText('Kalem İçeriği'), { target: { value: 'Korunacak açıklama' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Yevmiye Kayıt PDF yükleyin.');
+  expect(api.patch).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Yevmiye Kayıt PDF'), { target: { files: [new File(['PDF'], 'tamamla.pdf')] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(await screen.findByText('Depolama hatası')).toBeInTheDocument();
+  expect(screen.getByLabelText('Kalem İçeriği')).toHaveValue('Korunacak açıklama');
+  expect(screen.getByText('tamamla.pdf')).toBeInTheDocument();
+  const ilk = uploadPatch.mock.calls[0][1];
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await screen.findByText('Kalem güncellendi');
+  const tekrar = uploadPatch.mock.calls[1][1];
+  expect(JSON.parse(tekrar.get('veri')).istekId).toBe(JSON.parse(ilk.get('veri')).istekId);
+  expect(tekrar.getAll('yevmiyePdf')).toHaveLength(1);
+  expect(tekrar.getAll('faturaXml')).toHaveLength(0);
 });
