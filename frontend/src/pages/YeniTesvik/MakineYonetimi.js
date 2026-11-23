@@ -5,12 +5,13 @@ import { flushSync } from 'react-dom';
 import { DataGrid, useGridApiRef } from '@mui/x-data-grid';
 import MakineSayisalHucre from '../../components/Tesvik/MakineSayisalHucre';
 import { yerliTutarlariniGuncelle } from '../../utils/yerliTutar';
+import { yapistirilanMakineSatiri } from '../../utils/hizliMakineYapistirma';
 import FileUpload from '../../components/Files/FileUpload';
 import yeniTesvikService from '../../services/yeniTesvikService';
 import { Autocomplete, TextField, Divider, FormControlLabel } from '@mui/material';
 import api, { uploadPost } from '../../utils/axios';
 import currencyService from '../../services/currencyService';
-import { dovizKodu, kurKodu, usdEksik, tlEksik, ithalTutarlariniGuncelle, eksikTutarlariDoldur } from '../../utils/ithalTutar';
+import { dovizKodu, kurKodu, usdEksik, tlEksik, ithalTutarlariniGuncelle, eksikTutarlariDoldur, usdHesapla, tlHesapla } from '../../utils/ithalTutar';
 import ExcelJS from 'exceljs';
 import { GTIP_DATA } from '../../data/gtipData';
 import { Add as AddIcon, Delete as DeleteIcon, FileUpload as ImportIcon, Download as ExportIcon, Replay as RecalcIcon, ContentCopy as CopyIcon, MoreVert as MoreIcon, Star as StarIcon, StarBorder as StarBorderIcon, Bookmarks as BookmarksIcon, Visibility as VisibilityIcon, Send as SendIcon, Check as CheckIcon, Percent as PercentIcon, Clear as ClearIcon, Fullscreen as FullscreenIcon, FullscreenExit as FullscreenExitIcon, ViewColumn as ViewColumnIcon, ArrowBack as ArrowBackIcon, Home as HomeIcon, Build as BuildIcon, History as HistoryIcon, Restore as RestoreIcon, FiberNew as FiberNewIcon, DeleteOutline as DeleteOutlineIcon, Timeline as TimelineIcon, TableView as TableViewIcon, CurrencyExchange as CurrencyExchangeIcon, Speed as SpeedIcon, ViewList as ViewListIcon, FlashOn as FlashOnIcon , Event as EventIcon } from '@mui/icons-material';
@@ -104,7 +105,9 @@ const EditableCell = memo(({ value, onCommit, onDraft, style, disabled, placehol
         if (e.key === 'Escape') { setLocal(value ?? ''); onDraft?.(null); }
       }}
       onPaste={(e) => {
-        if (!/[\t\r\n]/.test(e.clipboardData?.getData('text/plain') || '')) e.stopPropagation();
+        const metin = e.clipboardData?.getData('text/plain') || '';
+        if (/[\t\r\n]/.test(metin)) setLocal(metin.split(/[\t\r\n]/)[0].trim());
+        else e.stopPropagation();
       }}
       disabled={disabled}
       placeholder={placeholder}
@@ -281,6 +284,10 @@ const MakineYonetimi = () => {
   const gridApiRef = useGridApiRef();
   const hucreModlariRef = useRef({});
   const bekleyenIthalDuzenlemeleriRef = useRef(new Set());
+  const ithalDuzenlemeSurumleriRef = useRef(new Map());
+  const ithalHesapHatalariRef = useRef(new Map());
+  const sonIthalRowsRef = useRef(ithalRows);
+  sonIthalRowsRef.current = ithalRows;
   const hucreModlariDegisti = useCallback((model) => { hucreModlariRef.current = model; }, []);
   const aktifRevizeIdRef = useRef(null);
   const [revizeMesgul, setRevizeMesgul] = useState(false);
@@ -1047,7 +1054,11 @@ const MakineYonetimi = () => {
     setYerliRows(rows => rows.map(r => r.id === id ? calcYerli({ ...r, ...patch }, Object.keys(patch)) : r));
   }, []);
 
-  const updateIthal = useCallback((id, patch) => {
+  const updateIthal = useCallback((id, patch, surumuKoru = false) => {
+    if (!surumuKoru && ['miktar', 'birimFiyatiFob', 'doviz', 'toplamUsd', 'toplamTl', 'tlManuel', 'usdManuel', 'kurManuel', 'kurManuelDeger'].some((alan) => Object.hasOwn(patch, alan))) {
+      const surumler = ithalDuzenlemeSurumleriRef.current;
+      surumler.set(id, (surumler.get(id) || 0) + 1);
+    }
     setIthalRows(rows => rows.map(r => r.id === id ? calcIthal({ ...r, ...patch }, Object.keys(patch)) : r));
   }, []);
 
@@ -1060,60 +1071,48 @@ const MakineYonetimi = () => {
     updateYerli(newRow.id, patch);
     return calcYerli({ ...oldRow, ...patch }, Object.keys(patch));
   };
-  const ithalSatirDuzenle = async (newRow, oldRow) => {
-    console.log('🔧 İthal row güncelleniyor:', newRow);
-    
-    try {
-      // Değişen field'ları tespit et
-      const changedFields = Object.keys(newRow).filter(key => newRow[key] !== oldRow[key]);
-      console.log('📝 Değişen alanlar:', changedFields);
-      // TL elle düzenlendiyse manuel moda geçir ve değeri koru
-      if (changedFields.includes('toplamTl')) {
-        const raw = newRow.toplamTl ?? newRow.__manualTLInput ?? '';
-        const parsed = parseTrCurrency(raw);
-        const updatedRow = { ...newRow, tlManuel: true, toplamTl: parsed, __manualTLInput: raw };
-        updateIthal(newRow.id, { tlManuel: true, toplamTl: parsed, __manualTLInput: raw });
-        return updatedRow;
-      }
-
-      // FOB $ elle düzenlendiyse: usdManuel açılır, formül bu satırı bir daha ezmez. Müşteri: "Fob $
-      // toplam tutarını değiştirince kaydetmiyor eski haline geri çeviriyor." TL de yeniden hesaplanır
-      // (dolar satırında yazılan $'dan; manuel kur varsa o kurdan) ki iki tutar tutarsız kalmasın.
-      if (changedFields.includes('toplamUsd')) {
-        const usd = parseTrCurrency(newRow.toplamUsd ?? '');
-        await kurlariHazirla(newRow.doviz);
-        const updatedRow = calcIthal({ ...newRow, toplamUsd: usd, usdManuel: true }, ['toplamUsd', 'usdManuel']);
-        satiriYaz(updatedRow);
-        return updatedRow;
-      }
-
-      // Miktar / birim fiyat / döviz değiştiyse $ (dövizin $ paritesiyle) ve TL (dövizin TL kuruyla)
-      // birlikte hesaplanır. Müşteri (05.10.2026): "Döviz cinsi EUR olsa bile onun birim fiyatını
-      // yazmıyor hepsini USD üzerinden alıyor" — $ eskiden miktar × birim fiyattı (EUR'yu dolar sayıyordu).
-      const girdiler = ['miktar', 'birimFiyatiFob', 'doviz'].filter((f) => changedFields.includes(f));
-      if (girdiler.length) {
-        let satir = { ...newRow, tlManuel: false, usdManuel: false };
-        // Döviz değiştiğinde eski dövizin manuel kuru geçersiz
-        if (girdiler.includes('doviz')) satir = { ...satir, kurManuel: false, kurManuelDeger: 0 };
-        await kurlariHazirla(satir.doviz);
-        const updatedRow = calcIthal(satir, [...girdiler, 'tlManuel']);
-        satiriYaz(updatedRow);
-        return updatedRow;
-      }
-
-      // Tutarla ilgisiz alan: yalnız değişen alanlar yazılır (tutarlar günlük kurla yeniden hesaplanmaz)
-      updateIthal(newRow.id, Object.fromEntries(changedFields.map((f) => [f, newRow[f]])));
-      return newRow;
-
-    } catch (error) {
-      console.error('❌ İthal row güncelleme hatası:', error);
-      // Hata durumunda eski row'u döndür
-      return oldRow;
+  const ithalSatirDuzenle = async (newRow, oldRow, surum, zorlaHesapla = false) => {
+    const yenidenDene = zorlaHesapla || ithalHesapHatalariRef.current.has(newRow.id);
+    const degisenler = Object.keys(newRow).filter((alan) => newRow[alan] !== oldRow[alan]);
+    const patch = Object.fromEntries(degisenler.map((alan) => [alan, newRow[alan]]));
+    const girdiler = ['miktar', 'birimFiyatiFob', 'doviz'].filter((alan) => degisenler.includes(alan));
+    if (girdiler.length) {
+      patch.tlManuel = false;
+      patch.usdManuel = false;
+      if (girdiler.includes('doviz')) Object.assign(patch, { kurManuel: false, kurManuelDeger: 0 });
     }
+    if (degisenler.includes('toplamUsd')) Object.assign(patch, { toplamUsd: parseTrCurrency(newRow.toplamUsd), usdManuel: true });
+    if (degisenler.includes('toplamTl')) Object.assign(patch, {
+      toplamTl: parseTrCurrency(newRow.toplamTl), tlManuel: true, __manualTLInput: newRow.toplamTl
+    });
+    // Girdileri kur isteğinden önce yaz. Sonraki hücre eski miktar/fiyatla başlamasın.
+    updateIthal(newRow.id, patch, true);
+    const kurGerekli = girdiler.length || degisenler.includes('toplamUsd') || yenidenDene;
+    if (kurGerekli) await kurlariHazirla(newRow.doviz);
+    const hesap = { ...newRow, ...patch };
+    const kurlar = satirKurlari(hesap);
+    if (kurGerekli && dovizKodu(hesap) && Number(hesap.miktar) * Number(hesap.birimFiyatiFob) > 0
+      && (usdHesapla(hesap, kurlar.parite) === null || tlHesapla(hesap, kurlar.kur) === null)) {
+      throw new Error(`${hesap.siraNo}. satırın ${hesap.doviz} kuru alınamadı. Kaydetmeyi tekrar deneyin.`);
+    }
+    const updatedRow = calcIthal(hesap, yenidenDene ? [...Object.keys(patch), 'miktar', 'birimFiyatiFob'] : Object.keys(patch));
+    // Açıkça yazılan TL, daha önce seçilmiş manuel kurdan önceliklidir.
+    if (degisenler.includes('toplamTl')) Object.assign(updatedRow, { toplamTl: patch.toplamTl, tlManuel: true });
+    if (ithalDuzenlemeSurumleriRef.current.get(newRow.id) === surum) ithalHesapHatalariRef.current.delete(newRow.id);
+    satiriYaz(updatedRow, surum, !!kurGerekli);
+    return updatedRow;
   };
-
-  const processIthalRowUpdate = (newRow, oldRow) => {
-    const islem = ithalSatirDuzenle(newRow, oldRow);
+  const processIthalRowUpdate = (newRow, oldRow, zorlaHesapla = false) => {
+    const surumler = ithalDuzenlemeSurumleriRef.current;
+    const surum = (surumler.get(newRow.id) || 0) + 1;
+    surumler.set(newRow.id, surum);
+    const islem = ithalSatirDuzenle(newRow, oldRow, surum, zorlaHesapla).catch((hata) => {
+      if (ithalDuzenlemeSurumleriRef.current.get(newRow.id) === surum) {
+        ithalHesapHatalariRef.current.set(newRow.id, hata.message);
+        openToast('error', hata.message);
+      }
+      return newRow;
+    });
     const bekleyenler = bekleyenIthalDuzenlemeleriRef.current;
     bekleyenler.add(islem);
     const temizle = () => bekleyenler.delete(islem);
@@ -1121,10 +1120,31 @@ const MakineYonetimi = () => {
     return islem;
   };
 
+  const ithalHesabiTamamlanmamis = (satir) => ithalHesapHatalariRef.current.has(satir.id)
+    || (!!dovizKodu(satir) && (usdEksik(satir) || tlEksik(satir)));
+  const ithalHesaplariniTamamla = async () => {
+    await Promise.all(bekleyenIthalDuzenlemeleriRef.current);
+    const eksikler = sonIthalRowsRef.current.filter(ithalHesabiTamamlanmamis);
+    await Promise.all(eksikler.map((satir) => processIthalRowUpdate(satir, satir, true)));
+    const kalan = sonIthalRowsRef.current.find(ithalHesabiTamamlanmamis);
+    if (kalan) throw new Error(ithalHesapHatalariRef.current.get(kalan.id) || `${kalan.siraNo}. satırın ${kalan.doviz} tutarları hesaplanamadı.`);
+  };
+
   const calcYerli = yerliTutarlariniGuncelle;
   // İthal satırın tutarları — kural utils/ithalTutar'da (yalnız girdisi değişen tutar hesaplanır)
   const calcIthal = (r, degisenler = Object.keys(r)) => ithalTutarlariniGuncelle(r, degisenler, satirKurlari(r));
-  const satiriYaz = (satir) => setIthalRows((rows) => rows.map((r) => (r.id === satir.id ? satir : r)));
+  const satiriYaz = (satir, surum, hemenYaz = false) => {
+    const yaz = () => setIthalRows((rows) => {
+      if (ithalDuzenlemeSurumleriRef.current.get(satir.id) !== surum) return rows;
+      const patch = Object.fromEntries(['toplamUsd', 'toplamTl', 'tlManuel', 'usdManuel'].filter((alan) => Object.hasOwn(satir, alan)).map((alan) => [alan, satir[alan]]));
+      // Kur beklenirken değişen ad/açıklama gibi alanlar eski kopyayla ezilmez.
+      return rows.map((r) => (r.id === satir.id ? { ...r, ...patch } : r));
+    });
+    // Kaydetme sırasındaki tekrar, tamamlanan hesabı doğrulamadan önce ekrana işler.
+    if (hemenYaz) flushSync(yaz);
+    else yaz();
+  };
+
 
   const addRow = () => {
     if (!isReviseStarted) {
@@ -1151,10 +1171,11 @@ const MakineYonetimi = () => {
     // Eğer zaten rowId varsa döndür
     if (row?.rowId) return row.rowId;
     if (!selectedTesvik?._id) return null;
+    await ithalHesaplariniTamamla();
     // 1) Mevcut ekranı DB'ye kaydet (rowId'ler backend tarafından üretilecek)
     const payload = {
       yerli: yerliRows.map(r=>({ siraNo:r.siraNo, makineId:r.makineId, rowId:r.rowId, gtipKodu:r.gtipKodu, gtipAciklamasi:r.gtipAciklama, adiVeOzelligi:r.adi, miktar:r.miktar, birim:r.birim, birimAciklamasi:r.birimAciklamasi, birimFiyatiTl:r.birimFiyatiTl, toplamTutariTl:r.toplamTl, kdvIstisnasi:r.kdvIstisnasi, makineTechizatTipi:r.makineTechizatTipi, finansalKiralamaMi:r.finansalKiralamaMi, finansalKiralamaAdet:r.finansalKiralamaAdet, finansalKiralamaSirket:r.finansalKiralamaSirket, gerceklesenAdet:r.gerceklesenAdet, gerceklesenTutar:r.gerceklesenTutar, iadeDevirSatisVarMi:r.iadeDevirSatisVarMi, iadeDevirSatisAdet:r.iadeDevirSatisAdet, iadeDevirSatisTutar:r.iadeDevirSatisTutar, silinmeTarihi:r.silinmeTarihi, etuysSecili: !!r.etuysSecili, talep: cleanDateFields(r.talep), karar: cleanDateFields(r.karar) })),
-      ithal: ithalRows.map(r=>({ siraNo:r.siraNo, makineId:r.makineId, rowId:r.rowId, gtipKodu:r.gtipKodu, gtipAciklamasi:r.gtipAciklama, adiVeOzelligi:r.adi, miktar:r.miktar, birim:r.birim, birimAciklamasi:r.birimAciklamasi, birimFiyatiFob:r.birimFiyatiFob, gumrukDovizKodu:r.doviz, toplamTutarFobUsd:r.toplamUsd, toplamTutarFobTl:r.toplamTl, kurManuel:r.kurManuel, kurManuelDeger:r.kurManuelDeger, usdManuel: !!r.usdManuel, kullanilmisMakine:r.kullanilmisKod, kullanilmisMakineAciklama:r.kullanilmisAciklama, ckdSkdMi:r.ckdSkd, aracMi:r.aracMi, makineTechizatTipi:r.makineTechizatTipi, kdvMuafiyeti:r.kdvMuafiyeti, gumrukVergisiMuafiyeti:r.gumrukVergisiMuafiyeti, finansalKiralamaMi:r.finansalKiralamaMi, finansalKiralamaAdet:r.finansalKiralamaAdet, finansalKiralamaSirket:r.finansalKiralamaSirket, gerceklesenAdet:r.gerceklesenAdet, gerceklesenTutar:r.gerceklesenTutar, iadeDevirSatisVarMi:r.iadeDevirSatisVarMi, iadeDevirSatisAdet:r.iadeDevirSatisAdet, iadeDevirSatisTutar:r.iadeDevirSatisTutar, silinmeTarihi:r.silinmeTarihi, etuysSecili: !!r.etuysSecili, talep: cleanDateFields(r.talep), karar: cleanDateFields(r.karar) }))
+      ithal: sonIthalRowsRef.current.map(r=>({ siraNo:r.siraNo, makineId:r.makineId, rowId:r.rowId, gtipKodu:r.gtipKodu, gtipAciklamasi:r.gtipAciklama, adiVeOzelligi:r.adi, miktar:r.miktar, birim:r.birim, birimAciklamasi:r.birimAciklamasi, birimFiyatiFob:r.birimFiyatiFob, gumrukDovizKodu:r.doviz, toplamTutarFobUsd:r.toplamUsd, toplamTutarFobTl:r.toplamTl, kurManuel:r.kurManuel, kurManuelDeger:r.kurManuelDeger, usdManuel: !!r.usdManuel, kullanilmisMakine:r.kullanilmisKod, kullanilmisMakineAciklama:r.kullanilmisAciklama, ckdSkdMi:r.ckdSkd, aracMi:r.aracMi, makineTechizatTipi:r.makineTechizatTipi, kdvMuafiyeti:r.kdvMuafiyeti, gumrukVergisiMuafiyeti:r.gumrukVergisiMuafiyeti, finansalKiralamaMi:r.finansalKiralamaMi, finansalKiralamaAdet:r.finansalKiralamaAdet, finansalKiralamaSirket:r.finansalKiralamaSirket, gerceklesenAdet:r.gerceklesenAdet, gerceklesenTutar:r.gerceklesenTutar, iadeDevirSatisVarMi:r.iadeDevirSatisVarMi, iadeDevirSatisAdet:r.iadeDevirSatisAdet, iadeDevirSatisTutar:r.iadeDevirSatisTutar, silinmeTarihi:r.silinmeTarihi, etuysSecili: !!r.etuysSecili, talep: cleanDateFields(r.talep), karar: cleanDateFields(r.karar) }))
     };
     await yeniTesvikService.saveMakineListeleri(selectedTesvik._id, payload);
     // 2) DB'den güncel listeyi çek ve ilgili satırı yakala
@@ -2074,7 +2095,7 @@ const MakineYonetimi = () => {
         setRevizeMesgul(true);
       });
       openToast('info', 'Revize kaydediliyor...');
-      await Promise.all(bekleyenIthalDuzenlemeleriRef.current);
+      await ithalHesaplariniTamamla();
       setBitirilecekBelgeId({ belgeId: seciliBelgeId, sonlandir });
     } catch (error) {
       revizeFinalizingRef.current = false;
@@ -2898,62 +2919,33 @@ const MakineYonetimi = () => {
       } else updater(rowId, { [field]: finalValue });
     }, [cols, updater, isReviseStarted]);
     
-    // Excel yapıştırma
+    // Aynı satırın yapıştırılan hücreleri tek işlemde kaydedilir.
     const handlePaste = useCallback((e) => {
       if (!isReviseStarted) return;
       const text = e.clipboardData?.getData('text/plain');
       if (!text) return;
-      
-      const lines = text.split('\n').filter(l => l.trim());
-      if (lines.length === 0) return;
-      
+      const lines = text.split(/\r?\n/).filter((line) => line.trim());
+      if (!lines.length) return;
       e.preventDefault();
-      
-      // 🔧 FIX: Son odaklanan hücreyi kullan (data-row/col yerine parent ref)
-      const rowIdx = lastFocusedCellRef.current.rowIdx;
-      const colIdx = lastFocusedCellRef.current.colIdx;
-      
-      const newRows = [];
-      lines.forEach((line, li) => {
-        const cells = line.split('\t');
-        const targetRowIdx = rowIdx + li;
-        
-        if (targetRowIdx < rows.length) {
-          // Mevcut satırı güncelle
-          const row = rows[targetRowIdx];
-          cells.forEach((cell, ci) => {
-            const targetColIdx = colIdx + ci;
-            if (targetColIdx < cols.length) {
-              const col = cols[targetColIdx];
-              if (!col.computed) {
-                updateCell(row.id, col.key, cell.trim());
-              }
-            }
-          });
-        } else {
-          // Yeni satır
-          const newRow = emptyRowFn();
-          newRow.siraNo = rows.length + newRows.length + 1;
-          cells.forEach((cell, ci) => {
-            const targetColIdx = colIdx + ci;
-            if (targetColIdx < cols.length) {
-              const col = cols[targetColIdx];
-              if (!col.computed) {
-                let val = cell.trim();
-                if (col.type === 'number') val = parseTrCurrency(val);
-                newRow[col.key] = val;
-              }
-            }
-          });
-          newRows.push(calcFn(newRow));
+      const { rowIdx, colIdx } = lastFocusedCellRef.current;
+      const yeniSatirlar = [];
+      const guncellemeler = lines.map((line, indeks) => {
+        const onceki = rows[rowIdx + indeks] || emptyRowFn();
+        const yeni = yapistirilanMakineSatiri(onceki, line.split('\t'), cols, colIdx, parseTrCurrency);
+        if (rowIdx + indeks >= rows.length) {
+          yeni.siraNo = yeni.siraNo || rows.length + yeniSatirlar.length + 1;
+          yeniSatirlar.push(quickTab === 'yerli' ? calcFn(yeni) : onceki);
         }
+        return { onceki, yeni };
       });
-      
-      if (newRows.length > 0) {
-        setRows(prev => [...prev, ...newRows]);
-      }
+      if (yeniSatirlar.length) setRows((onceki) => [...onceki, ...yeniSatirlar]);
+      guncellemeler.forEach(({ onceki, yeni }) => {
+        if (quickTab === 'yerli') processYerliRowUpdate(yeni, onceki);
+        else processIthalRowUpdate(yeni, onceki);
+      });
+      hucreTaslagiDegisti({ liste: quickTab, id: rows[rowIdx]?.id, field: cols[colIdx]?.key, temizle: true });
       openToast('success', `${lines.length} satır yapıştırıldı`);
-    }, [rows, cols, isReviseStarted, emptyRowFn, calcFn, setRows, updateCell]);
+    }, [rows, cols, isReviseStarted, emptyRowFn, calcFn, setRows, quickTab]);
     
     // Klavye navigasyonu
     const handleKeyDown = useCallback((e, rowIdx, colIdx) => {

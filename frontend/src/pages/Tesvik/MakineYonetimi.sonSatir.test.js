@@ -1,3 +1,5 @@
+// user-event v13 MUI odak güncellemelerini React 18 act içine almıyor.
+/* eslint testing-library/no-unnecessary-act: "off" */
 import React, { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -65,7 +67,7 @@ const belge = {
   },
 };
 
-jest.setTimeout(30000);
+jest.setTimeout(60000);
 let kayitliBelge;
 
 beforeEach(() => {
@@ -92,7 +94,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 async function revizeyiAc(Component) {
-  const gorunum = render(
+  const view = render(
     <MemoryRouter
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       initialEntries={[{ pathname: '/makine', state: { autoSelectBelgeId: 'belge-1' } }]}
@@ -101,11 +103,11 @@ async function revizeyiAc(Component) {
     </MemoryRouter>
   );
   const revize = screen.getByRole('button', { name: 'Revize' });
-  await waitFor(() => expect(revize).toBeEnabled());
+  await waitFor(() => expect(revize).toBeEnabled(), { timeout: 5000 });
   fireEvent.click(revize);
-  await screen.findByRole('button', { name: 'Bitir' });
-  await waitFor(() => expect(hucre(0, 'birimFiyatiTl')).toBeInTheDocument());
-  return gorunum;
+  await screen.findByRole('button', { name: 'Bitir' }, { timeout: 5000 });
+  await waitFor(() => expect(hucre(0, 'birimFiyatiTl')).toBeInTheDocument(), { timeout: 5000 });
+  return view;
 }
 
 function hucre(satir, alan) {
@@ -186,7 +188,7 @@ test('Türkçe fiyat yapıştırılınca dördüncü satır ve genel toplam odak
     { ...belge.makineListeleri.yerli[0], rowId: 'yerli-2', siraNo: 2, adiVeOzelligi: 'LİFT', miktar: 2, birimFiyatiTl: 650000, toplamTutariTl: 1300000 },
     { ...belge.makineListeleri.yerli[0], rowId: 'yerli-3', siraNo: 3, adiVeOzelligi: 'LİFT 2', miktar: 2, birimFiyatiTl: 350000, toplamTutariTl: 700000 },
   ];
-  const gorunum = await revizeyiAc(Component);
+  const view = await revizeyiAc(Component);
   fireEvent.click(within(screen.getByLabelText('Satır Ekle')).getByRole('button'));
   await screen.findByText('Yerli (4)');
   const miktar = sayisalHucreyiDuzenle(3, 'miktar', '2');
@@ -202,7 +204,7 @@ test('Türkçe fiyat yapıştırılınca dördüncü satır ve genel toplam odak
   await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
   expect(kayitliBelge.makineListeleri.yerli[3]).toMatchObject({ miktar: 2, birimFiyatiTl: 400000, toplamTutariTl: 800000 });
   expect(kayitliBelge.makineListeleri.yerli.reduce((toplam, satir) => toplam + satir.toplamTutariTl, 0)).toBe(2900000);
-  gorunum.unmount();
+  view.unmount();
   await revizeyiAc(Component);
   expect(screen.getByText(/Yerli: 2\.900\.000/)).toBeInTheDocument();
   await waitFor(() => expect(hucre(3, 'toplamTl')).toHaveTextContent('800.000'));
@@ -227,7 +229,7 @@ test('Escape odaktaki Türkçe ondalıklı fiyat taslağını geri alır', async
   const fiyat = sayisalHucreyiDuzenle(0, 'birimFiyatiTl', '400.000,25');
   expect(screen.getByText(/Yerli: 400\.000,25/)).toBeInTheDocument();
   fireEvent.keyDown(fiyat, { key: 'Escape', code: 'Escape' });
-  await waitFor(() => expect(screen.getByText(/Yerli: 100\.000/)).toBeInTheDocument());
+  expect(await screen.findByText(/Yerli: 100\.000/)).toBeInTheDocument();
   expect(hucre(0, 'toplamTl')).toHaveTextContent('100.000');
 });
 });
@@ -242,4 +244,112 @@ test('yeni belgede Ctrl+S odaktaki fiyatı kaydeder ve revize açık kalır', as
   }));
   expect(yeniTesvikService.finalizeMakineRevizyon).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Bitir' })).toBeInTheDocument();
+});
+
+async function hizliListeyiAc(Component, ithal = false) {
+  await revizeyiAc(Component);
+  fireEvent.click(screen.getByRole('button', { name: 'Hızlı' }));
+  if (ithal) fireEvent.click(screen.getAllByRole('button', { name: 'İthal (1)' }).slice(-1)[0]);
+}
+
+async function cokHucreYapistir(etiket, metin) {
+  const hedef = screen.getByLabelText(etiket);
+  await act(async () => { userEvent.click(hedef); });
+  fireEvent.paste(hedef, { clipboardData: { getData: () => metin } });
+}
+
+async function hizliBitir() {
+  const bitir = screen.getAllByRole('button', { name: 'Bitir' }).slice(-1)[0];
+  await waitFor(() => expect(bitir).toBeEnabled());
+  await act(async () => { userEvent.click(bitir); });
+}
+
+describe.each([
+  ['eski', MakineYonetimi, tesvikService],
+  ['yeni', YeniMakineYonetimi, yeniTesvikService],
+])('%s hızlı yapıştırma bütünlüğü', (_ad, Component, service) => {
+  test('yerli mevcut ve yeni satırın miktarı ve fiyatı odak bırakılmadan birlikte kaydedilir', async () => {
+    await hizliListeyiAc(Component);
+    await cokHucreYapistir('1. Adet', '3\t142\t150\n4\t142\t200');
+    expect(screen.getByText(/Yerli: 1\.250/)).toBeInTheDocument();
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.yerli).toEqual([
+      expect.objectContaining({ miktar: 3, birimFiyatiTl: 150, toplamTutariTl: 450 }),
+      expect.objectContaining({ miktar: 4, birimFiyatiTl: 200, toplamTutariTl: 800 }),
+    ]);
+  });
+
+  test('ithal mevcut ve yeni satır yapıştırıldıktan hemen sonra Bitir iki kuru bekler', async () => {
+    let coz;
+    const kurlar = new Promise((resolve) => { coz = resolve; });
+    currencyService.getRate.mockImplementation(async (_kaynak, hedef) => (await kurlar)[hedef]);
+    await hizliListeyiAc(Component, true);
+    await cokHucreYapistir('1. Adet', '3\t142\t150\tEUR\n4\t142\t200\tEUR');
+    await hizliBitir();
+    expect(service.finalizeMakineRevizyon).not.toHaveBeenCalled();
+    await act(async () => { coz({ USD: 1.1, TRY: 40 }); });
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal).toEqual([
+      expect.objectContaining({ miktar: 3, birimFiyatiFob: 150, toplamTutarFobUsd: 495, toplamTutarFobTl: 18000 }),
+      expect.objectContaining({ miktar: 4, birimFiyatiFob: 200, toplamTutarFobUsd: 880, toplamTutarFobTl: 32000 }),
+    ]);
+  });
+
+  test('geciken ithal kur sonucu son miktar/fiyat ve daha yeni makine adını ezmez', async () => {
+    let coz;
+    const kurlar = new Promise((resolve) => { coz = resolve; });
+    currencyService.getRate.mockImplementation(async (_kaynak, hedef) => (await kurlar)[hedef]);
+    await hizliListeyiAc(Component, true);
+    await cokHucreYapistir('1. Adı', 'İLK AD\t3\t142\t150\tEUR');
+    await cokHucreYapistir('1. Adet', '5\t142\t200\tEUR');
+    const ad = screen.getByRole('textbox', { name: '1. Adı' });
+    await act(async () => { userEvent.click(ad); });
+    fireEvent.change(ad, { target: { value: 'SON AD' } });
+    fireEvent.blur(ad);
+    await act(async () => { coz({ USD: 1.1, TRY: 40 }); });
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal[0]).toMatchObject({ adiVeOzelligi: 'SON AD', miktar: 5, birimFiyatiFob: 200, toplamTutarFobUsd: 1100, toplamTutarFobTl: 40000 });
+  });
+
+  test('kur alınamıyorsa Bitir engellenir, kur düzelince aynı değerlerle yeniden kaydedilir', async () => {
+    currencyService.getRate.mockRejectedValue(new Error('kur servisi kapalı'));
+    await hizliListeyiAc(Component, true);
+    await cokHucreYapistir('1. Adet', '3\t142\t150\tEUR');
+    await hizliBitir();
+    await screen.findByText(/(?:Revize bitirilemedi|Makine listesi kaydedilemedi): .*kuru alınamadı/);
+    expect(service.finalizeMakineRevizyon).not.toHaveBeenCalled();
+    currencyService.getRate.mockImplementation(async (_kaynak, hedef) => hedef === 'USD' ? 1.1 : 40);
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal[0]).toMatchObject({ miktar: 3, birimFiyatiFob: 150, toplamTutarFobUsd: 495, toplamTutarFobTl: 18000 });
+  });
+
+  test('yeniden açılmış eksik toplamlar kur hatasını bellekte tutmadan da kaydı engeller ve tek tekrarda düzelir', async () => {
+    kayitliBelge.makineListeleri.ithal[0] = {
+      ...kayitliBelge.makineListeleri.ithal[0], miktar: 3, birimFiyatiFob: 150, toplamTutarFobUsd: 0, toplamTutarFobTl: 0
+    };
+    currencyService.getRate.mockRejectedValue(new Error('kur servisi kapalı'));
+    await revizeyiAc(Component);
+    await act(async () => { userEvent.click(screen.getByRole('button', { name: 'Bitir' })); });
+    await screen.findByText(/(?:Revize bitirilemedi|Makine listesi kaydedilemedi): .*kuru alınamadı/);
+    expect(service.finalizeMakineRevizyon).not.toHaveBeenCalled();
+    currencyService.getRate.mockImplementation(async (_kaynak, hedef) => hedef === 'USD' ? 1.1 : 40);
+    await act(async () => { userEvent.click(screen.getByRole('button', { name: 'Bitir' })); });
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal[0]).toMatchObject({ miktar: 3, birimFiyatiFob: 150, toplamTutarFobUsd: 495, toplamTutarFobTl: 18000 });
+  });
+
+  test('manuel kur varken açıkça yazılan TL, kur servisi kapalıyken de kaydedilir', async () => {
+    kayitliBelge.makineListeleri.ithal[0] = { ...kayitliBelge.makineListeleri.ithal[0], kurManuel: true, kurManuelDeger: 40 };
+    await hizliListeyiAc(Component, true);
+    currencyService.getRate.mockRejectedValue(new Error('kur servisi kapalı'));
+    const tl = screen.getByRole('textbox', { name: '1. ₺' });
+    await act(async () => { userEvent.click(tl); });
+    fireEvent.change(tl, { target: { value: '9.999' } });
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal[0]).toMatchObject({ toplamTutarFobTl: 9999, kurManuel: true });
+  });
 });

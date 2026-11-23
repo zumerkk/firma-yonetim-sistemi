@@ -109,9 +109,14 @@ test('gerçekleşme tablosu aktif TL kalemleri toplar ve kur farkını genel top
 
 test('eski dövizli beyannamenin girilen TL karşılığı özgün döviz kaydını korur ve bir kez gerçekleşir', async () => {
   await Tesvik.collection.insertOne({ _id: belgeId, makineListeleri: { ithal: [{ rowId: 'I1' }] } });
+  // Bu senaryo kur dönüşümünü sınar; düzenlenecek kayıtlar zorunlu evrakları zaten içerir.
+  const evraklar = ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf'].map((tur) => ({
+    tur, dosyaAdi: `${tur}.pdf`, mimeType: 'application/pdf', fileSize: 12,
+    depo: { provider: 'local', dosyaYolu: '11111111-1111-1111-1111-111111111111.pdf' }
+  }));
   const proc = await MachineProcess.create(surec('I1', 'import', { currency: 'EUR', faturalar: [
-    { tarih, no: 'ESKI', tutar: 100, adet: 3, kaynak: 'firma' },
-    { tarih, no: 'YENI', tutar: 250, tutarParaBirimi: 'TRY' }
+    { tarih, no: 'ESKI', tutar: 100, adet: 3, kaynak: 'firma', evraklar },
+    { tarih, no: 'YENI', tutar: 250, tutarParaBirimi: 'TRY', evraklar }
   ] }));
   const [dovizli, tl] = proc.faturalar;
   const guncelle = (kalem, veri, yetki = editorToken) => request(app)
