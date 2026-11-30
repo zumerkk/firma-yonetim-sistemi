@@ -21,6 +21,7 @@ const UploadedDocument = require('../../models/UploadedDocument');
 const BelgeOzelNot = require('../../models/BelgeOzelNot');
 const CariHareket = require('../../models/CariHareket');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
+const FinansmanKalemi = require('../../models/FinansmanKalemi');
 const MachineProcess = require('../../models/MachineProcess');
 const faturaEvrakDeposu = require('../../services/tesvikMakine/faturaEvrakDeposu');
 
@@ -62,7 +63,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await mongoose.disconnect(); if (mem) await mem.stop(); delete process.env.YEDEK_DRIVE_KLASOR_ID; });
 beforeEach(async () => {
-  await Promise.all([YedekDosya.deleteMany({}), YedekCalismasi.deleteMany({}), DosyaTakip.deleteMany({}), UploadedDocument.deleteMany({}), BelgeOzelNot.deleteMany({}), CariHareket.deleteMany({}), HarcamaKalemi.deleteMany({}), MachineProcess.deleteMany({})]);
+  await Promise.all([YedekDosya.deleteMany({}), YedekCalismasi.deleteMany({}), DosyaTakip.deleteMany({}), UploadedDocument.deleteMany({}), BelgeOzelNot.deleteMany({}), CariHareket.deleteMany({}), HarcamaKalemi.deleteMany({}), FinansmanKalemi.deleteMany({}), MachineProcess.deleteMany({})]);
 });
 
 describe('veritabanı yedeği', () => {
@@ -85,6 +86,14 @@ describe('veritabanı yedeği', () => {
     const makine = await MachineProcess.create({
       tesvikModel: 'YeniTesvik', tesvikId: not.tesvikId, listType: 'local', rowId: 'Y-1',
       faturalar: [{ no: 'FT-1', evraklar: [{ tur: 'fatura_pdf', dosyaAdi: 'fatura.pdf', mimeType: 'application/pdf', fileSize: 100, depo }] }]
+    });
+    const finansmanDeposu = { ...depo, dosyaYolu: '12345678-1234-1234-1234-123456789015.xlsx' };
+    const finansman = await FinansmanKalemi.create({
+      tesvikModel: 'YeniTesvik', tesvikId: not.tesvikId, krediTuru: 'finansalKiralama',
+      bankaAdi: 'Test Bankası', kullanimTarihi: new Date('2026-11-30'),
+      kullanimMiktari: 25000.75, dovizCinsi: 'EUR', krediKaynagi: 'dis',
+      kaynak: 'personel', olusturanKullanici: kullanici,
+      evraklar: [{ dosyaAdi: 'itfa.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileSize: 100, depo: finansmanDeposu }]
     });
     const eslesme = await YedekDosya.create({
       anahtar: `fatura:${depo.provider}:${depo.dosyaYolu}`, kaynak: 'harcamaTakip',
@@ -120,6 +129,13 @@ describe('veritabanı yedeği', () => {
     expect(JSON.parse(zip.readAsText('makine_surecleri.json'))).toEqual([
       expect.objectContaining({ _id: String(makine._id), faturalar: [expect.objectContaining({ evraklar: [expect.objectContaining({ depo })] })] })
     ]);
+    expect(JSON.parse(zip.readAsText('finansman_kalemleri.json'))).toEqual([
+      expect.objectContaining({
+        _id: String(finansman._id), krediTuru: 'finansalKiralama', kullanimMiktari: 25000.75,
+        dovizCinsi: 'EUR', evraklar: [expect.objectContaining({ depo: finansmanDeposu })]
+      })
+    ]);
+    expect(JSON.parse(zip.readAsText('metadata.json')).kayitSayilari['Finansman Kayıtları']).toBe(1);
     expect(JSON.parse(zip.readAsText('yedek_dosya_eslesmeleri.json'))).toEqual([
       expect.objectContaining({ anahtar: eslesme.anahtar, driveId: eslesme.driveId, driveAd: eslesme.driveAd })
     ]);
@@ -130,7 +146,7 @@ describe('veritabanı yedeği', () => {
     const { KOLEKSIYONLAR } = require('../../services/yedek/veritabaniArsivi');
     const dosyalar = KOLEKSIYONLAR.map((k) => k.dosya);
     expect(dosyalar).toEqual(expect.arrayContaining([
-      'islem_talepleri.json', 'yuklenen_evraklar.json', 'makine_surecleri.json', 'mail_gecmisi.json', 'belge_ozel_notlari.json', 'cari_hareketler.json', 'harcama_kalemleri.json'
+      'islem_talepleri.json', 'yuklenen_evraklar.json', 'makine_surecleri.json', 'mail_gecmisi.json', 'belge_ozel_notlari.json', 'cari_hareketler.json', 'harcama_kalemleri.json', 'finansman_kalemleri.json'
     ]));
   });
 });
@@ -141,6 +157,36 @@ describe('evrak yedeği (artımlı)', () => {
     { anahtar: 'https://res.cloudinary.com/x/b.pdf', kaynak: 'dosyaTakip', ad: 'b.pdf', boyut: 20, mimeType: 'application/pdf' }
   ]);
   const indir = async () => ({ buffer: Buffer.from('dosya içeriği'), contentType: 'application/pdf' });
+
+  test('finansman itfa planlarını özel depodan bir kez yedekler, silinen kayıtları atlar', async () => {
+    const depo = { provider: 'cloudinary', dosyaYolu: '12345678-1234-1234-1234-123456789015.xlsx' };
+    const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const veri = {
+      tesvikModel: 'Tesvik', tesvikId: new ObjectId(), krediTuru: 'kredi', bankaAdi: 'Test Bankası',
+      kullanimTarihi: new Date('2026-11-30'), kullanimMiktari: 5000, dovizCinsi: 'TRY', krediKaynagi: 'ic',
+      kaynak: 'personel', olusturanKullanici: kullanici,
+      evraklar: [{ dosyaAdi: 'itfa.xlsx', mimeType, fileSize: 12, depo }]
+    };
+    await FinansmanKalemi.create(veri);
+    await FinansmanKalemi.create({ ...veri, silinmeTarihi: new Date(), evraklar: [{
+      dosyaAdi: 'silinen.pdf', mimeType: 'application/pdf', fileSize: 12,
+      depo: { ...depo, dosyaYolu: '12345678-1234-1234-1234-123456789016.pdf' }
+    }] });
+    const buffer = Buffer.from('Excel yedeği');
+    const ozelIndir = jest.spyOn(faturaEvrakDeposu, 'oku').mockResolvedValue(buffer);
+    try {
+      const istemci = sahteDrive();
+      const islem = { klasorId: 'ev', gunluk: sessiz, istemci, indir: jest.fn() };
+      expect(await yedekIsi.evraklariYedekle(islem)).toMatchObject({ envanter: 1, yuklenen: 1, hatali: 0 });
+      expect(await yedekIsi.evraklariYedekle(islem)).toMatchObject({ envanter: 1, yedekliOnceden: 1, yuklenen: 0 });
+      expect(ozelIndir).toHaveBeenCalledTimes(1);
+      expect(ozelIndir).toHaveBeenCalledWith(depo);
+      expect(islem.indir).not.toHaveBeenCalled();
+      expect(istemci.yuklenenler).toEqual([expect.objectContaining({
+        name: `finansmanTakip_${depo.dosyaYolu}`, mimeType, icerik: buffer
+      })]);
+    } finally { ozelIndir.mockRestore(); }
+  });
 
   test('harcama ve makine evrakları özel depodan alınır ve adresleri paylaşılmadan bir kez yedeklenir', async () => {
     const buffer = Buffer.from('%PDF-1.4\nHarcama yedeği');

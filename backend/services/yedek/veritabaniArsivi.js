@@ -45,6 +45,7 @@ const IslemTuru = require('../../models/IslemTuru');
 const IslemTalebi = require('../../models/IslemTalebi');
 const MachineProcess = require('../../models/MachineProcess');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
+const FinansmanKalemi = require('../../models/FinansmanKalemi');
 const UploadedDocument = require('../../models/UploadedDocument');
 const YedekDosya = require('../../models/YedekDosya');
 const MailLog = require('../../models/MailLog');
@@ -67,6 +68,7 @@ const KOLEKSIYONLAR = [
   { model: IslemTalebi, dosya: 'islem_talepleri.json', etiket: 'İşlem & Evrak Talepleri', gizle: [] },
   { model: MachineProcess, dosya: 'makine_surecleri.json', etiket: 'Ekipman Takip Süreçleri', gizle: [], gizliAlanlariAl: true },
   { model: HarcamaKalemi, dosya: 'harcama_kalemleri.json', etiket: 'Harcama Kalemleri', gizle: [], gizliAlanlariAl: true },
+  { model: FinansmanKalemi, dosya: 'finansman_kalemleri.json', etiket: 'Finansman Kayıtları', gizle: [], gizliAlanlariAl: true },
   { model: UploadedDocument, dosya: 'yuklenen_evraklar.json', etiket: 'Yüklenen Evrak Künyeleri', gizle: [] },
   { model: YedekDosya, dosya: 'yedek_dosya_eslesmeleri.json', etiket: 'Yedek Dosya Eşleşmeleri', gizle: [] },
   { model: MailLog, dosya: 'mail_gecmisi.json', etiket: 'Mail Geçmişi', gizle: [] },

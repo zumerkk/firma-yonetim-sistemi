@@ -24,9 +24,10 @@ import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli from '../../components/Tesvik/KalemEvrakPaneli';
 import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
-import { HARCAMA_SEKMELERI, GERCEKLESME_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
+import { HARCAMA_SEKMELERI, GERCEKLESME_SEKMESI, FINANSMAN_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
 import Harcamalar from '../TesvikMakine/Harcamalar';
 import GerceklesmeOzeti from '../TesvikMakine/GerceklesmeOzeti';
+import FinansmanTakip from '../TesvikMakine/FinansmanTakip';
 
 // Belge bilgileri önde, gerçekleşen harcamalar ayrı sekmelerde. İç sekmeler firmaya açılmaz.
 const BOLUMLER = [
@@ -41,7 +42,8 @@ const BOLUMLER = [
   { anahtar: 'gerceklesenYerli', baslik: 'Gerçekleşen Yerli Liste' },
   { anahtar: 'gerceklesenIthal', baslik: 'Gerçekleşen İthal Liste' },
   ...HARCAMA_SEKMELERI,
-  GERCEKLESME_SEKMESI
+  GERCEKLESME_SEKMESI,
+  FINANSMAN_SEKMESI
 ];
 
 const para = (v, kod = 'TRY') => {
@@ -136,6 +138,7 @@ function BelgeGorunumu({ token }) {
         {harcamaSekmesi && <Harcamalar key={harcamaSekmesi.anahtar} musteriToken={token}
           kategori={harcamaSekmesi.anahtar} baslik={harcamaSekmesi.baslik} />}
         {aktif === GERCEKLESME_SEKMESI.anahtar && <GerceklesmeOzeti musteriToken={token} />}
+        {aktif === FINANSMAN_SEKMESI.anahtar && <FinansmanTakip key={token} musteriToken={token} />}
         {aktif === 'destek' && <DestekUnsuruTablosu tesvik={belge} />}
       </Box>
 

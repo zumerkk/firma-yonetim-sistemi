@@ -33,6 +33,19 @@ const dosyaSec = (etiket, files) => fireEvent.change(screen.getAllByLabelText(et
 const tamEvraklar = (ithal = false) => (ithal ? ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf'] : ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf'])
   .map((tur, i) => ({ _id: `evrak-${i}`, tur, dosyaAdi: `${tur}.${tur === 'fatura_xml' ? 'xml' : 'pdf'}` }));
 
+test('finansman sekmesi müşteri bağlantısındaki belgenin kayıtlarını açar', async () => {
+  belgeyiAc({ yerli: [], ithal: [] });
+  await screen.findByRole('tab', { name: 'Finansman Takip' });
+  api.get.mockResolvedValueOnce(yanit({ kalemler: [{
+    _id: 'finansman-1', krediTuru: 'kredi', bankaAdi: 'Finansman Bankası', kullanimTarihi: '2026-11-30',
+    kullanimMiktari: 10000, dovizCinsi: 'TRY', krediKaynagi: 'ic', evraklar: [], duzenlenebilir: true, silinebilir: true
+  }] }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Finansman Takip' }));
+  expect(await screen.findByText('Finansman Bankası')).toBeInTheDocument();
+  expect(api.get).toHaveBeenLastCalledWith('/musteri-belge/test-token/finansman', { signal: expect.anything() });
+  expect(screen.getByRole('button', { name: 'Finansman Ekle' })).toBeEnabled();
+});
+
 test('müşteri belge düzenindeki onaylı listeleri salt okunur, gerçekleşen listeleri ayrı görür', async () => {
   belgeyiAc({ yerli: [makine('Y1', 'local')], ithal: [makine('I1', 'import', [kalem('b1', 'BEYAN-1')])] }, {
     yerli: [{ rowId: 'Y1', siraNo: 1, makineId: 'MAK-1', adiVeOzelligi: 'Onaylı Yerli Makine', miktar: 2, birim: '142', birimFiyatiTl: 123.45, toplamTutariTl: 246.9 }],
@@ -42,7 +55,7 @@ test('müşteri belge düzenindeki onaylı listeleri salt okunur, gerçekleşen 
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     'Belge Künye Bilgileri', 'Yatırım Cinsi', 'Ürün Bilgileri', 'Onaylı Yerli Liste (1)', 'Onaylı İthal Liste (1)',
     'Finansal Bilgiler', 'Özel Şartlar', 'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste',
-    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti'
+    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip'
   ]);
 
   fireEvent.click(screen.getByRole('tab', { name: 'Onaylı Yerli Liste (1)' }));
@@ -81,7 +94,7 @@ test('müşteri üç harcama sekmesinden kayıt ve evrak ekler, özet güncel TL
   const sekmeler = await screen.findAllByRole('tab');
   const sirasi = sekmeler.findIndex((sekme) => sekme.textContent === 'Özel Şartlar');
   expect(sekmeler.slice(sirasi + 1).map((sekme) => sekme.textContent)).toEqual([
-    'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste', ...sekmeAdlari
+    'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste', ...sekmeAdlari, 'Finansman Takip'
   ]);
   for (const ad of sekmeAdlari.slice(0, 3).reverse()) {
     api.get.mockResolvedValueOnce(yanit({ kategoriler, kalemler: [personel] }));

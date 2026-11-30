@@ -61,6 +61,7 @@ router.delete('/document/:id', editor, ctrl.deleteDocument);
 // Sertifika (teşvik belgesi) listesi & detayları
 router.get('/certificates', ctrl.listCertificates);
 router.use('/certificates/:tesvikModel/:tesvikId/harcamalar', harcamalar);
+router.use('/certificates/:tesvikModel/:tesvikId/finansman', require('./tesvikFinansman').personel);
 router.get('/certificates/:tesvikModel/:tesvikId', ctrl.getCertificate);
 router.get('/certificates/:tesvikModel/:tesvikId/machines', ctrl.getCertificateMachines);
 router.get('/certificates/:tesvikModel/:tesvikId/gerceklesme', ctrl.getCertificateGerceklesme);

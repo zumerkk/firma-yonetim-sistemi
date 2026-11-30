@@ -522,7 +522,7 @@ async function firmaHarcamaEvrakiYukle(token, kalemId, { istekId } = {}, dosyala
 }
 
 module.exports = {
-  SAYFA_YOLU, linkGetir, linkUret, linkKapat, belgeBul, portalVerisi, firmaGerceklesmesi, firmaKalemiEkle, firmaKalemiGuncelle, firmaKalemiSil,
+  SAYFA_YOLU, linkGetir, linkUret, linkKapat, belgeBul, firmaBaglantisiniDogrula, portalVerisi, firmaGerceklesmesi, firmaKalemiEkle, firmaKalemiGuncelle, firmaKalemiSil,
   firmaFaturaEvrakBaglami, firmaFaturaEvrakiYukle,
   firmaHarcamalariListele, firmaHarcamaKalemiEkle, firmaHarcamaKalemiGuncelle, firmaHarcamaKalemiSil, firmaHarcamaEvrakBaglami, firmaHarcamaEvrakiYukle,
   // test için

@@ -16,6 +16,7 @@ jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.f
 jest.mock('./MakineDetailModal', () => () => null);
 jest.mock('./Harcamalar', () => ({ kategori, duzenlenebilir }) => <div>{`${kategori}-${duzenlenebilir}`}</div>);
 jest.mock('./GerceklesmeOzeti', () => ({ tesvikModel, tesvikId }) => <div>{`${tesvikModel}-${tesvikId}-gerçekleşme`}</div>);
+jest.mock('./FinansmanTakip', () => ({ tesvikModel, tesvikId, duzenlenebilir }) => <div>{`${tesvikModel}-${tesvikId}-finansman-${duzenlenebilir}`}</div>);
 jest.mock('./FaturaKalemleriDialog', () => ({ open, duzenlenebilir }) => open && (
   <div role="dialog">{duzenlenebilir ? 'Düzenleme açık' : 'Sadece okuma'}</div>
 ));
@@ -67,7 +68,7 @@ test('belge bilgilerini gerçekleşen listeler, diğer harcamalar ve özet izler
   expect(sekmeler.map((tab) => tab.textContent)).toEqual([
     'Belge Künyesi', 'Onaylı Yerli Liste (1)', 'Onaylı İthal Liste (1)',
     'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste',
-    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti',
+    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip',
     'Makine Talepleri', 'Evraklar', 'Mail Geçmişi', 'Hatırlatmalar', 'Notlar / Geçmiş'
   ]);
   expect(screen.getByRole('tab', { name: 'Makine Talepleri' })).toHaveAttribute('aria-selected', 'true');
@@ -77,6 +78,8 @@ test('belge bilgilerini gerçekleşen listeler, diğer harcamalar ve özet izler
   }
   fireEvent.click(screen.getByRole('tab', { name: 'Gerçekleşme Özeti' }));
   expect(screen.getByText('Tesvik-belge-gerçekleşme')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Finansman Takip' }));
+  expect(screen.getByText('Tesvik-belge-finansman-true')).toBeInTheDocument();
   expect(api.get).not.toHaveBeenCalled();
 });
 

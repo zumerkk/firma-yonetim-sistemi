@@ -13,7 +13,9 @@ test.each([
   ['patch', '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1'],
   ['patch', '/musteri-belge/test-baglantisi/harcamalar/kalem-1'],
   ['delete', '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1'],
-  ['delete', '/musteri-belge/test-baglantisi/harcamalar/kalem-1']
+  ['delete', '/musteri-belge/test-baglantisi/harcamalar/kalem-1'],
+  ['patch', '/musteri-belge/test-baglantisi/finansman/kalem-1'],
+  ['delete', '/musteri-belge/test-baglantisi/finansman/kalem-1']
 ])('müşteri %s isteği personel oturumunu taşımaz ve ret yanıtı oturumu kapatmaz (%s)', async (method, url) => {
   const oturumOlayi = jest.fn();
   window.addEventListener(SESSION_EVENT, oturumOlayi);
@@ -32,6 +34,22 @@ test.each([
   } finally {
     window.removeEventListener(SESSION_EVENT, oturumOlayi);
   }
+});
+
+test.each([
+  '/musteri-belge/test-baglantisi/finansman',
+  '/musteri-belge/test-baglantisi/finansman/kalem-1/evrak/evrak-1'
+])('finansman listesi ve itfa planı indirme personel oturumundan bağımsızdır (%s)', async (url) => {
+  const oturumOlayi = jest.fn();
+  window.addEventListener(SESSION_EVENT, oturumOlayi);
+  try {
+    await expect(api.get(url, { headers: { Authorization: 'Bearer test-personel-oturumu' }, adapter: async (config) => {
+      expect(config.headers.has('Authorization')).toBe(false);
+      throw new AxiosError('Bağlantı geçersiz.', 'ERR_BAD_REQUEST', config, {}, { status: 401, data: {}, config });
+    } })).rejects.toMatchObject({ response: { status: 401 } });
+    expect(oturumOlayi).not.toHaveBeenCalled();
+    expect(localStorage.getItem('token')).toBe('test-personel-oturumu');
+  } finally { window.removeEventListener(SESSION_EVENT, oturumOlayi); }
 });
 
 test('atomik multipart düzeltme uzun yükleme süresini ve iptal sinyalini korur', async () => {

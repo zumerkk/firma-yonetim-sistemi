@@ -4,6 +4,7 @@ import api, { uploadPost, uploadPatch } from '../utils/axios';
 const base = '/tesvik-makine';
 const d = (r) => r.data?.data;
 const harcamaYolu = (model, belgeId) => `${base}/certificates/${model}/${belgeId}/harcamalar`;
+const finansmanYolu = (model, belgeId) => `${base}/certificates/${model}/${belgeId}/finansman`;
 const musteriBelgeYolu = (token) => `/musteri-belge/${encodeURIComponent(token)}`;
 const veriYaz = (method, url, veri, options) => {
   if (veri instanceof FormData) return (method === 'post' ? uploadPost : uploadPatch)(url, veri, options).then(d);
@@ -42,6 +43,18 @@ const tesvikMakineService = {
   musteriHarcamaEvrakiYukle: (token, kalemId, formData, options) =>
     uploadPost(`${musteriBelgeYolu(token)}/harcamalar/${encodeURIComponent(kalemId)}/evrak`, formData, options).then(d),
   musteriGerceklesmesiniGetir: (token, options) => api.get(`${musteriBelgeYolu(token)}/gerceklesme`, options).then(d),
+  finansmanlariGetir: (m, id, options) => api.get(finansmanYolu(m, id), options).then(d),
+  finansmanEkle: (m, id, veri, options) => veriYaz('post', finansmanYolu(m, id), veri, options),
+  finansmanGuncelle: (m, id, kalemId, veri, options) => veriYaz('patch', `${finansmanYolu(m, id)}/${encodeURIComponent(kalemId)}`, veri, options),
+  finansmanSil: (m, id, kalemId, options) => api.delete(`${finansmanYolu(m, id)}/${encodeURIComponent(kalemId)}`, options).then(d),
+  finansmanEvrakiIndir: (m, id, kalemId, evrakId, options) => api.get(`${finansmanYolu(m, id)}/${encodeURIComponent(kalemId)}/evrak/${encodeURIComponent(evrakId)}`,
+    { ...options, responseType: 'blob', timeout: 120000 }),
+  musteriFinansmanlariniGetir: (token, options) => api.get(`${musteriBelgeYolu(token)}/finansman`, options).then(d),
+  musteriFinansmanEkle: (token, veri, options) => veriYaz('post', `${musteriBelgeYolu(token)}/finansman`, veri, options),
+  musteriFinansmanGuncelle: (token, kalemId, veri, options) => veriYaz('patch', `${musteriBelgeYolu(token)}/finansman/${encodeURIComponent(kalemId)}`, veri, options),
+  musteriFinansmanSil: (token, kalemId, options) => api.delete(`${musteriBelgeYolu(token)}/finansman/${encodeURIComponent(kalemId)}`, options).then(d),
+  musteriFinansmanEvrakiIndir: (token, kalemId, evrakId, options) => api.get(`${musteriBelgeYolu(token)}/finansman/${encodeURIComponent(kalemId)}/evrak/${encodeURIComponent(evrakId)}`,
+    { ...options, responseType: 'blob', timeout: 120000 }),
   musteriFaturaKalemiEkle: (token, veri, options) =>
     veriYaz('post', `${musteriBelgeYolu(token)}/fatura-kalemi`, veri, options),
   musteriFaturaKalemiGuncelle: (token, kalemId, veri, options) =>

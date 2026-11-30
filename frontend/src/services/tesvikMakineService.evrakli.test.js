@@ -18,7 +18,11 @@ test.each([
   ['musteriFaturaKalemiEkle', ['anahtar'], '/musteri-belge/anahtar/fatura-kalemi', 'post'],
   ['musteriFaturaKalemiGuncelle', ['anahtar', 'kalem1'], '/musteri-belge/anahtar/fatura-kalemi/kalem1', 'patch'],
   ['musteriHarcamaEkle', ['anahtar'], '/musteri-belge/anahtar/harcamalar', 'post'],
-  ['musteriHarcamaGuncelle', ['anahtar', 'kalem1'], '/musteri-belge/anahtar/harcamalar/kalem1', 'patch']
+  ['musteriHarcamaGuncelle', ['anahtar', 'kalem1'], '/musteri-belge/anahtar/harcamalar/kalem1', 'patch'],
+  ['finansmanEkle', ['Tesvik', 'belge1'], '/tesvik-makine/certificates/Tesvik/belge1/finansman', 'post'],
+  ['finansmanGuncelle', ['YeniTesvik', 'belge1', 'kalem1'], '/tesvik-makine/certificates/YeniTesvik/belge1/finansman/kalem1', 'patch'],
+  ['musteriFinansmanEkle', ['anahtar'], '/musteri-belge/anahtar/finansman', 'post'],
+  ['musteriFinansmanGuncelle', ['anahtar', 'kalem1'], '/musteri-belge/anahtar/finansman/kalem1', 'patch']
 ])('%s FormData ile tek uzun süreli yükleme kullanır; mevcut JSON çağrısını korur', async (method, args, url, verb) => {
   const upload = verb === 'post' ? uploadPost : uploadPatch;
   upload.mockResolvedValueOnce(yanit);

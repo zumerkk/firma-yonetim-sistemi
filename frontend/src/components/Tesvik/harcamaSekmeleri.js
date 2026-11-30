@@ -5,3 +5,4 @@ export const HARCAMA_SEKMELERI = [
 ];
 
 export const GERCEKLESME_SEKMESI = { anahtar: 'gerceklesme', baslik: 'Gerçekleşme Özeti' };
+export const FINANSMAN_SEKMESI = { anahtar: 'finansmanTakip', baslik: 'Finansman Takip' };

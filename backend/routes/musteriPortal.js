@@ -58,6 +58,8 @@ const kalemSiniri = rateLimit({
   message: { success: false, message: 'Çok fazla kayıt denemesi. Lütfen biraz sonra tekrar deneyin.' }
 });
 
+router.use('/:token/finansman', require('./tesvikFinansman').firma);
+
 router.get('/:token', gonder((req) => portal.portalVerisi(req.params.token)));
 router.get('/:token/gerceklesme', gonder((req) => portal.firmaGerceklesmesi(req.params.token)));
 const tokeniDogrula = async (req, res, next) => {

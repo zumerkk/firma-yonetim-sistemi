@@ -23,7 +23,8 @@ import MakineDetailModal from './MakineDetailModal';
 import FaturaKalemleriDialog from './FaturaKalemleriDialog';
 import Harcamalar from './Harcamalar';
 import GerceklesmeOzeti from './GerceklesmeOzeti';
-import { GERCEKLESME_SEKMESI, HARCAMA_SEKMELERI } from '../../components/Tesvik/harcamaSekmeleri';
+import FinansmanTakip from './FinansmanTakip';
+import { GERCEKLESME_SEKMESI, HARCAMA_SEKMELERI, FINANSMAN_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import MusteriLinkiDugmesi from '../../components/Tesvik/MusteriLinkiDugmesi';
 import { LISTE_ADRESI_ANAHTARI } from './TesvikMakineList';
@@ -337,6 +338,7 @@ export default function TesvikMakineDetail() {
             <Tab label="Gerçekleşen İthal Liste" value={2} />
             {HARCAMA_SEKMELERI.map(({ anahtar, baslik }) => <Tab key={anahtar} label={baslik} value={anahtar} />)}
             <Tab label={GERCEKLESME_SEKMESI.baslik} value={GERCEKLESME_SEKMESI.anahtar} />
+            <Tab label={FINANSMAN_SEKMESI.baslik} value={FINANSMAN_SEKMESI.anahtar} />
             <Tab label="Makine Talepleri" value={3} />
             <Tab label="Evraklar" value={4} />
             <Tab label="Mail Geçmişi" value={5} />
@@ -654,6 +656,8 @@ export default function TesvikMakineDetail() {
           tesvikModel={tesvikModel} tesvikId={tesvikId} kategori={harcamaSekmesi.anahtar} baslik={harcamaSekmesi.baslik}
           duzenlenebilir={duzenlenebilir} yenileme={finansalYenileme} />}
         {tab === GERCEKLESME_SEKMESI.anahtar && <GerceklesmeOzeti tesvikModel={tesvikModel} tesvikId={tesvikId} yenileme={finansalYenileme} />}
+        {tab === FINANSMAN_SEKMESI.anahtar && <FinansmanTakip key={`${tesvikModel}/${tesvikId}`} tesvikModel={tesvikModel} tesvikId={tesvikId}
+          duzenlenebilir={duzenlenebilir} yenileme={finansalYenileme} />}
       </Box>
 
       <MakineDetailModal open={!!modalTarget} target={modalTarget} meta={meta}

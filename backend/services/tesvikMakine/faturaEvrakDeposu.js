@@ -7,7 +7,7 @@ const { isCloudinaryConfigured } = require('./storageService');
 
 const KLASOR = 'gm-fatura-evrak';
 const YEREL_DEPO = path.join(os.tmpdir(), KLASOR);
-const DOSYA_KIMLIGI = /^[a-f0-9-]{36}\.(pdf|xml)$/;
+const DOSYA_KIMLIGI = /^[a-f0-9-]{36}\.(pdf|xml|xls|xlsx)$/;
 const BULUT_AYARLARI = { resource_type: 'raw', type: 'authenticated' };
 
 function depoHatasi(status, message) {
@@ -29,7 +29,10 @@ function kayitYolu(depo) {
 }
 
 async function kaydet({ buffer, mimeType }) {
-  const uzanti = mimeType === 'application/xml' ? 'xml' : 'pdf';
+  const uzantilar = { 'application/pdf': 'pdf', 'application/xml': 'xml',
+    'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx' };
+  const uzanti = uzantilar[mimeType];
+  if (!uzanti) throw depoHatasi(400, 'Desteklenmeyen evrak türü.');
   const dosyaYolu = `${randomUUID()}.${uzanti}`;
   if (isCloudinaryConfigured()) {
     bulutuHazirla();

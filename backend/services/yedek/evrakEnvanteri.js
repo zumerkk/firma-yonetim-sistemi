@@ -16,6 +16,7 @@ const Tesvik = require('../../models/Tesvik');
 const YeniTesvik = require('../../models/YeniTesvik');
 const CariHareket = require('../../models/CariHareket');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
+const FinansmanKalemi = require('../../models/FinansmanKalemi');
 const MachineProcess = require('../../models/MachineProcess');
 
 const adTemizle = (s) => String(s || 'dosya').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180);
@@ -60,6 +61,12 @@ async function envanter() {
     .select('evraklar').schemaLevelProjections(false).lean().cursor();
   for await (const harcama of harcamalar) {
     for (const evrak of harcama.evraklar) hepsi.push(ozelKayit('harcamaTakip', evrak));
+  }
+
+  const finansmanlar = FinansmanKalemi.find({ silinmeTarihi: null, 'evraklar.0': { $exists: true } })
+    .select('evraklar').schemaLevelProjections(false).lean().cursor();
+  for await (const finansman of finansmanlar) {
+    for (const evrak of finansman.evraklar) hepsi.push(ozelKayit('finansmanTakip', evrak));
   }
 
   const makineler = MachineProcess.find({ 'faturalar.evraklar.0': { $exists: true } })
