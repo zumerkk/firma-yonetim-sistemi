@@ -13,7 +13,7 @@ jest.mock('./helpers', () => ({ ...jest.requireActual('./helpers'), saveBlobResp
 const plan = { _id: 'evrak-1', dosyaAdi: 'plan.pdf', mimeType: 'application/pdf', fileSize: 25 };
 const ilk = {
   _id: 'kalem-1', krediTuru: 'kredi', bankaAdi: 'Deneme Bankası', kullanimTarihi: '2026-11-30T00:00:00.000Z',
-  kullanimMiktari: 1200.5, dovizCinsi: 'USD', krediKaynagi: 'dis', evraklar: [plan], duzenlenebilir: true, silinebilir: true, kaynak: 'personel'
+  kullanimMiktariTl: 45000.75, dovizCinsi: 'USD', dovizTutari: 1200.5, krediKaynagi: 'dis', evraklar: [plan], duzenlenebilir: true, silinebilir: true, kaynak: 'personel'
 };
 const liste = (kalemler = []) => ({ kalemler, dovizler: [{ kod: 'TRY', aciklama: 'Türk Lirası' }, { kod: 'USD', aciklama: 'ABD Doları' }, { kod: 'EUR', aciklama: 'Euro' }] });
 const sec = (etiket, ad) => { fireEvent.mouseDown(screen.getByRole('combobox', { name: etiket })); fireEvent.click(screen.getByRole('option', { name: ad })); };
@@ -41,6 +41,9 @@ test('salt okunur personel istenen tüm finansman alanlarını ve güvenli itfa 
   const satir = within(await screen.findByRole('row', { name: /Deneme Bankası/ }));
   for (const alan of ['Kredi', 'Deneme Bankası', '30.11.2026', 'USD', 'Dış Kredi']) expect(satir.getByText(alan, { exact: true })).toBeInTheDocument();
   expect(satir.getByText(/1\.200,50/)).toBeInTheDocument();
+  expect(satir.getByText(/45\.000,75/)).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'Kullanım Miktarı TL' })).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'Döviz Tutarı' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Finansman Ekle|finansmanını düzenle|finansmanını sil/ })).toBeNull();
   fireEvent.click(satir.getByRole('button', { name: 'plan.pdf' }));
   await waitFor(() => expect(saveBlobResponse).toHaveBeenCalledWith(response, 'plan.pdf'));
@@ -49,10 +52,11 @@ test('salt okunur personel istenen tüm finansman alanlarını ve güvenli itfa 
 
 test('müşteri finansman ve kredi kaynağını seçer, eksik itfa planında durur ve PDF/Excel ile tek kayıtta gönderir', async () => {
   svc.musteriFinansmanlariniGetir.mockResolvedValue(liste());
-  svc.musteriFinansmanEkle.mockResolvedValue({ ...ilk, bankaAdi: 'Yeni Banka', kullanimMiktari: 1500.75, krediTuru: 'finansalKiralama' });
+  svc.musteriFinansmanEkle.mockResolvedValue({ ...ilk, bankaAdi: 'Yeni Banka', kullanimMiktariTl: 1500.75, dovizTutari: 25.5, krediTuru: 'finansalKiralama' });
   render(<FinansmanTakip musteriToken="firma-token" />);
   await yeniForm(true);
   sec(/Kredi \/ Finansal Kiralama/, 'Finansal Kiralama'); sec(/İç Kredi \/ Dış Kredi/, 'Dış Kredi'); sec(/Döviz Cinsi/, 'USD — ABD Doları');
+  fireEvent.change(screen.getByLabelText(/Döviz Tutarı/), { target: { value: '25,50' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   expect(screen.getByRole('alert')).toHaveTextContent('İtfa Planı yüklenmemiştir');
   expect(svc.musteriFinansmanEkle).not.toHaveBeenCalled();
@@ -63,8 +67,118 @@ test('müşteri finansman ve kredi kaynağını seçer, eksik itfa planında dur
   expect(token).toBe('firma-token'); expect(options.signal).toBeDefined();
   expect(data.getAll('itfaPlani').map(({ name }) => name)).toEqual(['plan.pdf', 'taksitler.xlsx']);
   expect(JSON.parse(data.get('veri'))).toMatchObject({ krediTuru: 'finansalKiralama', krediKaynagi: 'dis', bankaAdi: 'Yeni Banka',
-    kullanimTarihi: '2026-11-30', kullanimMiktari: 1500.75, dovizCinsi: 'USD', giren: 'Test Kullanıcısı', istekId: expect.any(String) });
+    kullanimTarihi: '2026-11-30', kullanimMiktariTl: 1500.75, dovizCinsi: 'USD', dovizTutari: 25.5, giren: 'Test Kullanıcısı', istekId: expect.any(String) });
   expect(screen.getByRole('row', { name: /Yeni Banka/ })).toHaveTextContent('1.500,75');
+});
+
+test('döviz seçmeden zorunlu TL tutarıyla kayıt yapılır ve döviz tutarı boş kalır', async () => {
+  svc.finansmanlariGetir.mockResolvedValue(liste());
+  svc.finansmanEkle.mockResolvedValue({ ...ilk, bankaAdi: 'Yeni Banka', kullanimMiktariTl: 1500.75, dovizCinsi: null, dovizTutari: null });
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir />);
+  await yeniForm();
+  expect(screen.getByRole('combobox', { name: 'Döviz Cinsi' })).not.toHaveAttribute('aria-required', 'true');
+  expect(screen.queryByLabelText(/Döviz Tutarı/)).toBeNull();
+  dosyalariSec(); fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const veri = JSON.parse(svc.finansmanEkle.mock.calls[0][2].get('veri'));
+  expect(veri).toMatchObject({ kullanimMiktariTl: 1500.75, dovizCinsi: null, dovizTutari: null });
+  expect(veri).not.toHaveProperty('kullanimMiktari');
+  const hucreler = within(screen.getByRole('row', { name: /Yeni Banka/ })).getAllByRole('cell');
+  expect(hucreler[3]).toHaveTextContent('1.500,75');
+  expect(hucreler[4]).toHaveTextContent('–');
+  expect(hucreler[5]).toHaveTextContent('–');
+});
+
+test('döviz seçilince yanındaki tutar gerekir, TL tutarı da her zaman zorunludur', async () => {
+  svc.finansmanlariGetir.mockResolvedValue(liste());
+  svc.finansmanEkle.mockResolvedValue({ ...ilk, bankaAdi: 'Yeni Banka', kullanimMiktariTl: 2000.25, dovizCinsi: 'EUR', dovizTutari: 30 });
+  render(<FinansmanTakip tesvikModel="YeniTesvik" tesvikId="belge-2" duzenlenebilir />);
+  await yeniForm();
+  sec(/Döviz Cinsi/, 'EUR — Euro');
+  expect(screen.getByLabelText(/Döviz Tutarı/)).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Döviz Tutarı/), { target: { value: '30' } });
+  fireEvent.change(screen.getByLabelText(/Kullanım Miktarı TL/), { target: { value: '' } });
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Kullanım Miktarı TL/), { target: { value: '2.000,25' } });
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeEnabled();
+  dosyalariSec(); fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(JSON.parse(svc.finansmanEkle.mock.calls[0][2].get('veri'))).toMatchObject({ kullanimMiktariTl: 2000.25, dovizCinsi: 'EUR', dovizTutari: 30 });
+});
+
+test('döviz seçimi kaldırılınca döviz tutarı temizlenir ve TL tutarı korunur', async () => {
+  svc.musteriFinansmanlariniGetir.mockResolvedValue(liste([ilk]));
+  svc.musteriFinansmanGuncelle.mockResolvedValue({ ...ilk, dovizCinsi: null, dovizTutari: null });
+  render(<FinansmanTakip musteriToken="firma-token" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deneme Bankası finansmanını düzenle' }));
+  sec(/Döviz Cinsi/, 'Döviz seçilmedi');
+  expect(screen.queryByLabelText(/Döviz Tutarı/)).toBeNull();
+  expect(screen.getByLabelText(/Kullanım Miktarı TL/)).toHaveValue('45.000,75');
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(svc.musteriFinansmanGuncelle).toHaveBeenCalledWith('firma-token', 'kalem-1', {
+    dovizCinsi: null, dovizTutari: null, giren: '', istekId: expect.any(String)
+  }, { signal: expect.anything() });
+});
+
+test('döviz değişince tutar yeniden girilir ve aynı sayı olsa bile yeni para birimiyle gönderilir', async () => {
+  svc.finansmanlariGetir.mockResolvedValue(liste([ilk]));
+  svc.finansmanGuncelle.mockResolvedValue({ ...ilk, dovizCinsi: 'EUR' });
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deneme Bankası finansmanını düzenle' }));
+  sec(/Döviz Cinsi/, 'EUR — Euro');
+  expect(screen.getByLabelText(/Döviz Tutarı/)).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Döviz Tutarı/), { target: { value: '1.200,50' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(svc.finansmanGuncelle).toHaveBeenCalledWith('Tesvik', 'belge-1', 'kalem-1', {
+    dovizCinsi: 'EUR', dovizTutari: 1200.5, istekId: expect.any(String)
+  }, { signal: expect.anything() });
+});
+
+test('eski dövizli kayıtta TL tahmin edilmez, gerçek TL girilmeden düzenleme kaydedilemez', async () => {
+  const eski = { ...ilk, kullanimMiktari: 600, dovizCinsi: 'EUR' };
+  delete eski.kullanimMiktariTl; delete eski.dovizTutari;
+  svc.finansmanlariGetir.mockResolvedValue(liste([eski]));
+  svc.finansmanGuncelle.mockResolvedValue({ ...ilk, kullanimMiktariTl: 24000, dovizCinsi: 'EUR', dovizTutari: 600 });
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir />);
+  const satir = within(await screen.findByRole('row', { name: /Deneme Bankası/ }));
+  expect(satir.getByText('TL tutarı girilmeli')).toBeInTheDocument();
+  expect(satir.getByText(/600,00/)).toBeInTheDocument();
+  fireEvent.click(satir.getByRole('button', { name: /finansmanını düzenle/ }));
+  expect(screen.getByLabelText(/Kullanım Miktarı TL/)).toHaveValue('');
+  expect(screen.getByLabelText(/Döviz Tutarı/)).toHaveValue('600,00');
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Kullanım Miktarı TL/), { target: { value: '24.000,00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(svc.finansmanGuncelle).toHaveBeenCalledWith('Tesvik', 'belge-1', 'kalem-1', {
+    kullanimMiktariTl: 24000, istekId: expect.any(String)
+  }, { signal: expect.anything() });
+  expect(screen.queryByText('TL tutarı girilmeli')).toBeNull();
+});
+
+test('eski TRY kaydı TL olarak gösterilir, döviz alanları boş tutulur', async () => {
+  const eski = { ...ilk, kullanimMiktari: 1750, dovizCinsi: 'TRY' };
+  delete eski.kullanimMiktariTl; delete eski.dovizTutari;
+  svc.finansmanlariGetir.mockResolvedValue(liste([eski]));
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir={false} />);
+  const hucreler = within(await screen.findByRole('row', { name: /Deneme Bankası/ })).getAllByRole('cell');
+  expect(hucreler[3]).toHaveTextContent('1.750,00');
+  expect(hucreler[4]).toHaveTextContent('–'); expect(hucreler[5]).toHaveTextContent('–');
+  expect(screen.queryByText('TL tutarı girilmeli')).toBeNull();
+});
+
+test('para birimi bilinmeyen eski tutar TL kabul edilmez', async () => {
+  const eski = { ...ilk, kullanimMiktari: 1750, dovizCinsi: null };
+  delete eski.kullanimMiktariTl; delete eski.dovizTutari;
+  svc.finansmanlariGetir.mockResolvedValue(liste([eski]));
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir={false} />);
+  const satir = within(await screen.findByRole('row', { name: /Deneme Bankası/ }));
+  expect(satir.getByText('TL tutarı girilmeli')).toBeInTheDocument();
+  expect(satir.queryByText(/1\.750,00/)).toBeNull();
 });
 
 test('personel kayıt isteği başarısız olursa alanlar, dosyalar ve aynı istek kimliğiyle yeniden denenir', async () => {

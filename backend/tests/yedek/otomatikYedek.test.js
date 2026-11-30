@@ -91,7 +91,7 @@ describe('veritabanı yedeği', () => {
     const finansman = await FinansmanKalemi.create({
       tesvikModel: 'YeniTesvik', tesvikId: not.tesvikId, krediTuru: 'finansalKiralama',
       bankaAdi: 'Test Bankası', kullanimTarihi: new Date('2026-11-30'),
-      kullanimMiktari: 25000.75, dovizCinsi: 'EUR', krediKaynagi: 'dis',
+      kullanimMiktariTl: 1000000.75, dovizTutari: 25000.75, dovizCinsi: 'EUR', krediKaynagi: 'dis',
       kaynak: 'personel', olusturanKullanici: kullanici,
       evraklar: [{ dosyaAdi: 'itfa.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileSize: 100, depo: finansmanDeposu }]
     });
@@ -131,8 +131,8 @@ describe('veritabanı yedeği', () => {
     ]);
     expect(JSON.parse(zip.readAsText('finansman_kalemleri.json'))).toEqual([
       expect.objectContaining({
-        _id: String(finansman._id), krediTuru: 'finansalKiralama', kullanimMiktari: 25000.75,
-        dovizCinsi: 'EUR', evraklar: [expect.objectContaining({ depo: finansmanDeposu })]
+        _id: String(finansman._id), krediTuru: 'finansalKiralama', kullanimMiktariTl: 1000000.75,
+        dovizTutari: 25000.75, dovizCinsi: 'EUR', evraklar: [expect.objectContaining({ depo: finansmanDeposu })]
       })
     ]);
     expect(JSON.parse(zip.readAsText('metadata.json')).kayitSayilari['Finansman Kayıtları']).toBe(1);
@@ -163,7 +163,7 @@ describe('evrak yedeği (artımlı)', () => {
     const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const veri = {
       tesvikModel: 'Tesvik', tesvikId: new ObjectId(), krediTuru: 'kredi', bankaAdi: 'Test Bankası',
-      kullanimTarihi: new Date('2026-11-30'), kullanimMiktari: 5000, dovizCinsi: 'TRY', krediKaynagi: 'ic',
+      kullanimTarihi: new Date('2026-11-30'), kullanimMiktariTl: 5000, dovizCinsi: null, dovizTutari: null, krediKaynagi: 'ic',
       kaynak: 'personel', olusturanKullanici: kullanici,
       evraklar: [{ dosyaAdi: 'itfa.xlsx', mimeType, fileSize: 12, depo }]
     };

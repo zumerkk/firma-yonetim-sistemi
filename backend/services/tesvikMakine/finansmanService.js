@@ -9,7 +9,7 @@ const depo = require('./faturaEvrakDeposu');
 const { istekIdDogrula } = require('./faturaEvrakService');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
 
-const ALANLAR = ['krediTuru', 'bankaAdi', 'kullanimTarihi', 'kullanimMiktari', 'dovizCinsi', 'krediKaynagi'];
+const ALANLAR = ['krediTuru', 'bankaAdi', 'kullanimTarihi', 'kullanimMiktariTl', 'dovizCinsi', 'dovizTutari', 'krediKaynagi'];
 const OZEL_ALANLAR = '+evraklar.depo +evraklar.istekId +evraklar.istekOzeti +istekOzeti +silinmeTarihi';
 const hata = (status, message) => Object.assign(new Error(message), { status });
 const yok = () => hata(404, 'Finansman kaydı bulunamadı.');
@@ -27,7 +27,26 @@ function metin(deger, etiket, uzunluk) {
   }
   return deger.trim();
 }
+function pozitifTutar(deger, etiket) {
+  if (!['number', 'string'].includes(typeof deger) || !/^\d{1,13}(?:\.\d{1,2})?$/.test(String(deger).trim()) || Number(deger) <= 0) {
+    throw hata(400, `${etiket} alanını sıfırdan büyük ve en fazla iki ondalık hane ile girin.`);
+  }
+  return Number(deger);
+}
+function tutarlariOku(veri = {}) {
+  const kod = typeof veri.dovizCinsi === 'string' ? veri.dovizCinsi.trim().toUpperCase() : '';
+  const dovizCinsi = kod && kod !== 'TRY' ? kod : null;
+  const pozitif = (deger) => typeof deger === 'number' && Number.isFinite(deger) && deger > 0;
+  const kullanimMiktariTl = pozitif(veri.kullanimMiktariTl) ? veri.kullanimMiktariTl
+    : kod === 'TRY' && pozitif(veri.kullanimMiktari) ? veri.kullanimMiktari : null;
+  const dovizTutari = dovizCinsi ? (pozitif(veri.dovizTutari) ? veri.dovizTutari
+    : !pozitif(veri.kullanimMiktariTl) && pozitif(veri.kullanimMiktari) ? veri.kullanimMiktari : null) : null;
+  return { kullanimMiktariTl, dovizCinsi, dovizTutari, tlEksik: kullanimMiktariTl === null };
+}
 function veriOku(girdi, onceki = {}) {
+  if (Object.hasOwn(girdi, 'kullanimMiktari')) {
+    throw hata(400, 'Finansman formu güncellendi. Sayfayı yenileyip Kullanım Miktarı TL alanını doldurun.');
+  }
   const al = (alan) => Object.hasOwn(girdi, alan) ? girdi[alan] : onceki[alan];
   const krediTuru = al('krediTuru');
   if (!['kredi', 'finansalKiralama'].includes(krediTuru)) throw hata(400, 'Kredi veya Finansal Kiralama seçin.');
@@ -39,24 +58,34 @@ function veriOku(girdi, onceki = {}) {
   if (typeof gun !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(gun)) throw hata(400, 'Geçerli bir kullanım tarihi girin.');
   const kullanimTarihi = new Date(gun);
   if (!Number.isFinite(kullanimTarihi.getTime()) || kullanimTarihi.toISOString().slice(0, 10) !== gun) throw hata(400, 'Kullanım tarihi geçersiz.');
-  const miktar = al('kullanimMiktari');
-  if (!['number', 'string'].includes(typeof miktar) || !/^\d{1,13}(?:\.\d{1,2})?$/.test(String(miktar).trim()) || Number(miktar) <= 0) {
-    throw hata(400, 'Kullanım miktarını sıfırdan büyük ve en fazla iki ondalık hane ile girin.');
+  const oncekiTutarlar = tutarlariOku(onceki);
+  const kullanimMiktariTl = pozitifTutar(Object.hasOwn(girdi, 'kullanimMiktariTl')
+    ? girdi.kullanimMiktariTl : oncekiTutarlar.kullanimMiktariTl, 'Kullanım Miktarı TL');
+  const rawDoviz = Object.hasOwn(girdi, 'dovizCinsi') ? girdi.dovizCinsi : oncekiTutarlar.dovizCinsi;
+  if (rawDoviz != null && typeof rawDoviz !== 'string') throw hata(400, 'Geçerli bir döviz cinsi seçin.');
+  const kod = (rawDoviz || '').trim().toUpperCase();
+  const dovizCinsi = kod && kod !== 'TRY' ? kod : null;
+  if (dovizCinsi && !kurKodlari.has(dovizCinsi)) throw hata(400, 'Geçerli bir döviz cinsi seçin.');
+  let dovizTutari = null;
+  if (dovizCinsi) {
+    if (dovizCinsi !== oncekiTutarlar.dovizCinsi && !Object.hasOwn(girdi, 'dovizTutari')) {
+      throw hata(400, 'Döviz cinsi seçildiğinde Döviz Tutarı alanını doldurun.');
+    }
+    dovizTutari = pozitifTutar(Object.hasOwn(girdi, 'dovizTutari') ? girdi.dovizTutari : oncekiTutarlar.dovizTutari, 'Döviz Tutarı');
   }
-  const dovizCinsi = typeof al('dovizCinsi') === 'string' ? al('dovizCinsi').trim().toUpperCase() : '';
-  if (!kurKodlari.has(dovizCinsi)) throw hata(400, 'Geçerli bir döviz cinsi seçin.');
-  return { krediTuru, bankaAdi, kullanimTarihi, kullanimMiktari: Number(miktar), dovizCinsi, krediKaynagi };
+  return { krediTuru, bankaAdi, kullanimTarihi, kullanimMiktariTl, dovizCinsi, dovizTutari, krediKaynagi };
 }
 async function dovizler() {
-  const sabit = [{ kod: 'TRY', aciklama: 'Türk Lirası' }, { kod: 'USD', aciklama: 'ABD Doları' }, { kod: 'EUR', aciklama: 'Euro' }, { kod: 'GBP', aciklama: 'İngiliz Sterlini' }, { kod: 'CHF', aciklama: 'İsviçre Frangı' }, { kod: 'JPY', aciklama: 'Japon Yeni' }];
+  const sabit = [{ kod: 'USD', aciklama: 'ABD Doları' }, { kod: 'EUR', aciklama: 'Euro' }, { kod: 'GBP', aciklama: 'İngiliz Sterlini' }, { kod: 'CHF', aciklama: 'İsviçre Frangı' }, { kod: 'JPY', aciklama: 'Japon Yeni' }];
   const kayitlar = await CurrencyCode.find({}).select('kod aciklama').sort({ kod: 1 }).lean();
   const liste = new Map(sabit.map((k) => [k.kod, k]));
-  for (const kayit of kayitlar) if (kurKodlari.has(kayit.kod)) liste.set(kayit.kod, { kod: kayit.kod, aciklama: kayit.aciklama });
+  for (const kayit of kayitlar) if (kayit.kod !== 'TRY' && kurKodlari.has(kayit.kod)) liste.set(kayit.kod, { kod: kayit.kod, aciklama: kayit.aciklama });
   return [...liste.values()];
 }
 function gorunum(kalem, firma = false) {
   const veri = kalem.toJSON ? kalem.toJSON() : kalem;
   const sonuc = Object.fromEntries(['_id', ...ALANLAR, 'kaynak', 'createdAt', 'updatedAt'].map((alan) => [alan, veri[alan]]));
+  Object.assign(sonuc, tutarlariOku(veri));
   sonuc.girenAdi = firma && veri.kaynak !== 'firma' ? '' : veri.girenAdi || '';
   sonuc.evraklar = (veri.evraklar || []).map((e) => Object.fromEntries(['_id', 'dosyaAdi', 'mimeType', 'fileSize', 'yuklemeTarihi'].map((alan) => [alan, e[alan]])));
   if (firma) Object.assign(sonuc, { duzenlenebilir: true, silinebilir: true });
@@ -175,4 +204,4 @@ async function evrakIndir(belge, kalemId, evrakId, { yetkiyiDogrula } = {}) {
   if (yetkiyiDogrula) await yetkiyiDogrula();
   return { evrak, buffer };
 }
-module.exports = { belgeFiltresi, kalemFiltresi, listele, kaydet, sil, evrakIndir, gorunum, veriOku, dosyayiOku };
+module.exports = { belgeFiltresi, kalemFiltresi, listele, kaydet, sil, evrakIndir, gorunum, veriOku, dosyayiOku, tutarlariOku };

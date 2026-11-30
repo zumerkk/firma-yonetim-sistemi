@@ -38,7 +38,7 @@ test('finansman sekmesi müşteri bağlantısındaki belgenin kayıtlarını aç
   await screen.findByRole('tab', { name: 'Finansman Takip' });
   api.get.mockResolvedValueOnce(yanit({ kalemler: [{
     _id: 'finansman-1', krediTuru: 'kredi', bankaAdi: 'Finansman Bankası', kullanimTarihi: '2026-11-30',
-    kullanimMiktari: 10000, dovizCinsi: 'TRY', krediKaynagi: 'ic', evraklar: [], duzenlenebilir: true, silinebilir: true
+    kullanimMiktariTl: 10000, dovizCinsi: null, dovizTutari: null, krediKaynagi: 'ic', evraklar: [], duzenlenebilir: true, silinebilir: true
   }] }));
   fireEvent.click(screen.getByRole('tab', { name: 'Finansman Takip' }));
   expect(await screen.findByText('Finansman Bankası')).toBeInTheDocument();

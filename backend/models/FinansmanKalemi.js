@@ -18,8 +18,12 @@ const schema = new mongoose.Schema({
   krediTuru: { type: String, enum: ['kredi', 'finansalKiralama'], required: true },
   bankaAdi: { type: String, required: true, maxlength: 200 },
   kullanimTarihi: { type: Date, required: true },
-  kullanimMiktari: { type: Number, required: true, min: 0.01 },
-  dovizCinsi: { type: String, required: true, match: /^[A-Z]{3}$/ },
+  kullanimMiktariTl: { type: Number, required: true, min: 0.01 },
+  // Önceki sürüm bu alanda döviz cinsindeki tutarı saklıyordu. Eski kayıtlar
+  // okunurken korunur; yeni kayıt ve düzenlemeler ayrı TL/döviz alanlarını yazar.
+  kullanimMiktari: { type: Number, min: 0.01 },
+  dovizCinsi: { type: String, default: null, match: /^[A-Z]{3}$/ },
+  dovizTutari: { type: Number, default: null, min: 0.01 },
   krediKaynagi: { type: String, enum: ['ic', 'dis'], required: true },
   evraklar: { type: [planSchema], default: [] },
   kaynak: { type: String, enum: ['personel', 'firma'], required: true, immutable: true },

@@ -13,17 +13,36 @@ import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { formatMoney, saveBlobResponse } from './helpers';
 
-const BOS_FORM = { krediTuru: 'kredi', bankaAdi: '', kullanimTarihi: '', kullanimMiktari: 0, dovizCinsi: 'TRY', krediKaynagi: 'ic' };
+const BOS_FORM = { krediTuru: 'kredi', bankaAdi: '', kullanimTarihi: '', kullanimMiktariTl: 0, dovizCinsi: '', dovizTutari: null, krediKaynagi: 'ic' };
 const TUR_ADLARI = { kredi: 'Kredi', finansalKiralama: 'Finansal Kiralama' };
 const KAYNAK_ADLARI = { ic: 'İç Kredi', dis: 'Dış Kredi' };
-const YAYGIN_DOVIZLER = ['TRY', 'USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CNY', 'AED', 'SAR'].map((kod) => ({ kod }));
+const YAYGIN_DOVIZLER = ['USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CNY', 'AED', 'SAR'].map((kod) => ({ kod }));
 const GIREN_ANAHTARI = 'musteriBelge.giren';
 const yeniIstekId = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const tarihMetni = (tarih) => tarih ? String(tarih).slice(0, 10).split('-').reverse().join('.') : '–';
 const dosyaKimligi = (dosya) => `${dosya.name}:${dosya.size}:${dosya.lastModified}`;
-const kayitFormu = (kayit) => kayit ? Object.fromEntries(Object.keys(BOS_FORM).map((alan) => [alan,
-  alan === 'kullanimTarihi' ? String(kayit[alan] || '').slice(0, 10) : kayit[alan]
-])) : { ...BOS_FORM };
+const tutarGecerli = (tutar) => Number.isFinite(tutar) && tutar > 0
+  && /^\d{1,13}(?:\.\d{1,2})?$/.test(String(tutar));
+const kayitTutarlari = (kayit) => {
+  const kod = String(kayit.dovizCinsi || '').toUpperCase();
+  const eskiTlKaydi = ['TRY', 'TL', 'TRL'].includes(kod);
+  const dovizCinsi = kod && !eskiTlKaydi ? kod : '';
+  const yeniAlanlarVar = Object.hasOwn(kayit, 'kullanimMiktariTl');
+  return {
+    kullanimMiktariTl: yeniAlanlarVar ? kayit.kullanimMiktariTl : (eskiTlKaydi ? kayit.kullanimMiktari : null),
+    dovizCinsi,
+    dovizTutari: dovizCinsi ? (Object.hasOwn(kayit, 'dovizTutari') ? kayit.dovizTutari : (!yeniAlanlarVar ? kayit.kullanimMiktari : null)) : null
+  };
+};
+const kayitFormu = (kayit) => kayit ? {
+  ...Object.fromEntries(Object.keys(BOS_FORM).map((alan) => [alan,
+    alan === 'kullanimTarihi' ? String(kayit[alan] || '').slice(0, 10) : kayit[alan]
+  ])), ...kayitTutarlari(kayit)
+} : { ...BOS_FORM };
+const formGovdesi = (form) => ({
+  ...form, bankaAdi: form.bankaAdi.trim(), dovizCinsi: form.dovizCinsi || null,
+  dovizTutari: form.dovizCinsi ? form.dovizTutari : null
+});
 
 export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, duzenlenebilir, yenileme }) {
   const [veri, setVeri] = useState(null);
@@ -49,12 +68,11 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
   const silinebilir = (kayit) => musteriToken ? kayit?.silinebilir === true : !!duzenlenebilir;
   const kaynakDovizler = veri?.dovizler?.length ? veri.dovizler : YAYGIN_DOVIZLER;
   const dovizler = [...new Map([...kayitlar.map(({ dovizCinsi }) => ({ kod: dovizCinsi })), ...kaynakDovizler]
-    .filter(({ kod }) => /^[A-Z]{3}$/.test(kod)).map((doviz) => [doviz.kod, doviz])).values()];
-  const tutarGecerli = Number.isFinite(form.kullanimMiktari) && form.kullanimMiktari > 0
-    && /^\d{1,13}(?:\.\d{1,2})?$/.test(String(form.kullanimMiktari));
+    .filter(({ kod }) => /^[A-Z]{3}$/.test(kod) && kod !== 'TRY').map((doviz) => [doviz.kod, doviz])).values()];
+  const dovizGecerli = !form.dovizCinsi || (dovizler.some(({ kod }) => kod === form.dovizCinsi) && tutarGecerli(form.dovizTutari));
   const formGecerli = TUR_ADLARI[form.krediTuru] && KAYNAK_ADLARI[form.krediKaynagi]
     && form.bankaAdi.trim() && /^\d{4}-\d{2}-\d{2}$/.test(form.kullanimTarihi)
-    && tutarGecerli && dovizler.some(({ kod }) => kod === form.dovizCinsi)
+    && tutarGecerli(form.kullanimMiktariTl) && dovizGecerli
     && (!musteriToken || secili || giren.trim());
 
   useEffect(() => () => devamEden.current?.abort(), []);
@@ -75,7 +93,10 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
   }, [tesvikModel, tesvikId, musteriToken, yenileme, yeniden]);
 
   const formDegisti = () => { istekId.current = null; setPencereHatasi(''); };
-  const alan = (ad, deger) => { setForm((onceki) => ({ ...onceki, [ad]: deger })); formDegisti(); };
+  const alan = (ad, deger) => {
+    setForm((onceki) => ({ ...onceki, [ad]: deger, ...(ad === 'dovizCinsi' && deger !== onceki.dovizCinsi && { dovizTutari: null }) }));
+    formDegisti();
+  };
   const pencereAc = (tur, kayit) => {
     istekId.current = null; setPencereHatasi(''); setDosyalar([]);
     const ilkForm = kayitFormu(kayit);
@@ -111,8 +132,10 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
     event.preventDefault();
     if (!eklenebilir || !formGecerli || (secili && !duzeltilebilir(secili))) return;
     if (!dosyalar.length && !secili?.evraklar?.length) { setPencereHatasi('İtfa Planı yüklenmemiştir. En az bir PDF veya Excel dosyası yükleyin.'); return; }
-    const govde = { ...form, bankaAdi: form.bankaAdi.trim() };
-    const degisen = secili ? Object.fromEntries(Object.entries(govde).filter(([ad, deger]) => deger !== pencere.ilkForm[ad])) : govde;
+    const govde = formGovdesi(form);
+    const ilkGovde = formGovdesi(pencere.ilkForm);
+    const degisen = secili ? Object.fromEntries(Object.entries(govde).filter(([ad, deger]) => deger !== ilkGovde[ad])) : govde;
+    if (secili && govde.dovizCinsi !== ilkGovde.dovizCinsi) degisen.dovizTutari = govde.dovizTutari;
     if (secili && !Object.keys(degisen).length && !dosyalar.length) { setPencere(null); return; }
     if (!istekId.current) istekId.current = yeniIstekId();
     const veriGovdesi = { ...degisen, istekId: istekId.current, ...(musteriToken && { giren: giren.trim() }) };
@@ -165,24 +188,31 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
     </Stack>
     {hata && <Alert severity="error" sx={{ mb: 2 }} onClose={listeHatasi ? undefined : () => setHata('')}
       action={listeHatasi ? <Button color="inherit" onClick={() => setYeniden((n) => n + 1)}>Tekrar Dene</Button> : undefined}>{hata}</Alert>}
+    {!yukleniyor && kayitlar.some((kayit) => !tutarGecerli(kayitTutarlari(kayit).kullanimMiktariTl)) && <Alert severity="warning" sx={{ mb: 2 }}>
+      TL tutarı eksik olan kayıtları düzenleyerek tamamlayın.
+    </Alert>}
     {yukleniyor ? <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={26} aria-label="Finansman kayıtları yükleniyor" /></Box>
       : veri && <TableContainer><Table size="small" aria-label="Finansman kayıtları" sx={{ minWidth: 900 }}>
-        <TableHead><TableRow>{['Kredi / Finansal Kiralama', 'Banka Adı', 'Kullanım Tarihi', 'Kullanım Miktarı', 'Döviz Cinsi', 'İç Kredi / Dış Kredi', 'İtfa Planı', 'İşlem'].map((baslik) => <TableCell key={baslik}>{baslik}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{['Kredi / Finansal Kiralama', 'Banka Adı', 'Kullanım Tarihi', 'Kullanım Miktarı TL', 'Döviz Cinsi', 'Döviz Tutarı', 'İç Kredi / Dış Kredi', 'İtfa Planı', 'İşlem'].map((baslik) => <TableCell key={baslik}>{baslik}</TableCell>)}</TableRow></TableHead>
         <TableBody>
-          {kayitlar.map((kayit) => <TableRow key={kayit._id}>
+          {kayitlar.map((kayit) => { const tutarlar = kayitTutarlari(kayit); return <TableRow key={kayit._id}>
             <TableCell>{TUR_ADLARI[kayit.krediTuru] || kayit.krediTuru}</TableCell>
             <TableCell sx={{ overflowWrap: 'anywhere', minWidth: 140 }}>{kayit.bankaAdi}</TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{tarihMetni(kayit.kullanimTarihi)}</TableCell>
-            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(kayit.kullanimMiktari, kayit.dovizCinsi)}</TableCell>
-            <TableCell>{kayit.dovizCinsi}</TableCell><TableCell>{KAYNAK_ADLARI[kayit.krediKaynagi] || kayit.krediKaynagi}</TableCell>
+            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{tutarGecerli(tutarlar.kullanimMiktariTl)
+              ? formatMoney(tutarlar.kullanimMiktariTl, 'TRY') : <Typography variant="body2" color="warning.main">TL tutarı girilmeli</Typography>}</TableCell>
+            <TableCell>{tutarlar.dovizCinsi || '–'}</TableCell>
+            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{tutarlar.dovizCinsi && tutarGecerli(tutarlar.dovizTutari)
+              ? formatMoney(tutarlar.dovizTutari, tutarlar.dovizCinsi) : '–'}</TableCell>
+            <TableCell>{KAYNAK_ADLARI[kayit.krediKaynagi] || kayit.krediKaynagi}</TableCell>
             <TableCell sx={{ minWidth: 160 }}>{evrakDugmeleri(kayit)}</TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>
               {duzeltilebilir(kayit) && <IconButton size="small" aria-label={`${kayit.bankaAdi} finansmanını düzenle`} disabled={!!islem} onClick={() => pencereAc('form', kayit)}><EditIcon fontSize="small" /></IconButton>}
               {silinebilir(kayit) && <IconButton size="small" aria-label={`${kayit.bankaAdi} finansmanını sil`} disabled={!!islem} onClick={() => pencereAc('sil', kayit)}><DeleteOutlineIcon fontSize="small" /></IconButton>}
               {!duzeltilebilir(kayit) && !silinebilir(kayit) && '–'}
             </TableCell>
-          </TableRow>)}
-          {!kayitlar.length && <TableRow><TableCell colSpan={8}><Typography color="text.secondary" sx={{ py: 2 }}>Henüz finansman kaydı yok.</Typography></TableCell></TableRow>}
+          </TableRow>; })}
+          {!kayitlar.length && <TableRow><TableCell colSpan={9}><Typography color="text.secondary" sx={{ py: 2 }}>Henüz finansman kaydı yok.</Typography></TableCell></TableRow>}
         </TableBody>
       </Table></TableContainer>}
 
@@ -191,16 +221,21 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
         <DialogTitle id="finansman-form-baslik">{secili ? 'Finansman Kaydını Düzenle' : 'Yeni Finansman Kaydı'}</DialogTitle>
         <DialogContent dividers>
           {pencereHatasi && <Alert severity="error" sx={{ mb: 2 }}>{pencereHatasi}</Alert>}
+          {secili && !tutarGecerli(pencere.ilkForm.kullanimMiktariTl) && <Alert severity="warning" sx={{ mb: 2 }}>
+            Bu kaydın Kullanım Miktarı TL alanını doldurun.
+          </Alert>}
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}><TextField select fullWidth required label="Kredi / Finansal Kiralama" value={form.krediTuru} disabled={!!islem} onChange={(e) => alan('krediTuru', e.target.value)}>
               {Object.entries(TUR_ADLARI).map(([deger, etiket]) => <MenuItem key={deger} value={deger}>{etiket}</MenuItem>)}
             </TextField></Grid>
             <Grid item xs={12} sm={6}><TextField fullWidth required label="Banka Adı" value={form.bankaAdi} disabled={!!islem} inputProps={{ maxLength: 200 }} onChange={(e) => alan('bankaAdi', e.target.value)} /></Grid>
             <Grid item xs={12} sm={6}><TextField fullWidth required type="date" label="Kullanım Tarihi" InputLabelProps={{ shrink: true }} value={form.kullanimTarihi} disabled={!!islem} onChange={(e) => alan('kullanimTarihi', e.target.value)} /></Grid>
-            <Grid item xs={12} sm={6}><TutarAlani fullWidth required label="Kullanım Miktarı" value={form.kullanimMiktari} simge={form.dovizCinsi} disabled={!!islem} onChange={(deger) => alan('kullanimMiktari', deger)} /></Grid>
-            <Grid item xs={12} sm={6}><TextField select fullWidth required label="Döviz Cinsi" value={form.dovizCinsi} disabled={!!islem} onChange={(e) => alan('dovizCinsi', e.target.value)}>
+            <Grid item xs={12} sm={6}><TutarAlani fullWidth required label="Kullanım Miktarı TL" value={form.kullanimMiktariTl} simge="TL" disabled={!!islem} onChange={(deger) => alan('kullanimMiktariTl', deger)} /></Grid>
+            <Grid item xs={12} sm={6}><TextField select fullWidth label="Döviz Cinsi" value={form.dovizCinsi} disabled={!!islem} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} onChange={(e) => alan('dovizCinsi', e.target.value)}>
+              <MenuItem value="">Döviz seçilmedi</MenuItem>
               {dovizler.map(({ kod, aciklama }) => <MenuItem key={kod} value={kod}>{kod}{aciklama ? ` — ${aciklama}` : ''}</MenuItem>)}
             </TextField></Grid>
+            {form.dovizCinsi && <Grid item xs={12} sm={6}><TutarAlani key={form.dovizCinsi} fullWidth required label="Döviz Tutarı" value={form.dovizTutari} simge={form.dovizCinsi} disabled={!!islem} onChange={(deger) => alan('dovizTutari', deger)} /></Grid>}
             <Grid item xs={12} sm={6}><TextField select fullWidth required label="İç Kredi / Dış Kredi" value={form.krediKaynagi} disabled={!!islem} onChange={(e) => alan('krediKaynagi', e.target.value)}>
               {Object.entries(KAYNAK_ADLARI).map(([deger, etiket]) => <MenuItem key={deger} value={deger}>{etiket}</MenuItem>)}
             </TextField></Grid>
