@@ -210,3 +210,41 @@ test('silme ve yükleme aktif tokenın belge sınırlarında kalır', async () =
   await request(sunucu).delete(`${publicYol('YeniTesvik')}/harcamalar/${gider.id}`).expect(404);
   expect((await HarcamaKalemi.findById(gider.id)).tutar).toBe(125);
 });
+
+test.each(['Tesvik', 'YeniTesvik'])('%s: yerli finansal kiralama yalnız XML ekinden muaftır, seçim kaydolur ve kaldırılırken XML gerekir', async (model) => {
+  for (const staff of [false, true]) {
+    const proc = await mps.ensureProcess({ tesvikModel: model, tesvikId: belgeId, rowId: 'Y1', listType: 'local' });
+    const yol = staff ? `/api/tesvik-makine/process/${proc.id}/fatura-kalemleri` : `${publicYol(model)}/fatura-kalemi`;
+    const data = { ...veri, rowId: 'Y1', listType: 'local', finansalKiralamaMi: true, istekId: `kiralama-${staff}-istek` };
+    const eksik = await giris('post', yol, data, { staff, alanlar: ['faturaPdf'] }).expect(400);
+    expect(eksik.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['yevmiye_pdf']);
+    const ilk = await giris('post', yol, data, { staff, alanlar: ['faturaPdf', 'yevmiyePdf'] }).expect(200);
+    const id = ilk.body.data.yeniKalemId;
+    const kayitlariAl = (cevap) => staff ? cevap.body.data.faturalar : cevap.body.data.kalemler;
+    expect(kayitlariAl(ilk).find((k) => k._id === id)).toMatchObject({ finansalKiralamaMi: true });
+    expect((await MachineProcess.findById(proc.id)).faturalar.id(id).finansalKiralamaMi).toBe(true);
+    const duzelt = staff ? `${yol}/${id}` : `${publicYol(model)}/fatura-kalemi/${id}`;
+    const patch = (govde) => { const req = request(sunucu).patch(duzelt); return (staff ? req.auth(staffToken, { type: 'bearer' }) : req).send({ rowId: 'Y1', listType: 'local', ...govde }); };
+    expect(kayitlariAl(await patch({ tutar: 200 }).expect(200)).find((k) => k._id === id)).toMatchObject({ finansalKiralamaMi: true, tutar: 200 });
+    const kaldir = await patch({ finansalKiralamaMi: false }).expect(400);
+    expect(kaldir.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['fatura_xml']);
+    expect((await MachineProcess.findById(proc.id)).faturalar.id(id).finansalKiralamaMi).toBe(true);
+    await giris('patch', duzelt, { rowId: 'Y1', listType: 'local', finansalKiralamaMi: false, istekId: `kiralama-kaldir-${staff}` }, { staff, alanlar: ['faturaXml'] }).expect(200);
+    const son = (await MachineProcess.findById(proc.id)).faturalar.id(id);
+    expect(son.finansalKiralamaMi).toBe(false);
+    expect(son.evraklar.map(({ tur }) => tur)).toEqual(['fatura_pdf', 'yevmiye_pdf', 'fatura_xml']);
+  }
+});
+
+test('finansal kiralama ithal veya harcama eklerini atlayamaz; metin onay değeri kabul edilmez', async () => {
+  const yerli = { ...veri, rowId: 'Y1', listType: 'local' };
+  const metin = await giris('post', `${publicYol()}/fatura-kalemi`, { ...yerli, finansalKiralamaMi: 'true' }, { alanlar: ['faturaPdf', 'yevmiyePdf'] }).expect(400);
+  expect(metin.body.message).toMatch(/Finansal kiralama seçimi/);
+  const ithal = await giris('post', `${publicYol()}/fatura-kalemi`, { ...veri, rowId: 'I1', listType: 'import', finansalKiralamaMi: true }, { ithal: true, alanlar: ['beyannamePdf', 'yevmiyePdf'] }).expect(400);
+  expect(ithal.body.message).toMatch(/yalnız yerli fatura kaleminde/);
+  const gider = await giris('post', `${publicYol()}/harcamalar`, { ...veri, kategori: 'diger', altKategori: 'montaj', finansalKiralamaMi: true }, { alanlar: ['faturaPdf', 'yevmiyePdf'] }).expect(400);
+  expect(gider.body.message).toMatch(/Fatura XML/);
+  expect((await MachineProcess.find()).every((p) => p.faturalar.length === 0)).toBe(true);
+  expect(await HarcamaKalemi.countDocuments()).toBe(0);
+  expect(kaydet).not.toHaveBeenCalled();
+});

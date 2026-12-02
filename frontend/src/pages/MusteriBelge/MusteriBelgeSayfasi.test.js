@@ -41,6 +41,9 @@ test.each([
   localStorage.setItem('musteriBelge.giren:baska-firma', 'Başka Firma Yetkilisi');
   belgeyiAc({ yerli: [], ithal: [], [liste]: [makine('M1', tur)] });
   fireEvent.click(await screen.findByRole('tab', { name: sekme }));
+  fireEvent.click(screen.getByText('Makine M1'));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'İndir (Excel ve Evraklar)' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   expect(screen.getByLabelText(/Adınız Soyadınız/)).toHaveValue('');
   expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
@@ -291,12 +294,12 @@ test('bekleyen dosya başka makineye taşınmaz', async () => {
     ithal: []
   });
   fireEvent.click(await screen.findByRole('tab', { name: 'Gerçekleşen Yerli Liste' }));
-  fireEvent.click(screen.getByText('Makine Y1'));
+  fireEvent.click(within(screen.getByRole('row', { name: /Makine Y1/ })).getByRole('button', { name: 'Gör / Ekle' }));
   fireEvent.click(screen.getByRole('button', { name: 'Evrak Yükle' }));
   dosyaSec('Fatura PDF', [dosya('bekleyen.pdf')]);
   expect(screen.getByText('bekleyen.pdf')).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole('button', { name: 'Kapat' }).at(-1));
-  fireEvent.click(screen.getByText('Makine Y2'));
+  fireEvent.click(within(screen.getByRole('row', { name: /Makine Y2/ })).getByRole('button', { name: 'Gör / Ekle' }));
   fireEvent.click(screen.getByRole('button', { name: 'Evrak Yükle' }));
   expect(screen.queryByText('bekleyen.pdf')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Dosyaları Yükle' })).toBeDisabled();
@@ -529,4 +532,33 @@ test.each([
   expect(screen.queryByRole('button', { name: 'SILINECEK düzenle' })).not.toBeInTheDocument();
   expect(screen.getByText('Henüz kalem girilmedi.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+});
+
+test('müşteri yerli finansal kiralama kaleminde XML ekini atlar ve kayıtlı seçimi düzenleyebilir', async () => {
+  const ilkMakine = makine('Y1', 'local');
+  const yeni = { ...kalem('kiralama', 'FK-1', 'firma', tamEvraklar().filter(({ tur }) => tur !== 'fatura_xml')), finansalKiralamaMi: true };
+  uploadPost.mockResolvedValueOnce(yanit({ ...ilkMakine, kalemler: [yeni] }));
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  belgeyiAc({ yerli: [ilkMakine], ithal: [] });
+  fireEvent.click(await screen.findByRole('tab', { name: 'Gerçekleşen Yerli Liste' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-05' } });
+  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'FK-1' } });
+  fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText(/Adınız Soyadınız/), { target: { value: 'Firma Yetkilisi' } });
+  dosyaSec('Fatura PDF', [dosya('fatura.pdf')]);
+  dosyaSec('Yevmiye Kayıt PDF', [dosya('yevmiye.pdf')]);
+  expect(screen.getByText('Eksik evraklar: Fatura XML yükleyin.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await screen.findByText('Kalem kaydedildi. Teşekkür ederiz.');
+  expect(JSON.parse(uploadPost.mock.calls[0][1].get('veri'))).toMatchObject({ finansalKiralamaMi: true });
+  expect(uploadPost.mock.calls[0][1].getAll('faturaXml')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'FK-1 düzenle' }));
+  const kutu = screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' });
+  expect(kutu).toBeChecked();
+  fireEvent.click(kutu);
+  fireEvent.click(screen.getByRole('button', { name: 'Güncelle' }));
+  expect(screen.getByText('Eksik evraklar: Fatura XML yükleyin.')).toBeInTheDocument();
+  expect(uploadPatch).not.toHaveBeenCalled();
 });

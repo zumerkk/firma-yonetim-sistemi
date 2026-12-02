@@ -1,12 +1,12 @@
 import React from 'react';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import Panel from './IslemEvrakTalepPaneli';
 import svc from '../../services/islemEvrakService';
 
 jest.mock('../../services/islemEvrakService', () => ({
-  __esModule: true, default: { talepDetay: jest.fn(), turDetay: jest.fn(), talepGuncelle: jest.fn(), mailOnizle: jest.fn(), dosyaIndir: jest.fn(), ornekDosyaYukle: jest.fn(), mailGonder: jest.fn() }
+  __esModule: true, default: { talepDetay: jest.fn(), turDetay: jest.fn(), talepGuncelle: jest.fn(), mailOnizle: jest.fn(), dosyaIndir: jest.fn(), ornekDosyaYukle: jest.fn(), mailGonder: jest.fn(), yuklenenSil: jest.fn() }
 }));
 
 const talep = { _id: 't1', firmaAdi: 'Firma', islemTuru: 'tur1', dosyaTakip: 'dt1',
@@ -18,6 +18,53 @@ beforeEach(() => {
   svc.turDetay.mockResolvedValue({});
   svc.talepGuncelle.mockImplementation(async (_id, body) => ({ ...talep, ...body }));
   svc.mailOnizle.mockResolvedValue({ to: ['firma@test.com'], cc: [], subject: 'Evrak Talebi', body: 'Taslak metni', smtpConfigured: true });
+});
+
+test('mailde istenen on iki evraktan gelmeyen üçü adlarıyla Boş gösterilir', async () => {
+  const istenen = Array.from({ length: 12 }, (_, i) => ({ _id: `e${i + 1}`, ad: `İstenen Evrak ${i + 1}`, zorunlu: true, geldiMi: i < 9 }));
+  const yuklenen = [...Array.from({ length: 9 }, (_, i) => ({ _id: `y${i + 1}`, istenenEvrakId: `e${i + 1}`, dosyaAdi: `gelen-${i + 1}.pdf`, yuklemeTarihi: '2026-12-02T10:00:00Z' })),
+    { _id: 'ayni-evrak', istenenEvrakId: 'e1', dosyaAdi: 'ikinci.pdf', yuklemeTarihi: '2026-12-02T10:00:00Z' }];
+  svc.talepDetay.mockResolvedValue({ ...talep, istenenEvraklar: istenen, yuklenenEvraklar: yuklenen, mailGonderimSayisi: 1 });
+  render(<MemoryRouter><Panel talepId="t1" gomulu /></MemoryRouter>);
+  const eksikler = within(await screen.findByRole('region', { name: 'Yüklenmeyen İstenen Evraklar (3)' }));
+  expect(eksikler.getByText('Mailde istenen: 12 · Dosyası gelen: 9 · Dosyası olmayan: 3')).toBeInTheDocument();
+  expect(eksikler.getAllByText('Boş')).toHaveLength(3);
+  expect(eksikler.getAllByRole('listitem').map((satir) => satir.textContent)).toEqual([
+    '10. İstenen Evrak 10Boş', '11. İstenen Evrak 11Boş', '12. İstenen Evrak 12Boş'
+  ]);
+});
+
+test('dosyasız neden bildirimi ve tekrar istenen eski dosya farklı eksik durumlarıyla görünür', async () => {
+  svc.talepDetay.mockResolvedValue({ ...talep, mailGonderimSayisi: 1, istenenEvraklar: [
+    { _id: 'not', ad: 'Not Bildirilen Evrak', zorunlu: true, geldiMi: true, yuklenememeNedeni: 'Henüz düzenlenmedi.', nedenBildirimTarihi: '2026-12-02T11:00:00Z' },
+    { _id: 'hata', ad: 'Hatalı Gelen Evrak', zorunlu: true, geldiMi: false, tekrarIstemeTarihi: '2026-12-02T10:00:00Z' },
+    { _id: 'istenmeyen', ad: 'Mailde İstenmeyen Evrak', zorunlu: false, geldiMi: false }
+  ], yuklenenEvraklar: [{ _id: 'eski', istenenEvrakId: 'hata', dosyaAdi: 'eski.pdf', yuklemeTarihi: '2026-12-02T09:00:00Z' }] });
+  render(<MemoryRouter><Panel talepId="t1" gomulu /></MemoryRouter>);
+  const eksikler = within(await screen.findByRole('region', { name: 'Yüklenmeyen İstenen Evraklar (2)' }));
+  expect(eksikler.getByText('Dosya yok — neden bildirildi')).toBeInTheDocument();
+  expect(eksikler.getByText('Eksik / hatalı — tekrar bekleniyor')).toBeInTheDocument();
+  expect(eksikler.queryByText(/Mailde İstenmeyen/)).not.toBeInTheDocument();
+  expect(screen.getByText('Yükleyemedi: Henüz düzenlenmedi.')).toBeInTheDocument();
+});
+
+test('son dosya silinince boş evrak listesi ve yanıt sayısı sayfa yenilenmeden güncellenir', async () => {
+  const kayit = { ...talep, mailGonderimSayisi: 1, istenenEvraklar: [{ ...talep.istenenEvraklar[0], geldiMi: true }],
+    yuklenenEvraklar: [{ _id: 'son-dosya', istenenEvrakId: 'e1', dosyaAdi: 'vergi.pdf', yuklemeTarihi: '2026-12-02T10:00:00Z' }] };
+  svc.talepDetay.mockResolvedValue(kayit);
+  svc.yuklenenSil.mockResolvedValue({ ...kayit, istenenEvraklar: [{ ...kayit.istenenEvraklar[0], geldiMi: false }], yuklenenEvraklar: [] });
+  const onay = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    render(<MemoryRouter><Panel talepId="t1" gomulu /></MemoryRouter>);
+    await screen.findByRole('region', { name: 'Yüklenmeyen İstenen Evraklar (0)' });
+    expect(screen.getByText(/mailde istenen 1\s*· yanıt gelen 1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sil', exact: true }));
+    const eksikler = within(await screen.findByRole('region', { name: 'Yüklenmeyen İstenen Evraklar (1)' }));
+    expect(eksikler.getByText('1. Vergi Levhası')).toBeInTheDocument();
+    expect(eksikler.getByText('Boş')).toBeInTheDocument();
+    expect(screen.getByText(/mailde istenen 1\s*· yanıt gelen 0/)).toBeInTheDocument();
+    expect(svc.yuklenenSil).toHaveBeenCalledWith('t1', 'son-dosya');
+  } finally { onay.mockRestore(); }
 });
 
 test('açılışta mail üretmez; metin ve seçimler kaydedildikten sonra ayrı taslak ekranı açılır', async () => {
@@ -183,10 +230,10 @@ test('örnek listesi kaydedilmeden kalan örneğin eski indeksinden dosya açıl
   fireEvent.click(await screen.findByLabelText('A.pdf örneğini kaldır'));
   fireEvent.click(screen.getByText('B.pdf'));
   expect(svc.dosyaIndir).not.toHaveBeenCalled();
-  expect(screen.getByText('B.pdf').parentElement).toHaveAttribute('title', 'İndirmek için önce değişiklikleri kaydedin.');
+  expect(screen.getByTitle('İndirmek için önce değişiklikleri kaydedin.')).toHaveTextContent('B.pdf');
   fireEvent.click(screen.getAllByRole('button', { name: 'Kaydet' })[0]);
   await screen.findByText('İstenen evrak listesi kaydedildi');
-  expect(screen.getByText('B.pdf').parentElement).toHaveAttribute('title', 'Örneği aç');
+  expect(screen.getByTitle('Örneği aç')).toHaveTextContent('B.pdf');
 });
 
 test('otomatik kayıt sürerken kaldırılan örnek, yüklemeden önce kaydedilir ve mail ekine geri gelmez', async () => {

@@ -27,7 +27,7 @@ jest.mock('@mui/x-data-grid', () => ({ DataGrid: ({ rows, columns, onRowClick })
       <tr key={row.rowId} onClick={() => onRowClick?.({ row })}>
         {columns.map((col) => {
           const value = col.valueGetter ? col.valueGetter({ row }) : row[col.field];
-          return <td key={col.field}>{col.valueFormatter ? col.valueFormatter({ value }) : value}</td>;
+          return <td key={col.field}>{col.renderCell ? col.renderCell({ row, value }) : col.valueFormatter ? col.valueFormatter({ value }) : value}</td>;
         })}
       </tr>
     ))}</tbody>
@@ -140,9 +140,22 @@ test.each([['readonly', 'Sadece okuma'], ['kullanici', 'Düzenleme açık'], ['a
     detayAc();
     fireEvent.click(await screen.findByRole('tab', { name: 'Gerçekleşen İthal Liste' }));
     fireEvent.click(screen.getByText('İthal makine'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: rol === 'readonly' ? 'Kalemleri Gör' : 'Kalem Gir' }));
     expect(screen.getByRole('dialog')).toHaveTextContent(etiket);
   }
 );
+
+test.each(['Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste'])('%s metni tıklamak pencere açmaz; giriş düğmesi açar', async (sekme) => {
+  useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
+  detayAc();
+  fireEvent.click(await screen.findByRole('tab', { name: sekme }));
+  fireEvent.click(screen.getByText(sekme.includes('Yerli') ? 'Yerli makine' : 'İthal makine'));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'İndir (Excel ve Evraklar)' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
 
 test('makine listesinden çift tıklanan ithal satır miktarı ve ayrı döviz tutarlarını gösterir', async () => {
   render(<EkipmanSatiri tesvikModel="Tesvik" tesvikId="belge" rowId="ithal" listType="import" />);

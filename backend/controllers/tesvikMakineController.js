@@ -275,6 +275,31 @@ exports.getCertificateGerceklesme = wrap(async (req, res) => {
   res.json({ success: true, data });
 });
 
+// Yalnız personel rotasında: Excel ve kalem evrakları tek arşivde hazırlanır.
+// Depo/PDF hataları başlıklar gönderilmeden JSON olarak bildirilir.
+exports.gerceklesenListeIndir = wrap(async (req, res) => {
+  const denetim = new AbortController();
+  const iptal = () => { if (!res.writableEnded) denetim.abort(); };
+  req.once('aborted', iptal);
+  res.once('close', iptal);
+  let arsiv;
+  try {
+    arsiv = await require('../services/tesvikMakine/gerceklesenIndirmeService').hazirla({ ...req.params, signal: denetim.signal });
+    if (denetim.signal.aborted) return;
+    await new Promise((resolve, reject) => res.download(arsiv.dosyaYolu, arsiv.dosyaAdi, {
+      headers: { 'Content-Type': 'application/zip', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
+    }, (error) => error ? reject(error) : resolve()));
+  } catch (error) {
+    if (denetim.signal.aborted) return;
+    if (!res.headersSent) throw error;
+    res.destroy(error);
+  } finally {
+    req.removeListener('aborted', iptal);
+    res.removeListener('close', iptal);
+    await arsiv?.temizle();
+  }
+});
+
 exports.getCertificateMails = wrap(async (req, res) => {
   const { tesvikModel, tesvikId } = req.params;
   const mails = await MailLog.find({ tesvikModel, tesvikId }).sort({ createdAt: -1 }).limit(500).lean();

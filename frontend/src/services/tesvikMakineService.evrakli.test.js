@@ -3,12 +3,21 @@ import api, { uploadPost, uploadPatch } from '../utils/axios';
 
 jest.mock('../utils/axios', () => ({
   __esModule: true,
-  default: { post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
   uploadPost: jest.fn(), uploadPatch: jest.fn()
 }));
 
 beforeEach(() => jest.clearAllMocks());
 const yanit = { data: { data: { ok: true } } };
+
+test('gerçekleşen arşiv indirmesi personel yolunu, blob yanıtını ve iptal sinyalini korur', async () => {
+  const response = { data: new Blob(['zip']) };
+  api.get.mockResolvedValue(response);
+  const signal = new AbortController().signal;
+  expect(await svc.gerceklesenIndir('YeniTesvik', 'belge', 'import', { signal })).toBe(response);
+  expect(api.get).toHaveBeenCalledWith('/tesvik-makine/certificates/YeniTesvik/belge/gerceklesen-indir/import',
+    { signal, responseType: 'blob', timeout: 10 * 60 * 1000 });
+});
 
 test.each([
   ['faturaKalemiEkle', ['process1'], '/tesvik-makine/process/process1/fatura-kalemleri', 'post'],

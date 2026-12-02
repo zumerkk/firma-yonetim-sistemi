@@ -45,9 +45,32 @@ test.each([
   svc.musteriHarcamalariniGetir.mockResolvedValue({ kategoriler: { [kategori]: kategoriler.diger }, kalemler: [] });
   render(<Harcamalar musteriToken="musteri-linki" kategori={kategori} baslik={baslik} />);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Kalem Gir' })).toBeEnabled());
+  expect(screen.queryByRole('button', { name: 'İndir (Excel ve Evraklar)' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   turSec('Montaj Giderleri');
   expect(screen.getByLabelText(/Adınız Soyadınız/)).toHaveValue('');
+});
+
+test.each([
+  ['diger', 'Diğer Harcamalar'], ['bina', 'Bina İnşaat Harcamaları'], ['arazi', 'Arazi-Arsa Harcamaları']
+])('%s arşiv indirmesi salt okunur danışman için görünür', async (kategori, baslik) => {
+  svc.harcamalariGetir.mockResolvedValue({ kategoriler: { [kategori]: kategoriler.diger }, kalemler: [] });
+  render(<Harcamalar tesvikModel="YeniTesvik" tesvikId="belge" kategori={kategori} baslik={baslik} duzenlenebilir={false} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'İndir (Excel ve Evraklar)' })).toBeEnabled());
+  expect(screen.queryByRole('button', { name: 'Kalem Gir' })).not.toBeInTheDocument();
+});
+
+test('alt başlıklara ayrılan harcamaların sıra numarası giriş sırasını ve indirme klasörünü korur', async () => {
+  svc.harcamalariGetir.mockResolvedValue({ kategoriler, kalemler: [
+    { ...ilk, _id: 'once', altKategori: 'kurFarki', no: 'ÖNCE', tarih: '2026-12-01' },
+    { ...ilk, _id: 'sonra', altKategori: 'montaj', no: 'SONRA', tarih: '2026-01-01' }
+  ] });
+  harcamalariAc(false);
+  await screen.findByText('ÖNCE');
+  const once = within(screen.getByRole('row', { name: /ÖNCE/ })).getAllByRole('cell');
+  const sonra = within(screen.getByRole('row', { name: /SONRA/ })).getAllByRole('cell');
+  expect(once[0]).toHaveTextContent(/^1$/);
+  expect(sonra[0]).toHaveTextContent(/^2$/);
 });
 
 test('kalem ile üç türde çoklu evrak tek istekte kaydedilir ve kendi grubunun toplamına eklenir', async () => {

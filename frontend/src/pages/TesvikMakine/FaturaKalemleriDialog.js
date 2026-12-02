@@ -29,7 +29,7 @@ import { birimEtiketi } from '../../utils/makineFormat';
 import { isoGun, tarihYaz } from '../../utils/cariFormat';
 import { formatDate, formatFaturaToplamlari, formatMoney } from './helpers';
 
-const BOS = { tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: '', malBedeliTl: undefined };
+const BOS = { tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: '', malBedeliTl: undefined, finansalKiralamaMi: false };
 const PARA_SIMGESI = { TRY: '₺', USD: '$', EUR: '€' };
 const kalemEvraklari = (kalem, turler) => (Array.isArray(kalem.evraklar) ? kalem.evraklar : [])
   .filter((evrak) => evrak?._id && turler.some(({ tur }) => tur === evrak.tur));
@@ -153,13 +153,14 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
 
   const kaydet = async () => {
     if (!proc || kilitli || !duzenlenebilir || malBedeliHatasi) return;
-    const eksik = eksikEvrakMesaji({ ithal, dosyalar, evraklar: duzenlenenKalem?.evraklar });
+    const eksik = eksikEvrakMesaji({ ithal, finansalKiralamaMi: form.finansalKiralamaMi, dosyalar, evraklar: duzenlenenKalem?.evraklar });
     if (eksik) { setHata(eksik); setBilgi(''); return; }
     setMesgul(true); setHata(''); setBilgi('');
     const govde = {
       tarih: form.tarih || null, no: form.no, icerik: form.icerik,
       tutar: Number(form.tutar) || 0, adet: Number(form.adet) || 0
     };
+    if (!ithal) govde.finansalKiralamaMi = form.finansalKiralamaMi;
     // Evrak yanıtı satırı yenilese de düzenleme sırasında dokunulmayan alanları göndermeyiz.
     const ilkYevmiye = duzenlenen ? yevmiyeBaslangici.current : BOS;
     const yevmiyeNo = form.yevmiyeNo.trim();
@@ -191,6 +192,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
     setForm({
       ...BOS, tarih: k.tarih ? String(k.tarih).slice(0, 10) : '', no: k.no || '', icerik: k.icerik || '',
       ...yevmiyeBaslangici.current,
+      finansalKiralamaMi: k.finansalKiralamaMi === true,
       tutar: Number(k.tutar) || 0, adet: k.adet ? String(k.adet) : ''
     });
     setBilgi(''); setHata('');
@@ -421,6 +423,8 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
                 </Grid>}
                 <Grid item xs={12}>
                   <KalemEvrakGirdileri key={duzenlenen || 'yeni'} ithal={ithal} dosyalar={dosyalar}
+                    finansalKiralamaMi={form.finansalKiralamaMi}
+                    onFinansalKiralamaChange={(v) => { setForm((f) => ({ ...f, finansalKiralamaMi: v })); setHata(''); }}
                     evraklar={duzenlenenKalem?.evraklar} disabled={kilitli}
                     onChange={(secim) => { setDosyalar(secim); setHata(''); }} />
                 </Grid>

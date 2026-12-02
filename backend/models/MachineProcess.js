@@ -73,6 +73,7 @@ const machineProcessSchema = new mongoose.Schema({
       tutar: { type: Number, default: 0 },
       tutarParaBirimi: { type: String, trim: true, uppercase: true, match: /^[A-Z0-9]{1,10}$/ },
       malBedeliTl: { type: Number, min: 0.01 }, // Eski dövizli ithal kalemin kayda girilen TL karşılığı
+      finansalKiralamaMi: { type: Boolean, default: false },
       adet: { type: Number, default: 0 },
       kaynak: { type: String, enum: ['personel', 'firma'], default: 'personel' },
       girenAdi: { type: String, trim: true, default: '', maxlength: 120 },

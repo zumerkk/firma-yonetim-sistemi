@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Box, Button, Chip, Grid, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Grid, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from './KalemEvrakPaneli';
 
@@ -7,9 +7,9 @@ const DOSYA_SINIRI = 6;
 const BOYUT_SINIRI = 10 * 1024 * 1024;
 const turler = (ithal) => ithal ? BEYANNAME_EVRAK_TURLERI : FATURA_EVRAK_TURLERI;
 
-export function eksikEvrakMesaji({ ithal = false, dosyalar = {}, evraklar = [] } = {}) {
+export function eksikEvrakMesaji({ ithal = false, finansalKiralamaMi = false, dosyalar = {}, evraklar = [] } = {}) {
   const eksikler = turler(ithal).filter(({ alan, tur }) => (
-    !(dosyalar[alan]?.length) && !(evraklar || []).some((evrak) => evrak.tur === tur)
+    !(finansalKiralamaMi && !ithal && tur === 'fatura_xml') && !(dosyalar[alan]?.length) && !(evraklar || []).some((evrak) => evrak.tur === tur)
   ));
   return eksikler.length ? `Eksik evraklar: ${eksikler.map(({ etiket }) => etiket).join(', ')} yükleyin.` : '';
 }
@@ -23,7 +23,7 @@ export function evrakliFormData(veri, dosyalar = {}) {
   return form;
 }
 
-export default function KalemEvrakGirdileri({ ithal = false, dosyalar = {}, onChange, disabled = false, evraklar = [] }) {
+export default function KalemEvrakGirdileri({ ithal = false, finansalKiralamaMi = false, onFinansalKiralamaChange, dosyalar = {}, onChange, disabled = false, evraklar = [] }) {
   const [hata, setHata] = useState('');
   const adet = Object.values(dosyalar).reduce((toplam, liste) => toplam + liste.length, 0);
   const sec = (tur, event) => {
@@ -50,22 +50,27 @@ export default function KalemEvrakGirdileri({ ithal = false, dosyalar = {}, onCh
   return <Box component="section" aria-label="Kalem evrakları" sx={{ mt: 2 }}>
     <Typography variant="subtitle2" fontWeight={700}>Zorunlu Evraklar</Typography>
     <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
-      Kaydetmek için her türden en az bir evrak gerekir. Kayıtlı evraklar geçerlidir.
+      {finansalKiralamaMi && !ithal ? 'Finansal kiralamada Fatura XML isteğe bağlıdır; Fatura PDF ve Yevmiye Kayıt PDF gerekir.' : 'Kaydetmek için her türden en az bir evrak gerekir.'} Kayıtlı evraklar geçerlidir.
       Her tür için birden fazla dosya seçebilirsiniz; bir seferde en fazla 6 dosya, dosya başına 10 MB.
     </Typography>
     <Grid container spacing={1}>
       {turler(ithal).map((tur) => {
         const kayitli = (evraklar || []).filter((evrak) => evrak.tur === tur.tur);
         const secilen = dosyalar[tur.alan] || [];
+        const xmlMuaf = !ithal && tur.tur === 'fatura_xml' && finansalKiralamaMi;
         return <Grid item xs={12} sm={4} key={tur.alan}>
           <Button component="label" variant="outlined" size="small" startIcon={<AttachFileIcon />} disabled={disabled}>
             {tur.etiket}
             <input hidden type="file" multiple accept={tur.uzanti} aria-label={tur.etiket}
-              aria-required={!kayitli.length} disabled={disabled} onChange={(event) => sec(tur, event)} />
+              aria-required={!kayitli.length && !xmlMuaf} disabled={disabled} onChange={(event) => sec(tur, event)} />
           </Button>
           <Typography variant="caption" display="block" color={kayitli.length || secilen.length ? 'success.main' : 'text.secondary'}>
-            {kayitli.length ? `${kayitli.length} kayıtlı` : secilen.length ? `${secilen.length} seçildi` : 'Dosya seçilmesi gerekiyor'}
+            {kayitli.length ? `${kayitli.length} kayıtlı` : secilen.length ? `${secilen.length} seçildi` : xmlMuaf ? 'İsteğe bağlı' : 'Dosya seçilmesi gerekiyor'}
           </Typography>
+          {!ithal && tur.tur === 'fatura_xml' && onFinansalKiralamaChange && <FormControlLabel
+            control={<Checkbox size="small" checked={finansalKiralamaMi} disabled={disabled}
+              onChange={(event) => onFinansalKiralamaChange(event.target.checked)} />}
+            label={<Typography variant="caption">Finansal Kiralama İse</Typography>} sx={{ ml: -1, mr: 0 }} />}
           {!!kayitli.length && <Box component="ul" aria-label={`${tur.etiket} kayıtlı dosyalar`} sx={{ m: 0, pl: 2 }}>
             {kayitli.map((evrak, i) => <Typography component="li" variant="caption" key={evrak._id || i}
               sx={{ overflowWrap: 'anywhere' }}>{evrak.dosyaAdi || tur.etiket}</Typography>)}

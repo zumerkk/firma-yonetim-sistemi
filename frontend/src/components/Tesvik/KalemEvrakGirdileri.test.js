@@ -40,3 +40,25 @@ test('tek multipart gövdesi yevmiye başındaki sıfırları ve her türde çok
   expect(form.getAll('yevmiyePdf')).toHaveLength(2);
   expect(form.getAll('faturaXml')).toHaveLength(1);
 });
+
+test('finansal kiralama yalnız yerli XML zorunluluğunu kaldırır ve onay kaldırılınca geri getirir', () => {
+  const ekler = [{ tur: 'fatura_pdf' }, { tur: 'yevmiye_pdf' }];
+  expect(eksikEvrakMesaji({ evraklar: ekler, finansalKiralamaMi: true })).toBe('');
+  expect(eksikEvrakMesaji({ evraklar: ekler })).toContain('Fatura XML');
+  expect(eksikEvrakMesaji({ finansalKiralamaMi: true })).toBe('Eksik evraklar: Fatura PDF, Yevmiye Kayıt PDF yükleyin.');
+  expect(eksikEvrakMesaji({ ithal: true, finansalKiralamaMi: true })).toContain('Beyanname PDF, Yurt Dışı Fatura PDF, Yevmiye Kaydı PDF');
+  function Form() {
+    const [finansalKiralamaMi, onFinansalKiralamaChange] = useState(false);
+    return <KalemEvrakGirdileri finansalKiralamaMi={finansalKiralamaMi} onFinansalKiralamaChange={onFinansalKiralamaChange} />;
+  }
+  render(<Form />);
+  const kutu = screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' });
+  expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'true');
+  fireEvent.click(kutu);
+  expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'false');
+  expect(screen.getByText('İsteğe bağlı')).toBeInTheDocument();
+  expect(screen.getByLabelText('Fatura PDF')).toHaveAttribute('aria-required', 'true');
+  expect(screen.getByLabelText('Yevmiye Kayıt PDF')).toHaveAttribute('aria-required', 'true');
+  fireEvent.click(kutu);
+  expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'true');
+});

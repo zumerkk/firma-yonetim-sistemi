@@ -22,13 +22,14 @@ const EVRAK_ETIKETLERI = {
   beyanname_pdf: 'Beyanname PDF', yurtdisi_fatura_pdf: 'Yurt Dışı Fatura PDF'
 };
 
-function eksikEvraklariBul(listType, evraklar = []) {
-  return Object.entries(EVRAK_ALANLARI[listType]).filter(([, { tur }]) => !evraklar.some((e) => e.tur === tur))
+function eksikEvraklariBul(listType, evraklar = [], { finansalKiralamaMi = false } = {}) {
+  return Object.entries(EVRAK_ALANLARI[listType]).filter(([, { tur }]) =>
+    !(listType === 'local' && finansalKiralamaMi === true && tur === 'fatura_xml') && !evraklar.some((e) => e.tur === tur))
     .map(([alan, { tur }]) => ({ alan, tur, etiket: EVRAK_ETIKETLERI[tur] }));
 }
 
-function zorunluEvraklariDogrula(listType, evraklar) {
-  const eksikEvraklar = eksikEvraklariBul(listType, evraklar);
+function zorunluEvraklariDogrula(listType, evraklar, secenekler) {
+  const eksikEvraklar = eksikEvraklariBul(listType, evraklar, secenekler);
   if (eksikEvraklar.length) throw Object.assign(new Error(`Eksik evraklar: ${eksikEvraklar.map((e) => e.etiket).join(', ')} yükleyin.`), {
     status: 400, code: 'ZORUNLU_EVRAK_EKSIK', eksikEvraklar
   });

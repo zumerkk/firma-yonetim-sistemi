@@ -49,6 +49,7 @@ import useSurukleSirala from '../../hooks/useSurukleSirala';
 import useSabitFonksiyon from '../../hooks/useSabitFonksiyon';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { anahtarla, listeyiAnahtarla, gonderilecekSatirlar, kayitSonucunuIsle } from '../../utils/evrakListesiKayit';
+import { istenenEvrakDurumlari } from '../../utils/istenenEvrakDurumlari';
 
 // 📎 Toplu örnek yükleme — dosya adını evrak adıyla eşleştirme
 // Müşteri: "mail düzenlerken bunları manuel eklememiz gerekiyor, arkadaşlara kafa
@@ -847,6 +848,9 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
   // Devam mailinde örnek dosya yeniden eklenmez (firmada zaten var)
   const ornekliEvraklar = devamModu ? [] : ekAdaylari;
   const tekrarIstenenler = (talep.istenenEvraklar || []).filter((e) => e.tekrarIstemeTarihi);
+  const evrakDurumlari = istenenEvrakDurumlari(evraklar, talep.yuklenenEvraklar);
+  const dosyasiOlmayanlar = evrakDurumlari.filter(({ dosyaGeldi }) => !dosyaGeldi);
+  const yanitGelenSayisi = evrakDurumlari.filter(({ dosyaGeldi, nedenBildirildi }) => dosyaGeldi || nedenBildirildi).length;
   const mailGecmisi = talep.mailGecmisi || [];
 
   return (
@@ -900,7 +904,7 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
               {/* Kapalıyken de özet görünsün: kaçı mailde isteniyor, kaçı geldi */}
               <Typography variant="caption" color="text.secondary" noWrap>
                 · mailde istenen {evraklar.filter((e) => e.zorunlu !== false).length}
-                {' '}· gelen {evraklar.filter((e) => e.zorunlu !== false && e.geldiMi).length}
+                {' '}· yanıt gelen {yanitGelenSayisi}
                 {!evrakListesiAcik ? ' — açmak için tıklayın' : ''}
               </Typography>
             </Box>
@@ -1247,6 +1251,26 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
               </Box>
             ))}
           </Stack>
+          <Box component="section" aria-labelledby="yuklenmeyen-evraklar-baslik" sx={{ mt: 2 }}>
+            <Typography id="yuklenmeyen-evraklar-baslik" variant="subtitle2" sx={{ fontWeight: 700 }}>
+              Yüklenmeyen İstenen Evraklar ({dosyasiOlmayanlar.length})
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
+              Mailde istenen: {evrakDurumlari.length} · Dosyası gelen: {evrakDurumlari.length - dosyasiOlmayanlar.length} · Dosyası olmayan: {dosyasiOlmayanlar.length}
+            </Typography>
+            {dosyasiOlmayanlar.length ? <Stack component="ul" spacing={1} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+              {dosyasiOlmayanlar.map(({ evrak, sira, nedenBildirildi }) => (
+                <Box component="li" key={evrak._anahtar || evrak._id || `beklenen-${sira}`}
+                  sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px dashed #e2e8f0', pb: 0.75 }}>
+                  <Typography variant="body2" sx={{ flex: 1, minWidth: 160, overflowWrap: 'anywhere' }}>{sira}. {evrak.ad}</Typography>
+                  <Chip size="small" variant="outlined" color="warning" label={nedenBildirildi
+                    ? 'Dosya yok — neden bildirildi' : (evrak.tekrarIstemeTarihi ? 'Eksik / hatalı — tekrar bekleniyor' : 'Boş')} />
+                </Box>
+              ))}
+            </Stack> : <Typography variant="body2" color="text.secondary">
+              {evrakDurumlari.length ? 'Mailde istenen tüm evrakların dosyaları yüklendi.' : 'Mailde istenen evrak yok.'}
+            </Typography>}
+          </Box>
         </Paper>
 
         <Divider sx={{ my: 2, opacity: 0 }} />

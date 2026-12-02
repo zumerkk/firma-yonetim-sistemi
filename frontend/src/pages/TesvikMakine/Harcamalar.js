@@ -15,6 +15,7 @@ import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { formatMoney, saveBlobResponse } from './helpers';
 import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
+import GerceklesenIndir from './GerceklesenIndir';
 
 const BOS_KALEM = {
   altKategori: '', tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: ''
@@ -68,6 +69,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
 
   const altKategoriler = veri?.kategoriler?.[kategori]?.altKategoriler || [];
   const kalemler = (veri?.kalemler || []).filter((k) => k.kategori === kategori);
+  const kalemSiralari = new Map(kalemler.map((k, i) => [k._id, i + 1]));
   const secili = kalemler.find((k) => k._id === pencere?.id);
   const tutarGecerli = form.tutar >= 0.01 && /^\d{1,13}(?:\.\d{1,2})?$/.test(String(form.tutar));
   const formGecerli = altKategoriler.some(({ id }) => id === form.altKategori)
@@ -240,8 +242,8 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{para(kurusToplami(satirlar))}</TableCell>
                 <TableCell />
               </TableRow>
-              {satirlar.map((k, i) => <TableRow key={k._id} hover>
-                <TableCell>{i + 1}</TableCell><TableCell sx={{ whiteSpace: 'nowrap' }}>{tarihMetni(k.tarih)}</TableCell>
+              {satirlar.map((k) => <TableRow key={k._id} hover>
+                <TableCell>{kalemSiralari.get(k._id)}</TableCell><TableCell sx={{ whiteSpace: 'nowrap' }}>{tarihMetni(k.tarih)}</TableCell>
                 <TableCell>{k.no}</TableCell>
                 <TableCell sx={{ overflowWrap: 'anywhere' }}>{k.yevmiyeNo || '–'}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{tarihMetni(k.yevmiyeTarihi)}</TableCell>
@@ -270,6 +272,9 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
           </TableBody>
         </Table>
       </TableContainer>}
+
+      {!musteriToken && <GerceklesenIndir key={`${tesvikModel}/${tesvikId}/${kategori}`} tesvikModel={tesvikModel} tesvikId={tesvikId}
+        liste={kategori} disabled={yukleniyor || !!hata || !!islem} />}
 
       {pencere?.tur === 'form' && <Dialog open fullWidth maxWidth="sm" onClose={kapat} aria-labelledby="harcama-form-baslik">
         <Box component="form" onSubmit={kaydet}>

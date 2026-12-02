@@ -63,6 +63,9 @@ const tesvikMakineService = {
     api.delete(`${musteriBelgeYolu(token)}/fatura-kalemi/${encodeURIComponent(kalemId)}`, { ...options, data: veri }).then(d),
   getGerceklesme: (m, id, { signal } = {}) =>
     api.get(`${base}/certificates/${m}/${id}/gerceklesme`, { signal }).then(d),
+  gerceklesenIndir: (m, id, liste, options) =>
+    api.get(`${base}/certificates/${m}/${id}/gerceklesen-indir/${encodeURIComponent(liste)}`,
+      { ...options, responseType: 'blob', timeout: 10 * 60 * 1000 }),
 
   // Süreç (makine)
   ensureProcess: (body) => api.post(`${base}/process`, body).then(d),

@@ -65,6 +65,7 @@ router.use('/certificates/:tesvikModel/:tesvikId/finansman', require('./tesvikFi
 router.get('/certificates/:tesvikModel/:tesvikId', ctrl.getCertificate);
 router.get('/certificates/:tesvikModel/:tesvikId/machines', ctrl.getCertificateMachines);
 router.get('/certificates/:tesvikModel/:tesvikId/gerceklesme', ctrl.getCertificateGerceklesme);
+router.get('/certificates/:tesvikModel/:tesvikId/gerceklesen-indir/:liste', ctrl.gerceklesenListeIndir);
 router.get('/certificates/:tesvikModel/:tesvikId/mails', ctrl.getCertificateMails);
 router.get('/certificates/:tesvikModel/:tesvikId/documents', ctrl.getCertificateDocuments);
 router.get('/certificates/:tesvikModel/:tesvikId/reminders', ctrl.getCertificateReminders);

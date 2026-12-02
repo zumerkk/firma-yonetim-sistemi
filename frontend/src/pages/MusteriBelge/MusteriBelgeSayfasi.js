@@ -61,11 +61,12 @@ const kalemToplamMetni = (m) => {
     ? toplamlar.map(([kod, tutar]) => para(tutar, kod)).join(' · ')
     : para(m.faturaToplami);
 };
-const BOS_KALEM = { tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: '', malBedeliTl: null };
-const kalemAlanlari = (form) => ({
+const BOS_KALEM = { tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: '', malBedeliTl: null, finansalKiralamaMi: false };
+const kalemAlanlari = (form, ithal) => ({
   tarih: form.tarih || null, no: form.no.trim(), icerik: form.icerik.trim(),
   yevmiyeNo: form.yevmiyeNo.trim(), yevmiyeTarihi: form.yevmiyeTarihi || null,
-  tutar: Number(form.tutar) || 0, adet: Number(form.adet) || 0
+  tutar: Number(form.tutar) || 0, adet: Number(form.adet) || 0,
+  ...(!ithal && { finansalKiralamaMi: form.finansalKiralamaMi })
 });
 
 export default function MusteriBelgeSayfasi() {
@@ -195,7 +196,7 @@ function MakineListesi({ ithal, satirlar, onSec }) {
           ? 'Makinenizin satırındaki "Kalem Gir" ile gümrük beyannamesi bilgisini girebilirsiniz.'
           : 'Makinenizin satırındaki "Kalem Gir" ile kestiğiniz/aldığınız faturanın bilgisini girebilirsiniz. Bir makineye birden fazla fatura kalemi girilebilir.'}
       </Typography>
-      <VeriTablosu enAzGenislik={760} satirlar={satirlar} anahtarAl={(m) => m.rowId} sutunlar={sutunlar} onSatirTik={onSec}
+      <VeriTablosu enAzGenislik={760} satirlar={satirlar} anahtarAl={(m) => m.rowId} sutunlar={sutunlar}
         bosMetin={ithal ? 'Bu belgede ithal makine yok' : 'Bu belgede yerli makine yok'} />
     </Box>
   );
@@ -217,13 +218,13 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   const [bilgi, setBilgi] = useState('');
   const formParaBirimi = duzenlenen?.paraBirimi || 'TRY';
   const dovizliKalem = formParaBirimi !== 'TRY';
-  const degerler = kalemAlanlari(form);
+  const degerler = kalemAlanlari(form, ithal);
   if (dovizliKalem) degerler.malBedeliTl = form.malBedeliTl;
   const degisenler = duzenlenen ? Object.fromEntries(Object.entries(degerler)
     .filter(([alan, deger]) => deger !== duzenlenen.ilkDegerler[alan])) : degerler;
   const kayitliEvraklar = duzenlenen ? makine.kalemler.find((kalem) => kalem._id === duzenlenen.id)?.evraklar || [] : [];
   const dosyaVar = Object.values(dosyalar).some((liste) => liste.length > 0);
-  const evrakHatasi = eksikEvrakMesaji({ ithal, evraklar: kayitliEvraklar, dosyalar });
+  const evrakHatasi = eksikEvrakMesaji({ ithal, finansalKiralamaMi: form.finansalKiralamaMi, evraklar: kayitliEvraklar, dosyalar });
   const malBedeliHatasi = dovizliKalem && form.malBedeliTl != null
     && (!(form.malBedeliTl > 0) || !/^\d{1,13}(?:\.\d{1,2})?$/.test(String(form.malBedeliTl)));
   const formGecerli = (Object.keys(degisenler).length > 0 || dosyaVar)
@@ -271,6 +272,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
     const ilkForm = {
       ...BOS_KALEM, tarih: isoGun(kalem.tarih), no: kalem.no || '', icerik: kalem.icerik || '',
       yevmiyeNo: kalem.yevmiyeNo || '', yevmiyeTarihi: isoGun(kalem.yevmiyeTarihi),
+      finansalKiralamaMi: kalem.finansalKiralamaMi === true,
       tutar: Number(kalem.tutar) || 0, adet: kalem.adet || '', malBedeliTl: kalem.malBedeliTl ?? null
     };
     setForm(ilkForm);
@@ -279,7 +281,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
     setEvrakKalemiId(null);
     setDuzenlenen({
       id: kalem._id, paraBirimi: ithal ? kalem.tutarParaBirimi || kod : 'TRY',
-      ilkDegerler: { ...kalemAlanlari(ilkForm), malBedeliTl: ilkForm.malBedeliTl }
+      ilkDegerler: { ...kalemAlanlari(ilkForm, ithal), malBedeliTl: ilkForm.malBedeliTl }
     });
     setHata(''); setBilgi('');
   };
@@ -487,6 +489,8 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
             </Grid>
           </Grid>
           <KalemEvrakGirdileri key={duzenlenen?.id || 'yeni'} ithal={ithal} dosyalar={dosyalar}
+            finansalKiralamaMi={form.finansalKiralamaMi}
+            onFinansalKiralamaChange={(v) => setForm((f) => ({ ...f, finansalKiralamaMi: v }))}
             onChange={setDosyalar} disabled={!!islem} evraklar={kayitliEvraklar} />
           {evrakHatasi && <Alert severity="info" sx={{ mt: 1 }}>{evrakHatasi}</Alert>}
         </Box>

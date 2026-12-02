@@ -326,3 +326,27 @@ test('eksik eski kalem dosyasıyla düzenlenir, yükleme hatasında bilgiler ve 
   expect(tekrar.getAll('yevmiyePdf')).toHaveLength(1);
   expect(tekrar.getAll('faturaXml')).toHaveLength(0);
 });
+
+test('personel finansal kiralama onayıyla XML olmadan yerli kalem kaydeder ve düzenlemede seçim korunur', async () => {
+  const kiralama = { _id: 'kiralama', no: 'FK-1', tutar: 100, finansalKiralamaMi: true, evraklar: ekler.filter(({ tur }) => tur !== 'fatura_xml' && tur !== 'bilinmeyen') };
+  uploadPost.mockResolvedValueOnce({ data: { data: { faturalar: [kiralama] } } });
+  kur();
+  await screen.findByRole('cell', { name: 'F-1' });
+  fireEvent.change(screen.getByLabelText('Fatura Sayısı'), { target: { value: 'FK-1' } });
+  for (const etiket of ['Fatura PDF', 'Yevmiye Kayıt PDF']) fireEvent.change(screen.getByLabelText(etiket), { target: { files: [new File(['PDF'], 'ek.pdf')] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura XML');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await screen.findByRole('cell', { name: 'FK-1' });
+  const [, govde] = uploadPost.mock.calls[0];
+  expect(JSON.parse(govde.get('veri'))).toMatchObject({ finansalKiralamaMi: true });
+  expect(govde.getAll('faturaXml')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'FK-1 düzelt' }));
+  const onay = screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' });
+  expect(onay).toBeChecked();
+  fireEvent.click(onay);
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura XML');
+  expect(api.patch).not.toHaveBeenCalled();
+});

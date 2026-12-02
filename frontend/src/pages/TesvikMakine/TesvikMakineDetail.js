@@ -24,6 +24,7 @@ import FaturaKalemleriDialog from './FaturaKalemleriDialog';
 import Harcamalar from './Harcamalar';
 import GerceklesmeOzeti from './GerceklesmeOzeti';
 import FinansmanTakip from './FinansmanTakip';
+import GerceklesenIndir from './GerceklesenIndir';
 import { GERCEKLESME_SEKMESI, HARCAMA_SEKMELERI, FINANSMAN_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import MusteriLinkiDugmesi from '../../components/Tesvik/MusteriLinkiDugmesi';
@@ -198,10 +199,7 @@ export default function TesvikMakineDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localMachines, q, fStatus, fQuick]);
 
-  // 🧾 Gerçekleşen Yerli / İthal Liste: fatura (ithalde beyanname) değerleri ızgarada DÜZENLENMEZ, yalnız kayıtlılar
-  // görünür; makineye tıklayınca kalem penceresi açılır (müşteri, 13.10.2026: "Fatura değerleri vs buradan
-  // güncellenmesin sadece kayıt edilenler görünsün, Makinelerin üstüne tıklayınca fatura kalem kaydetme
-  // kısmı açılsın"). Toplamlar kalemlerden hesaplanır ve ana makine listesine yansır.
+  // Gerçekleşen değerler kalemlerden hesaplanır; giriş yalnız satırdaki düğmeden açılır.
   const [faturaMakinesi, setFaturaMakinesi] = useState(null);
   const makineleriTazele = () => svc.getMachines(tesvikModel, tesvikId).then((mc) => setMachines(mc.rows || [])).catch(() => {});
   const kalemSutunlari = (ithal) => [
@@ -216,7 +214,11 @@ export default function TesvikMakineDetail() {
     { field: 'invoiceRealizedQty', headerName: ithal ? 'Gümrük Gerçekleşen Adet' : 'Fatura Gerçekleşen Adet', width: 180, cellClassName: 'fatura-cell', type: 'number' },
     { field: 'kalemSayisi', headerName: 'Kalem', width: 80, cellClassName: 'fatura-cell', type: 'number', valueGetter: (p) => (p.row.faturalar || []).length },
     { field: 'invoiceNo', headerName: ithal ? 'Beyanname No' : 'Fatura Sayısı', width: 160, cellClassName: 'fatura-cell', valueGetter: (p) => p.row.invoiceNo || '-' },
-    { field: 'invoiceDate', headerName: ithal ? 'Beyanname Tarihi' : 'Fatura Tarihi', width: 130, cellClassName: 'fatura-cell', valueGetter: (p) => formatDate(p.row.invoiceDate) }
+    { field: 'invoiceDate', headerName: ithal ? 'Beyanname Tarihi' : 'Fatura Tarihi', width: 130, cellClassName: 'fatura-cell', valueGetter: (p) => formatDate(p.row.invoiceDate) },
+    { field: 'kalemIslemi', headerName: 'İşlem', width: 140, sortable: false, filterable: false,
+      renderCell: ({ row }) => <Button size="small" variant="outlined" onClick={() => setFaturaMakinesi(row)}>
+        {duzenlenebilir ? 'Kalem Gir' : 'Kalemleri Gör'}
+      </Button> }
   ];
 
   const machineColumns = [
@@ -369,20 +371,19 @@ export default function TesvikMakineDetail() {
             ithal={tab === ONAYLI_ITHAL} yenileme={finansalYenileme} />
         )}
 
-        {/* Gerçekleşen listeler — fatura (beyanname) kalemleri: satıra tıkla → kalem penceresi */}
+        {/* Gerçekleşen listeler — metinler seçilebilir, kalem penceresi düğmeden açılır. */}
         {(tab === 1 || tab === 2) && (
           <Paper sx={{ p: 1 }}>
             <Typography variant="caption" color="text.secondary" sx={{ px: 1 }}>
               {tab === 1
-                ? 'Fatura kalemlerini ve evraklarını açmak için makineye tıklayın.'
-                : 'Beyanname kalemlerini ve evraklarını açmak için makineye tıklayın. Beyanname talebi için Makine Talepleri › İthal (Beyanname) › Toplu İşlem.'}
+                ? 'Fatura kalemlerini ve evraklarını satırdaki işlem düğmesinden açabilirsiniz.'
+                : 'Beyanname kalemlerini ve evraklarını satırdaki işlem düğmesinden açabilirsiniz. Beyanname talebi için Makine Talepleri › İthal (Beyanname) › Toplu İşlem.'}
             </Typography>
             <Box sx={{ height: 540 }}>
               <DataGrid
                 key={tab}
                 rows={tab === 1 ? yerliMakineler : ithalMakineler}
                 getRowId={(r) => r.rowId}
-                onRowClick={(p) => setFaturaMakinesi(p.row)}
                 columns={tab === 1 ? [
                   { field: 'siraNo', headerName: 'Sıra', width: 64 },
                   { field: 'makineId', headerName: 'Makine ID', width: 100 },
@@ -401,10 +402,12 @@ export default function TesvikMakineDetail() {
                 ]}
                 density="compact" disableRowSelectionOnClick
                 initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-                sx={{ '& .fatura-cell': { backgroundColor: '#fffbeb' }, '& .MuiDataGrid-row': { cursor: 'pointer' } }}
+                sx={{ '& .fatura-cell': { backgroundColor: '#fffbeb' }, '& .MuiDataGrid-cell': { userSelect: 'text' } }}
                 localeText={tab === 2 ? { noRowsLabel: 'Bu belgede ithal makine yok' } : undefined}
               />
             </Box>
+            <GerceklesenIndir key={`${tesvikModel}/${tesvikId}/${tab}`} tesvikModel={tesvikModel} tesvikId={tesvikId}
+              liste={tab === 1 ? 'local' : 'import'} disabled={loading} />
           </Paper>
         )}
 

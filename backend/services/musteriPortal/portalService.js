@@ -251,6 +251,7 @@ const kalemGorunumu = (k, surec = {}) => ({
   tutar: Number(k.tutar) || 0, adet: Number(k.adet) || 0,
   tutarParaBirimi: mps.faturaKalemiParaBirimi(k, surec),
   malBedeliTl: k.malBedeliTl,
+  finansalKiralamaMi: k.finansalKiralamaMi === true,
   kaynak: k.kaynak === 'firma' ? 'firma' : 'personel',
   duzenlenebilir: true, silinebilir: true, evrakEklenebilir: true,
   girenAdi: k.kaynak === 'firma' ? (k.girenAdi || '') : '',
@@ -333,6 +334,7 @@ async function firmaKalemiEkle(token, govde = {}, dosyalar) {
   let kalemId = new mongoose.Types.ObjectId();
   const girdi = {
     tarih, no, icerik: govde.icerik, tutar, adet,
+    ...(Object.hasOwn(govde, 'finansalKiralamaMi') && { finansalKiralamaMi: govde.finansalKiralamaMi }),
     ...(govde.istekId && { istekId: govde.istekId }),
     ...(Object.hasOwn(govde, 'yevmiyeNo') && { yevmiyeNo: govde.yevmiyeNo }),
     ...(Object.hasOwn(govde, 'yevmiyeTarihi') && { yevmiyeTarihi: govde.yevmiyeTarihi })
@@ -407,7 +409,7 @@ function firmaDuzenleyenAdi(govde) {
 }
 
 function firmaFaturaDuzeltmesi(govde) {
-  const alanlar = ['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl'];
+  const alanlar = ['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl', 'finansalKiralamaMi'];
   const girdi = Object.fromEntries(alanlar.filter((alan) => Object.hasOwn(govde, alan)).map((alan) => [alan, govde[alan]]));
   if (!Object.keys(girdi).length) throw hata('Güncellenecek bir kalem bilgisi girin.', 'FATURA_GECERSIZ', 400);
   if (Object.hasOwn(girdi, 'tarih')) {
@@ -434,7 +436,7 @@ function firmaFaturaDuzeltmesi(govde) {
 
 async function firmaKalemiGuncelle(token, kalemId, govde = {}, dosyalar) {
   const { proc, satir, yetkiyiDogrula } = await firmaFaturaKalemBaglami(token, kalemId, govde);
-  const girdi = Object.keys(dosyalar || {}).length && !['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl'].some((a) => Object.hasOwn(govde, a)) ? {} : firmaFaturaDuzeltmesi(govde);
+  const girdi = Object.keys(dosyalar || {}).length && !['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl', 'finansalKiralamaMi'].some((a) => Object.hasOwn(govde, a)) ? {} : firmaFaturaDuzeltmesi(govde);
   if (govde.istekId) girdi.istekId = govde.istekId;
   const ad = firmaDuzenleyenAdi(govde);
   const kim = { yetkiyiDogrula, performedByLabel: ad ? `Firma — ${ad}` : 'Firma' };

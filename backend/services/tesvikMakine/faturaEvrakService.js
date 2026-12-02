@@ -79,14 +79,14 @@ function istekIdDogrula(istekId) {
   }
 }
 
-async function evraklarlaKaydet({ listType, mevcutEvraklar = [], dosyalar = {}, kaydet, sonucuOku, evraklariAl }) {
+async function evraklarlaKaydet({ listType, mevcutEvraklar = [], dosyalar = {}, finansalKiralamaMi = false, kaydet, sonucuOku, evraklariAl }) {
   const alanlar = EVRAK_ALANLARI[listType];
   if (!alanlar || Object.keys(dosyalar).some((alan) => !Object.hasOwn(alanlar, alan))) {
     throw hata('Bu liste için dosya alanları geçersiz.', 'FATURA_EVRAK_TURU', 400);
   }
   const ekler = Object.entries(alanlar).flatMap(([alan, ayar]) => (dosyalar[alan] || []).map((dosya) => faturaEvrakDosyasi(dosya, ayar)));
   if (ekler.length > EVRAK_SAYISI) throw hata('Bir seferde en fazla 6 dosya yüklenebilir.', 'FATURA_EVRAK_ADEDI', 400);
-  zorunluEvraklariDogrula(listType, [...mevcutEvraklar, ...ekler]);
+  zorunluEvraklariDogrula(listType, [...mevcutEvraklar, ...ekler], { finansalKiralamaMi });
   const dosyaOzetiDegeri = dosyaOzeti(ekler);
   const evraklar = [];
   let temizle = true;
@@ -111,7 +111,7 @@ async function evraklarlaKaydet({ listType, mevcutEvraklar = [], dosyalar = {}, 
 }
 
 function kayitOzeti(girdi, dosyalarOzeti) {
-  const alanlar = ['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl', 'tutarParaBirimi', 'giren'];
+  const alanlar = ['tarih', 'no', 'icerik', 'tutar', 'adet', 'yevmiyeNo', 'yevmiyeTarihi', 'malBedeliTl', 'tutarParaBirimi', 'giren', 'finansalKiralamaMi'];
   const veri = Object.fromEntries(alanlar.filter((a) => Object.hasOwn(girdi, a)).map((a) => [a, girdi[a]]));
   return crypto.createHash('sha256').update(JSON.stringify([veri, dosyalarOzeti])).digest('hex');
 }
@@ -122,9 +122,10 @@ async function makineKaleminiKaydet({ proc, kalemId, girdi, kim, dosyalar, duzen
     ? crypto.createHash('sha256').update(`${proc._id}:${kim.kaynak || 'personel'}:${girdi.istekId}`).digest('hex').slice(0, 24) : undefined);
   const mevcut = mps.faturaKalemleriniOku(proc).find((k) => String(k._id) === String(id));
   if (duzenle && !mevcut) throw hata('Fatura kalemi bulunamadı.', 'FATURA_YOK', 404);
+  const finansalKiralamaMi = mps.faturaFinansalKiralamasiniOku(proc.listType, girdi, mevcut);
   const evraklariAl = (p) => p?.faturalar?.find((k) => String(k._id) === String(id))?.evraklar;
   const sonuc = await evraklarlaKaydet({
-    listType: proc.listType, mevcutEvraklar: mevcut?.evraklar, dosyalar,
+    listType: proc.listType, mevcutEvraklar: mevcut?.evraklar, dosyalar, finansalKiralamaMi,
     kaydet: async (evraklar, dosyaImzasi) => {
       if (!duzenle && !girdi.istekId) throw hata('Kayıt kimliği eksik. Formu yeniden açın.', 'BAD_REQUEST_ID', 400);
       const istekOzeti = kayitOzeti({ ...girdi, giren: kim.girenAdi || kim.performedByLabel || kim.user?.adSoyad || '' }, dosyaImzasi);

@@ -312,6 +312,7 @@ function faturaKalemiTemizle(k = {}) {
     tutar: faturaSayi(k.tutar),
     tutarParaBirimi: k.tutarParaBirimi,
     malBedeliTl: k.malBedeliTl,
+    finansalKiralamaMi: k.finansalKiralamaMi === true,
     adet: faturaSayi(k.adet),
     kaynak: k.kaynak === 'firma' ? 'firma' : 'personel',
     girenAdi: String(k.girenAdi || '').trim().slice(0, 120),
@@ -436,11 +437,20 @@ function faturaHatasi(mesaj, code = 'FATURA_GECERSIZ') {
   return e;
 }
 
+function faturaFinansalKiralamasiniOku(listType, girdi = {}, mevcut = {}) {
+  const deger = Object.hasOwn(girdi, 'finansalKiralamaMi') ? girdi.finansalKiralamaMi : mevcut.finansalKiralamaMi ?? false;
+  if (typeof deger !== 'boolean' || (listType !== 'local' && deger)) {
+    throw faturaHatasi('Finansal kiralama seçimi yalnız yerli fatura kaleminde kullanılabilir ve onay kutusu değeri olmalıdır.');
+  }
+  return deger;
+}
+
 /** @param {{kaynak?: 'personel'|'firma', girenAdi?: string}} kim */
 async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel', girenAdi = '', kalemId, eskiIstemci = false, evraklar = [], istekOzeti, zorunluEvrak = false, yetkiyiDogrula } = {}) {
+  const finansalKiralamaMi = faturaFinansalKiralamasiniOku(proc.listType, girdi);
   const tutarParaBirimi = eskiIstemci ? faturaKalemiParaBirimi({ kaynak }, proc) : 'TRY';
   const kalem = faturaKalemiTemizle({
-    ...girdi, ...yevmiyeKaydiniOku(girdi), _id: kalemId, kaynak, tutarParaBirimi, malBedeliTl: undefined, girisTarihi: new Date(),
+    ...girdi, ...yevmiyeKaydiniOku(girdi), finansalKiralamaMi, _id: kalemId, kaynak, tutarParaBirimi, malBedeliTl: undefined, girisTarihi: new Date(),
     girenAdi: girenAdi || (user && user.adSoyad) || ''
   });
   if (!kalem) throw faturaHatasi('Fatura tarihi, sayısı, içeriği veya tutarından en az birini girin.');
@@ -455,7 +465,7 @@ async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel',
       if (!istekOzeti || mevcut.evraklar[0]?.istekOzeti !== istekOzeti) throw faturaHatasi('Bu kayıt kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
       return;
     }
-    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, evraklar);
+    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, evraklar, { finansalKiralamaMi });
     p.faturalar.push({ ...kalem, evraklar });
   }, `Fatura kalemi eklendi${kalem.no ? `: ${kalem.no}` : ''}${kim ? ` (${kim})` : ''}`, user, kim, undefined, yetkiyiDogrula);
 }
@@ -465,12 +475,13 @@ async function faturaKalemiGuncelle(proc, kalemId, girdi, { user = null, eskiIst
   return faturaKaydiniBitir(proc, (p) => {
     const mevcut = p.faturalar.id(kalemId);
     if (!mevcut) throw faturaHatasi('Fatura kalemi bulunamadı.', 'FATURA_YOK');
+    const finansalKiralamaMi = faturaFinansalKiralamasiniOku(p.listType, girdi, mevcut);
     const oncekiIstek = istekId && mevcut.evraklar.find((e) => e.istekId === istekId);
     if (oncekiIstek) {
       if (oncekiIstek.istekOzeti !== istekOzeti) throw faturaHatasi('Bu yükleme kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
       return;
     }
-    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, [...mevcut.evraklar, ...evraklar]);
+    if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, [...mevcut.evraklar, ...evraklar], { finansalKiralamaMi });
     const tutarParaBirimi = faturaKalemiParaBirimi(mevcut, p);
     let malBedeliTl = mevcut.malBedeliTl;
     if (Object.hasOwn(girdi, 'malBedeliTl')) {
@@ -487,7 +498,7 @@ async function faturaKalemiGuncelle(proc, kalemId, girdi, { user = null, eskiIst
     if (eskiIstemci && p.listType === 'import' && mevcut.tutarParaBirimi === 'TRY' && yeni.tutar !== mevcut.tutar) {
       throw faturaHatasi('TL tutarını güncellemek için sayfayı yenileyip tekrar deneyin.');
     }
-    mevcut.set({ tarih: yeni.tarih, no: yeni.no, icerik: yeni.icerik, tutar: yeni.tutar, adet: yeni.adet, tutarParaBirimi, malBedeliTl, ...yevmiye });
+    mevcut.set({ tarih: yeni.tarih, no: yeni.no, icerik: yeni.icerik, tutar: yeni.tutar, adet: yeni.adet, tutarParaBirimi, malBedeliTl, finansalKiralamaMi, ...yevmiye });
     mevcut.evraklar.push(...evraklar);
   }, 'Fatura kalemi düzeltildi', user, performedByLabel, undefined, yetkiyiDogrula);
 }
@@ -1014,6 +1025,7 @@ module.exports = {
   faturaKalemiTlTutari,
   tutariKurusaCevir,
   faturaKalemiTemizle,
+  faturaFinansalKiralamasiniOku,
   faturaKalemiEkle,
   faturaKalemiGuncelle,
   faturaKalemiSil,
