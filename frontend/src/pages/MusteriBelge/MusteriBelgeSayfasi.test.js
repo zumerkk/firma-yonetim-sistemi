@@ -8,7 +8,7 @@ jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.f
 
 beforeEach(() => {
   jest.clearAllMocks();
-  localStorage.removeItem('musteriBelge.giren');
+  localStorage.clear();
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -32,6 +32,19 @@ const belgeyiAc = (makineler, makineListeleri = { yerli: [], ithal: [] }) => {
 const dosyaSec = (etiket, files) => fireEvent.change(screen.getAllByLabelText(etiket)[0], { target: { files } });
 const tamEvraklar = (ithal = false) => (ithal ? ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf'] : ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf'])
   .map((tur, i) => ({ _id: `evrak-${i}`, tur, dosyaAdi: `${tur}.${tur === 'fatura_xml' ? 'xml' : 'pdf'}` }));
+
+test.each([
+  ['Gerçekleşen Yerli Liste', 'yerli', 'local'],
+  ['Gerçekleşen İthal Liste', 'ithal', 'import']
+])('%s yeni kaleminde önceki firmadan kalan ortak isim gösterilmez', async (sekme, liste, tur) => {
+  localStorage.setItem('musteriBelge.giren', 'Cahit ağar');
+  localStorage.setItem('musteriBelge.giren:baska-firma', 'Başka Firma Yetkilisi');
+  belgeyiAc({ yerli: [], ithal: [], [liste]: [makine('M1', tur)] });
+  fireEvent.click(await screen.findByRole('tab', { name: sekme }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  expect(screen.getByLabelText(/Adınız Soyadınız/)).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+});
 
 test('finansman sekmesi müşteri bağlantısındaki belgenin kayıtlarını açar', async () => {
   belgeyiAc({ yerli: [], ithal: [] });
@@ -188,6 +201,7 @@ test('yerli fatura zorunlu üç tür evrakla tek istekte kaydedilir ve eksik tü
   expect(api.post).not.toHaveBeenCalled();
   expect(uploadPost).not.toHaveBeenCalled();
   expect(onay).not.toHaveBeenCalled();
+  expect(localStorage.getItem('musteriBelge.giren:test-token')).toBeNull();
   expect(screen.getAllByText('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF yükleyin.').length).toBeGreaterThan(0);
   dosyaSec('Fatura PDF', [dosya('bir.pdf'), dosya('iki.pdf')]);
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
@@ -200,6 +214,8 @@ test('yerli fatura zorunlu üç tür evrakla tek istekte kaydedilir ve eksik tü
   dosyaSec('Yevmiye Kayıt PDF', [dosya('yevmiye.pdf')]);
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   expect(await screen.findByText('Kalem kaydedildi. Teşekkür ederiz.')).toBeInTheDocument();
+  expect(localStorage.getItem('musteriBelge.giren:test-token')).toBe('Test Yetkili');
+  expect(localStorage.getItem('musteriBelge.giren')).toBeNull();
   expect(onay).toHaveBeenCalledWith(expect.stringContaining('Yevmiye No: 000032\nYevmiye Tarihi: 12.11.2026'));
   expect(api.post).not.toHaveBeenCalled();
   expect(uploadPost).toHaveBeenCalledTimes(1);
@@ -446,6 +462,7 @@ test('yeni beyanname TL mal bedeli ve ithal üç tür evrakla aynı formdan kayd
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   expect(await screen.findByText('Kalem kaydedildi. Teşekkür ederiz.')).toBeInTheDocument();
   expect(onay).toHaveBeenCalledWith(expect.stringContaining(`Mal Bedeli TL: ${para(1250.75)}`));
+  expect(localStorage.getItem('musteriBelge.giren:test-token')).toBe('Test Yetkili');
   expect(api.post).not.toHaveBeenCalled();
   const [url, form] = uploadPost.mock.calls[0];
   expect(url).toBe('/musteri-belge/test-token/fatura-kalemi');

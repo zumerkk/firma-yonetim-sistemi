@@ -12,12 +12,12 @@ import TutarAlani from '../../components/common/TutarAlani';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { formatMoney, saveBlobResponse } from './helpers';
+import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
 
 const BOS_FORM = { krediTuru: 'kredi', bankaAdi: '', kullanimTarihi: '', kullanimMiktariTl: 0, dovizCinsi: '', dovizTutari: null, krediKaynagi: 'ic' };
 const TUR_ADLARI = { kredi: 'Kredi', finansalKiralama: 'Finansal Kiralama' };
 const KAYNAK_ADLARI = { ic: 'İç Kredi', dis: 'Dış Kredi' };
 const YAYGIN_DOVIZLER = ['USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CNY', 'AED', 'SAR'].map((kod) => ({ kod }));
-const GIREN_ANAHTARI = 'musteriBelge.giren';
 const yeniIstekId = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const tarihMetni = (tarih) => tarih ? String(tarih).slice(0, 10).split('-').reverse().join('.') : '–';
 const dosyaKimligi = (dosya) => `${dosya.name}:${dosya.size}:${dosya.lastModified}`;
@@ -55,9 +55,7 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
   const [dosyalar, setDosyalar] = useState([]);
   const [pencereHatasi, setPencereHatasi] = useState('');
   const [islem, setIslem] = useState('');
-  const [giren, setGiren] = useState(() => {
-    try { return musteriToken ? localStorage.getItem(GIREN_ANAHTARI) || '' : ''; } catch { return ''; }
-  });
+  const [giren, setGiren, gireniKaydet] = useMusteriGirenAdi(musteriToken);
   const istekId = useRef(null);
   const devamEden = useRef(null);
   const listeIstegi = useRef(null);
@@ -152,7 +150,7 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
       if (signal.aborted) return;
       setVeri((onceki) => ({ ...onceki, kalemler: onceki.kalemler.some(({ _id }) => _id === sonuc._id)
         ? onceki.kalemler.map((kayit) => kayit._id === sonuc._id ? sonuc : kayit) : [...onceki.kalemler, sonuc] }));
-      if (musteriToken && giren.trim()) { try { localStorage.setItem(GIREN_ANAHTARI, giren.trim()); } catch { /* depolama kapalı */ } }
+      if (musteriToken) gireniKaydet();
       setPencere(null);
     });
   };
@@ -239,7 +237,7 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
             <Grid item xs={12} sm={6}><TextField select fullWidth required label="İç Kredi / Dış Kredi" value={form.krediKaynagi} disabled={!!islem} onChange={(e) => alan('krediKaynagi', e.target.value)}>
               {Object.entries(KAYNAK_ADLARI).map(([deger, etiket]) => <MenuItem key={deger} value={deger}>{etiket}</MenuItem>)}
             </TextField></Grid>
-            {musteriToken && <Grid item xs={12}><TextField fullWidth label="Adınız Soyadınız" required={!secili} value={giren} disabled={!!islem} inputProps={{ maxLength: 120 }} onChange={(e) => { setGiren(e.target.value); formDegisti(); }} /></Grid>}
+            {musteriToken && <Grid item xs={12}><TextField fullWidth label="Adınız Soyadınız" required={!secili} value={giren} disabled={!!islem} autoComplete="off" inputProps={{ maxLength: 120 }} onChange={(e) => { setGiren(e.target.value); formDegisti(); }} /></Grid>}
             {secili?.evraklar?.length > 0 && <Grid item xs={12}><Typography variant="subtitle2">Kayıtlı İtfa Planları</Typography>{evrakDugmeleri(secili)}</Grid>}
             <Grid item xs={12}><TextField fullWidth type="file" label="İtfa Planı" required={!secili?.evraklar?.length} InputLabelProps={{ shrink: true }} disabled={!!islem}
               inputProps={{ multiple: true, accept: '.pdf,.xlsx,.xls' }} onChange={dosyaSec} helperText="PDF veya Excel. Her dosya en fazla 10 MB, bir seferde en fazla 6 dosya. Kayıtlı planlar korunur." />

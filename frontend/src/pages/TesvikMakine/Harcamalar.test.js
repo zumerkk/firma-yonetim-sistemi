@@ -35,6 +35,21 @@ const turSec = (ad) => {
 
 beforeEach(() => { jest.resetAllMocks(); localStorage.clear(); });
 
+test.each([
+  ['diger', 'Diğer Harcamalar'],
+  ['bina', 'Bina İnşaat Harcamaları'],
+  ['arazi', 'Arazi-Arsa Harcamaları']
+])('%s girişinde önceki firmadan kalan ortak isim gösterilmez', async (kategori, baslik) => {
+  localStorage.setItem('musteriBelge.giren', 'Cahit ağar');
+  localStorage.setItem('musteriBelge.giren:baska-firma', 'Başka Firma Yetkilisi');
+  svc.musteriHarcamalariniGetir.mockResolvedValue({ kategoriler: { [kategori]: kategoriler.diger }, kalemler: [] });
+  render(<Harcamalar musteriToken="musteri-linki" kategori={kategori} baslik={baslik} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Kalem Gir' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  turSec('Montaj Giderleri');
+  expect(screen.getByLabelText(/Adınız Soyadınız/)).toHaveValue('');
+});
+
 test('kalem ile üç türde çoklu evrak tek istekte kaydedilir ve kendi grubunun toplamına eklenir', async () => {
   const yeni = { ...temel, _id: '2', no: 'F-002', altKategori: 'kurFarki', tutar: 246.25, evraklar: ekler,
     yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17T00:00:00.000Z' };
@@ -113,6 +128,8 @@ test('müşteri yevmiye bilgisiyle harcama ekler ve kaydı düzenleyebilir', asy
   dosyalariSec();
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const ekPenceresi = within(await screen.findByRole('dialog', { name: 'F-001 Evrakları' }));
+  expect(localStorage.getItem('musteriBelge.giren:musteri-linki')).toBe('Test Kullanıcısı');
+  expect(localStorage.getItem('musteriBelge.giren')).toBeNull();
   expect(svc.musteriHarcamaEkle).toHaveBeenCalledWith('musteri-linki', expect.any(FormData), expect.objectContaining({ signal: expect.anything() }));
   expect(JSON.parse(svc.musteriHarcamaEkle.mock.calls[0][1].get('veri'))).toMatchObject({ yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17' });
   fireEvent.click(ekPenceresi.getByRole('button', { name: 'Kapat' }));
@@ -131,7 +148,7 @@ test.each([
   ['arazi', 'arazi', 'Arazi-Arsa Harcamaları', 'firma'],
   ['arazi', 'arazi', 'Arazi-Arsa Harcamaları', 'personel']
 ])('müşteri %s harcamasındaki %s alt türünü %s ekranında %s kaynağıyla düzenler', async (kategori, altKategori, baslik, kaynak) => {
-  localStorage.setItem('musteriBelge.giren', 'Test Kullanıcısı');
+  localStorage.setItem('musteriBelge.giren:musteri-linki', 'Test Kullanıcısı');
   const kayit = {
     ...ilk, kategori, altKategori, kaynak, icerik: 'İlk fatura açıklaması',
     yevmiyeNo: '00042', yevmiyeTarihi: '2026-11-17T00:00:00.000Z',

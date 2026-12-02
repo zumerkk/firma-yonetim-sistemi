@@ -28,6 +28,7 @@ import { HARCAMA_SEKMELERI, GERCEKLESME_SEKMESI, FINANSMAN_SEKMESI } from '../..
 import Harcamalar from '../TesvikMakine/Harcamalar';
 import GerceklesmeOzeti from '../TesvikMakine/GerceklesmeOzeti';
 import FinansmanTakip from '../TesvikMakine/FinansmanTakip';
+import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
 
 // Belge bilgileri önde, gerçekleşen harcamalar ayrı sekmelerde. İç sekmeler firmaya açılmaz.
 const BOLUMLER = [
@@ -66,7 +67,6 @@ const kalemAlanlari = (form) => ({
   yevmiyeNo: form.yevmiyeNo.trim(), yevmiyeTarihi: form.yevmiyeTarihi || null,
   tutar: Number(form.tutar) || 0, adet: Number(form.adet) || 0
 });
-const GIREN_ANAHTARI = 'musteriBelge.giren';
 
 export default function MusteriBelgeSayfasi() {
   const { token } = useParams();
@@ -208,7 +208,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   const [form, setForm] = useState(BOS_KALEM);
   const [dosyalar, setDosyalar] = useState({});
   const [duzenlenen, setDuzenlenen] = useState(null);
-  const [giren, setGiren] = useState(() => { try { return localStorage.getItem(GIREN_ANAHTARI) || ''; } catch (_) { return ''; } });
+  const [giren, setGiren, gireniKaydet] = useMusteriGirenAdi(token);
   const [islem, setIslem] = useState('');
   const devamEdenIstek = useRef(null);
   const sonKayitIstegi = useRef(null);
@@ -312,7 +312,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
         : await svc.musteriFaturaKalemiEkle(token, gonderilecek, secenekler);
       if (denetim.signal.aborted) return;
       const guncel = makineYaniti(sonuc);
-      try { localStorage.setItem(GIREN_ANAHTARI, giren); } catch (_) { /* gizli sekme */ }
+      gireniKaydet();
       formuTemizle();
       setBilgi(duzenlenen ? 'Kalem güncellendi.' : 'Kalem kaydedildi. Teşekkür ederiz.');
       onKaydedildi(guncel);
@@ -483,7 +483,7 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
             </Grid>}
             <Grid item xs={12} sm={6}>
               <TextField fullWidth size="small" required={!duzenlenen} label="Adınız Soyadınız" value={giren}
-                onChange={(e) => setGiren(e.target.value)} disabled={!!islem} />
+                onChange={(e) => setGiren(e.target.value)} disabled={!!islem} autoComplete="off" />
             </Grid>
           </Grid>
           <KalemEvrakGirdileri key={duzenlenen?.id || 'yeni'} ithal={ithal} dosyalar={dosyalar}

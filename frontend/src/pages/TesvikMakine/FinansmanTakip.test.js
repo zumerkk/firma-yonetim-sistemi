@@ -33,6 +33,16 @@ const dosyalariSec = () => fireEvent.change(screen.getByLabelText(/İtfa Planı/
 
 beforeEach(() => { jest.resetAllMocks(); localStorage.clear(); });
 
+test('finansman girişinde önceki firmadan kalan ortak isim gösterilmez', async () => {
+  localStorage.setItem('musteriBelge.giren', 'Cahit ağar');
+  localStorage.setItem('musteriBelge.giren:baska-firma', 'Başka Firma Yetkilisi');
+  svc.musteriFinansmanlariniGetir.mockResolvedValue(liste());
+  render(<FinansmanTakip musteriToken="firma-token" />);
+  await yeniForm();
+  expect(screen.getByLabelText(/Adınız Soyadınız/)).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+});
+
 test('salt okunur personel istenen tüm finansman alanlarını ve güvenli itfa planı indirmesini görür', async () => {
   svc.finansmanlariGetir.mockResolvedValue(liste([ilk]));
   const response = { data: new Blob(['plan']) };
@@ -63,6 +73,8 @@ test('müşteri finansman ve kredi kaynağını seçer, eksik itfa planında dur
   expect(screen.getByLabelText(/İtfa Planı/)).toHaveAttribute('multiple');
   dosyalariSec(); fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(localStorage.getItem('musteriBelge.giren:firma-token')).toBe('Test Kullanıcısı');
+  expect(localStorage.getItem('musteriBelge.giren')).toBeNull();
   const [token, data, options] = svc.musteriFinansmanEkle.mock.calls[0];
   expect(token).toBe('firma-token'); expect(options.signal).toBeDefined();
   expect(data.getAll('itfaPlani').map(({ name }) => name)).toEqual(['plan.pdf', 'taksitler.xlsx']);

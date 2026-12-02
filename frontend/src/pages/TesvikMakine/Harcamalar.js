@@ -14,6 +14,7 @@ import TutarAlani from '../../components/common/TutarAlani';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { formatMoney, saveBlobResponse } from './helpers';
+import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
 
 const BOS_KALEM = {
   altKategori: '', tarih: '', no: '', yevmiyeNo: '', yevmiyeTarihi: '', icerik: '', tutar: 0, adet: ''
@@ -22,7 +23,6 @@ const kurusToplami = (kalemler) => kalemler.reduce((toplam, kalem) => toplam + M
 const para = (kurus) => formatMoney(kurus / 100, 'TRY');
 const yeniIstekId = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const tarihMetni = (tarih) => tarih ? tarih.slice(0, 10).split('-').reverse().join('.') : '–';
-const GIREN_ANAHTARI = 'musteriBelge.giren';
 
 export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, kategori, baslik, duzenlenebilir, yenileme }) {
   const [veri, setVeri] = useState(null);
@@ -34,10 +34,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
   const [dosyalar, setDosyalar] = useState({});
   const [islem, setIslem] = useState('');
   const [pencereHatasi, setPencereHatasi] = useState('');
-  const [giren, setGiren] = useState(() => {
-    if (!musteriToken) return '';
-    try { return localStorage.getItem(GIREN_ANAHTARI) || ''; } catch { return ''; }
-  });
+  const [giren, setGiren, gireniKaydet] = useMusteriGirenAdi(musteriToken);
   const istekId = useRef(null);
   const devamEden = useRef(null);
   const listeIstegi = useRef(null);
@@ -172,7 +169,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
           ? await svc.musteriHarcamaGuncelle(musteriToken, secili._id, gonderilecek, { signal })
           : await svc.musteriHarcamaEkle(musteriToken, gonderilecek, { signal });
         if (!signal.aborted) {
-          try { localStorage.setItem(GIREN_ANAHTARI, giren.trim()); } catch { /* depolama kapalı */ }
+          gireniKaydet();
         }
       } else {
         const gonderilecek = yeniDosyaVar ? evrakliFormData(govde, dosyalar) : govde;
@@ -302,7 +299,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
                 value={form.adet} disabled={!!islem} onChange={(e) => formAlani('adet', e.target.value)} /></Grid>
               {musteriToken && <Grid item xs={12}>
                 <TextField label="Adınız Soyadınız" size="small" fullWidth required={!secili} inputProps={{ maxLength: 120 }}
-                  value={giren} disabled={!!islem} onChange={(e) => { setGiren(e.target.value); formHatasiniTemizle(); }} />
+                  value={giren} disabled={!!islem} autoComplete="off" onChange={(e) => { setGiren(e.target.value); formHatasiniTemizle(); }} />
               </Grid>}
               <Grid item xs={12}>
                 <KalemEvrakGirdileri dosyalar={dosyalar} evraklar={secili?.evraklar} disabled={!!islem}
