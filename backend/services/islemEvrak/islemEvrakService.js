@@ -105,9 +105,19 @@ async function yuklemeBildirimAlicilari(talep) {
 // 🔎 Public yükleme: token → talep
 async function resolveByToken(token) {
   if (!token) return null;
-  const talep = await IslemTalebi.findOne({ uploadToken: token, aktif: true });
+  const talep = await IslemTalebi.findOne({ uploadToken: token, aktif: true }).select('+evrakTalepBaglantiOzeti');
   if (!talep) return null;
   if (tokenService.isExpired(talep.uploadTokenExpiresAt)) return { expired: true };
+  if (talep.evrakTalepSistemi) {
+    if (!talep.evrakTalepYayinda || !talep.dosyaTakip) return null;
+    const dosya = await require('../../models/DosyaTakip').findOne({
+      _id: talep.dosyaTakip, firma: talep.firma, aktif: { $ne: false }, 'evrakTalepBaglantisi.aktif': true
+    }).select('+evrakTalepBaglantisi.token');
+    if (!dosya?.evrakTalepBaglantisi?.token) return null;
+    const ozet = require('node:crypto').createHash('sha256').update(dosya.evrakTalepBaglantisi.token).digest('hex');
+    if (ozet !== talep.evrakTalepBaglantiOzeti) return null;
+    talep.$locals.evrakTalepPublicToken = token;
+  }
   return { talep };
 }
 

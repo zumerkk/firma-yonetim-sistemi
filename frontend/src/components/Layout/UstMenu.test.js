@@ -25,7 +25,9 @@ test('aktif öğe en uzun yol önekiyle bulunur; Harcama Takip Teşvik Listesi s
   expect(ad('/tesvikler/belge/123')).toBe('Harcama Takip');
   expect(ad('/tesvik/abc')).toBe('Teşvik Listesi');
   expect(ad('/yeni-tesvik/makine-yonetimi')).toBe('Makine Listesi');
-  expect(ad('/dosya-takip/65f0')).toBe('Belge Takip');
+  expect(ad('/dosya-takip/65f0')).toBe('Talep Takip');
+  expect(ad('/evrak-talep-sistemi')).toBe('Evrak Talep Sistemi');
+  expect(ad('/islem-evrak/turler')).toBe('İşlem & Evrak');
   expect(ad('/firmalar/12/duzenle')).toBe('Yatırımcı Bilgileri');
   expect(ad('/profil')).toBeUndefined();
 });
@@ -35,8 +37,10 @@ test('üst menü tüm ana ekranlara bağlantı verir ve bulunulan sayfayı işar
   const menu = screen.getByLabelText('Ana menü');
   const baglantilar = within(menu).getAllByRole('link', H);
   expect(baglantilar.map((a) => a.textContent)).toEqual(ustMenuOgeleri.map((o) => o.kisaAd || o.text));
-  expect(within(menu).getByRole('link', { ...H, name: 'Belge Takip' })).toHaveAttribute('aria-current', 'page');
-  expect(within(menu).getByRole('link', { ...H, name: 'Belge Takip' })).toHaveAttribute('href', '/dosya-takip/liste');
+  expect(within(menu).getByRole('link', { ...H, name: 'Talep Takip' })).toHaveAttribute('aria-current', 'page');
+  expect(within(menu).getByRole('link', { ...H, name: 'Talep Takip' })).toHaveAttribute('href', '/dosya-takip/liste');
+  expect(within(menu).getByRole('link', { ...H, name: 'Evrak Talep Sistemi' })).toHaveAttribute('href', '/evrak-talep-sistemi');
+  expect(within(menu).getByRole('link', { ...H, name: 'İşlem & Evrak' })).toHaveAttribute('href', '/islem-evrak');
   expect(within(menu).getByRole('link', { ...H, name: 'Harcama Takip' })).not.toHaveAttribute('aria-current');
 });
 

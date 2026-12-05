@@ -52,6 +52,21 @@ test.each([
   } finally { window.removeEventListener(SESSION_EVENT, oturumOlayi); }
 });
 
+test.each([
+  ['get', '/evrak-talep/public/anahtar'],
+  ['post', '/evrak-talep/public/anahtar/talepler/talep/ac']
+])('evrak talep public %s personel oturumunu taşımaz veya bağlantı reddinde kapatmaz', async (method, url) => {
+  const olay = jest.fn(); window.addEventListener(SESSION_EVENT, olay);
+  const options = { headers: { Authorization: 'Bearer test-personel-oturumu' }, adapter: async (config) => {
+    expect(config.headers.has('Authorization')).toBe(false);
+    throw new AxiosError('Bağlantı kapalı.', 'ERR_BAD_REQUEST', config, {}, { status: 401, data: {}, config });
+  } };
+  try {
+    await expect(method === 'get' ? api.get(url, options) : api.post(url, {}, options)).rejects.toMatchObject({ response: { status: 401 } });
+    expect(olay).not.toHaveBeenCalled(); expect(localStorage.getItem('token')).toBe('test-personel-oturumu');
+  } finally { window.removeEventListener(SESSION_EVENT, olay); }
+});
+
 test('atomik multipart düzeltme uzun yükleme süresini ve iptal sinyalini korur', async () => {
   const oncekiAdapter = api.defaults.adapter;
   const denetim = new AbortController();

@@ -83,6 +83,15 @@ export const firmaMenusu = [
   // "Ara Kontrol Maili" sayfası kaldırıldı (müşteri, 13.10.2026: "komple kaldırabiliriz"); mail Ekipman
   // Takip › İşlem penceresindeki şablon listesinden gönderiliyor, firmanın elindeki linkler çalışıyor.
   {
+    text: 'Evrak Talep Sistemi',
+    icon: <AssignmentIcon />,
+    path: '/evrak-talep-sistemi',
+    aktifYollar: ['/evrak-talep-sistemi'],
+    color: '#0891b2',
+    gradient: '#164e63',
+    description: 'Talep metinleri, evrak listeleri ve firma bağlantıları'
+  },
+  {
     text: 'İşlem & Evrak',
     icon: <AssignmentIcon />,
     path: '/islem-evrak',
@@ -92,7 +101,7 @@ export const firmaMenusu = [
     description: 'Firmadan işlem bazlı evrak talebi'
   },
   {
-    text: 'Belge Takip',
+    text: 'Talep Takip',
     icon: <ListIcon />,
     path: '/dosya-takip/liste',
     aktifYollar: ['/dosya-takip'],

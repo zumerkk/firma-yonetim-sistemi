@@ -18,6 +18,7 @@ import {
     Edit as EditIcon,
     Save as SaveIcon,
     AttachFile as AttachFileIcon,
+    Assignment as AssignmentIcon,
     Note as NoteIcon,
     Timeline as TimelineIcon,
     CheckCircle as CheckCircleIcon,
@@ -51,6 +52,7 @@ import UploadProgress from '../../components/common/UploadProgress';
 import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import usePanoDosyaYapistir from '../../hooks/usePanoDosyaYapistir';
 import BelgeTakipEvrakTalepleri from '../../components/IslemEvrak/BelgeTakipEvrakTalepleri';
+import DosyaTakipEvrakTalepPanel from '../../components/EvrakTalep/DosyaTakipEvrakTalepPanel';
 import { createFormDatePasteHandler } from '../../utils/dateUtils';
 import { mailGonderimIstegi, mailGonderimUyarilari } from '../../utils/mailGonderim';
 import axios from '../../utils/axios';
@@ -465,7 +467,7 @@ const YuklemeAciklamaDialog = ({ open, dosyalar, kategori, turler, onKategoriCha
 // Sekmeler adres çubuğunda adıyla tutulur (?sekme=odemeler). Müşteri (21.09.2026): Ödemeler'den
 // firmanın cari hesabına geçip "Geri"ye basınca Ödemeler ekranına dönülsün — sekme yalnız bileşen
 // durumunda kalsaydı dönüşte hep "Notlar" açılırdı. Sıra Tabs'taki sırayla AYNI olmalı.
-const SEKME_ADLARI = ['notlar', 'dosyalar', 'gecmis', 'atamalar', 'zamanlama', 'odemeler', 'mail'];
+const SEKME_ADLARI = ['notlar', 'dosyalar', 'gecmis', 'atamalar', 'zamanlama', 'odemeler', 'mail', 'evrak-talep'];
 
 const DosyaTakipDetail = () => {
     const { id } = useParams();
@@ -1290,23 +1292,26 @@ const DosyaTakipDetailIcerik = ({ id }) => {
                                     '& .MuiTabs-indicator': { backgroundColor: '#f59e0b' }
                                 }}
                             >
-                                <Tab icon={<NoteIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Notlar" />
-                                <Tab icon={<FolderIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Dosyalar" />
-                                <Tab icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Durum Geçmişi" />
-                                <Tab icon={<PersonIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Atamalar" />
+                                <Tab value={0} icon={<NoteIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Notlar" />
+                                <Tab value={1} icon={<FolderIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Dosyalar" />
+                                <Tab value={2} icon={<HistoryIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Durum Geçmişi" />
+                                <Tab value={3} icon={<PersonIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Atamalar" />
                                 {/* müşteri: belge takibe "Zamanlama" sekmesi — sadece tarih.
                                     DİKKAT: sona eklenmeli, aksi halde setActiveTab(3) derin bağlantısı kayar. */}
-                                <Tab icon={<ScheduleIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Zamanlama" />
+                                <Tab value={4} icon={<ScheduleIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Zamanlama" />
                                 {/* müşteri: "Ödemeler modülü birde zamanlama kısmının sağ tarafına"
                                     Zamanlama gibi bu da SONA ekleniyor — araya girerse mevcut
                                     sekme indeksleri (ve derin bağlantılar) kayar. */}
-                                <Tab icon={<PaymentsIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Ödemeler" />
+                                <Tab value={5} icon={<PaymentsIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Ödemeler" />
+                                <Tab value={7} icon={<AssignmentIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Evrak Talep" />
                                 {/* müşteri: "o firmaya mail göndermek için bir kutu... sadece
                                     eksikler ve uzmanların paylaştığı notları göndermek için" */}
-                                <Tab icon={<MailIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Firma Maili" />
+                                <Tab value={6} icon={<MailIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Firma Maili" />
                             </Tabs>
 
                             <Box sx={{ p: 3 }}>
+                                {activeTab === 7 && <DosyaTakipEvrakTalepPanel key={id} dosyaTakipId={id} firma={seciliTalep?.firma}
+                                    onMesaj={(message, severity = 'success') => setSnackbar({ open: true, message, severity })} />}
                                 {/* TAB 0: NOTLAR */}
                                 {activeTab === 0 && (
                                     <Box>

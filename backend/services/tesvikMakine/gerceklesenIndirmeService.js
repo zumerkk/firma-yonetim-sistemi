@@ -32,13 +32,34 @@ const EN_COK_SAYFA = 2000;
 let hazirlanan = false;
 
 const hata = (status, message) => Object.assign(new Error(message), { status });
-const tarih = (deger) => deger ? new Date(deger).toISOString().slice(0, 10) : '';
+// Tarihler Excel'de sıralanabilir tarih hücresi olarak kalır. Yerel saat dilimi
+// dönüşümü uygulamadan kayda alınan takvim günü kullanılır.
+const tarih = (deger) => {
+  if (!deger) return null;
+  const metin = deger instanceof Date ? deger.toISOString() : String(deger);
+  const gun = /^(\d{4})-(\d{2})-(\d{2})/.exec(metin);
+  if (!gun) throw hata(422, 'İndirilecek kayıtta geçersiz tarih var. Tarih bilgisini kontrol edin.');
+  const sonuc = new Date(Date.UTC(Number(gun[1]), Number(gun[2]) - 1, Number(gun[3])));
+  if (sonuc.toISOString().slice(0, 10) !== gun[0]) throw hata(422, 'İndirilecek kayıtta geçersiz tarih var. Tarih bilgisini kontrol edin.');
+  return sonuc;
+};
 const durdurulduMu = (signal) => { if (signal?.aborted) throw hata(499, 'İndirme isteği iptal edildi.'); };
 
 function dosyaAdi(ad, yedek) {
   return dosyaAdiDuzelt(String(ad || '')).normalize('NFKC')
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, '_').replace(/\s+/g, ' ')
     .replace(/^\.+|\.+$/g, '').trim().slice(0, 140) || yedek;
+}
+
+function beyannamePdfAdi(no, kalemIndex, kullanilanAdlar) {
+  let ad = dosyaAdi(no, `Beyanname-${String(kalemIndex + 1).padStart(3, '0')}`);
+  // Windows aygıt adları uzantı eklense de dosya adı olarak kullanılamaz.
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(ad)) ad = `_${ad}`;
+  let sonAd = `${ad}.pdf`;
+  let sira = 2;
+  while (kullanilanAdlar.has(sonAd.toLowerCase())) sonAd = `${ad}_${sira++}.pdf`;
+  kullanilanAdlar.add(sonAd.toLowerCase());
+  return sonAd;
 }
 
 function belgeNumarasi(cert) {
@@ -128,6 +149,7 @@ function tabloOlustur({ cert, belgeNo, liste, gruplar }) {
     });
   }
   for (const key of ['adet', 'tutarTl', 'tutar']) ws.getColumn(key).numFmt = '#,##0.00';
+  for (const key of ['tarih', 'yevmiyeTarihi']) ws.getColumn(key).numFmt = 'dd.mm.yyyy';
   const evrak = wb.addWorksheet('Evraklar', { views: [{ state: 'frozen', ySplit: 1 }] });
   evrak.columns = [
     ['Klasör', 'klasor', 18], ['Kalem Sırası', 'kalemSirasi', 14], ['Fatura / Beyanname No', 'no', 24],
@@ -198,9 +220,10 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
       durdurulduMu(signal);
       const grupYolu = path.join(icerik, grup.klasor);
       await fs.mkdir(grupYolu, { mode: 0o700 });
-      const birlesik = liste === 'import' && grup.evraklar.length ? await PDFDocument.create() : null;
+      const birlesimler = liste === 'import' ? new Map() : null;
+      const kullanilanAdlar = new Set();
       let birlesimBoyutu = 0;
-      let sayfa = 0;
+      let toplamSayfa = 0;
       for (let i = 0; i < grup.evraklar.length; i += 1) {
         durdurulduMu(signal);
         const { evrak, kalemIndex, dosyaIndex } = grup.evraklar[i];
@@ -215,24 +238,32 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
         let arsivYolu;
         let ilkSayfa;
         let sonSayfa;
-        if (birlesik) {
+        if (birlesimler) {
+          const no = String(grup.kalemler[kalemIndex].no || '').trim();
+          const anahtar = no ? `no:${no}` : `kalem:${kalemIndex}`;
+          if (!birlesimler.has(anahtar)) {
+            birlesimler.set(anahtar, { pdf: await PDFDocument.create(), sayfa: 0,
+              dosyaAdi: beyannamePdfAdi(no, kalemIndex, kullanilanAdlar) });
+          }
+          const birlesim = birlesimler.get(anahtar);
           birlesimBoyutu += buffer.length;
           if (birlesimBoyutu > EN_COK_BIRLESIM) throw hata(413, `${grup.klasor}: birleştirilecek ithal evraklar en fazla 64 MB olabilir.`);
           try {
             const pdf = await PDFDocument.load(buffer, { throwOnInvalidObject: true, updateMetadata: false });
             const sayfalar = pdf.getPageIndices();
             if (!sayfalar.length) throw new Error('Boş PDF');
-            if (sayfa + sayfalar.length > EN_COK_SAYFA) throw hata(413, `${grup.klasor}: birleştirilen PDF en fazla 2.000 sayfa olabilir.`);
-            const kopyalar = await birlesik.copyPages(pdf, sayfalar);
-            ilkSayfa = sayfa + 1;
-            kopyalar.forEach((p) => birlesik.addPage(p));
-            sayfa += kopyalar.length;
-            sonSayfa = sayfa;
+            if (toplamSayfa + sayfalar.length > EN_COK_SAYFA) throw hata(413, `${grup.klasor}: birleştirilen PDF'ler toplam en fazla 2.000 sayfa olabilir.`);
+            const kopyalar = await birlesim.pdf.copyPages(pdf, sayfalar);
+            ilkSayfa = birlesim.sayfa + 1;
+            kopyalar.forEach((p) => birlesim.pdf.addPage(p));
+            birlesim.sayfa += kopyalar.length;
+            toplamSayfa += kopyalar.length;
+            sonSayfa = birlesim.sayfa;
           } catch (error) {
             if (error.status) throw error;
             throw hata(422, `${etiket}: PDF okunamadı veya şifreli. Bu evrakı geçerli, şifresiz PDF olarak yeniden yükleyin.`);
           }
-          arsivYolu = `${grup.klasor}/Birlesik-Evraklar.pdf`;
+          arsivYolu = `${grup.klasor}/${birlesim.dosyaAdi}`;
         } else {
           const ad = `${String(kalemIndex + 1).padStart(3, '0')}_${evrak.tur}_${String(dosyaIndex + 1).padStart(3, '0')}_${dosyaAdi(evrak.dosyaAdi, `evrak-${i + 1}.${evrak.tur === 'fatura_xml' ? 'xml' : 'pdf'}`)}`;
           arsivYolu = `${grup.klasor}/${ad}`;
@@ -241,7 +272,9 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
         evrakTablosu.addRow({ klasor: grup.klasor, kalemSirasi: kalemIndex + 1, no: grup.kalemler[kalemIndex].no || '',
           tur: evrak.tur, orijinalAd: dosyaAdiDuzelt(evrak.dosyaAdi), arsivYolu, ilkSayfa, sonSayfa });
       }
-      if (birlesik) await fs.writeFile(path.join(grupYolu, 'Birlesik-Evraklar.pdf'), await birlesik.save(), { mode: 0o600, flag: 'wx' });
+      for (const birlesim of birlesimler?.values() || []) {
+        await fs.writeFile(path.join(grupYolu, birlesim.dosyaAdi), await birlesim.pdf.save(), { mode: 0o600, flag: 'wx' });
+      }
     }
     durdurulduMu(signal);
     await wb.xlsx.writeFile(path.join(icerik, 'Gerceklesen-Liste.xlsx'));

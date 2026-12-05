@@ -32,6 +32,7 @@ import Header from '../../components/Layout/Header';
 import Sidebar from '../../components/Layout/Sidebar';
 import SmartUpload from '../../components/Dashboard/SmartUpload';
 import BenimIslerim from '../../components/Dashboard/BenimIslerim';
+import EvrakTalepErisimleri from '../../components/Dashboard/EvrakTalepErisimleri';
 import {
   renk, yazi, aralik,
   Panel, SayiKutusu, VeriTablosu, DurumRozeti
@@ -259,6 +260,7 @@ const Dashboard = () => {
           "Ekran görüntüsünden belge oluştur kısmını da sol taraftaki akıllı excel yüklemenin içine
           alabiliriz zaten bir tek ben kullanıyorum" → o modül /import sayfasına taşındı. */}
       <BenimIslerim yenileme={kisiselYenileme} />
+      <EvrakTalepErisimleri yenileme={kisiselYenileme} />
 
       {/* Kritik durumlar — gradyanlı kart yerine kırmızı kenarlı panel */}
       {criticalAlerts.length > 0 && (
@@ -373,12 +375,12 @@ const Dashboard = () => {
 
         <Grid item xs={12} lg={8}>
           <Panel
-            baslik="Belge Takip — Son İşlemler"
+            baslik="Talep Takip — Son İşlemler"
             ikon={<HistoryIcon sx={{ fontSize: 14 }} />}
             bosluksuz
             sagUnsur={
               <IconButton size="small" onClick={() => navigate('/dosya-takip/liste')}
-                aria-label="Belge Takip listesini aç" sx={{ p: 0.15, color: renk.sessiz }}>
+                aria-label="Talep Takip listesini aç" sx={{ p: 0.15, color: renk.sessiz }}>
                 <ViewListIcon sx={{ fontSize: 16 }} />
               </IconButton>
             }
@@ -398,7 +400,7 @@ const Dashboard = () => {
                 satirlar={recentActivities}
                 anahtarAl={(s) => s._id}
                 onSatirTik={(satir) => navigate(`/dosya-takip/${satir._id}`)}
-                bosMetin="Belge Takip'te henüz işlem yok"
+                bosMetin="Talep Takip'te henüz işlem yok"
               />
             </Box>
           </Panel>

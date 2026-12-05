@@ -74,6 +74,8 @@ import IslemEvrakList from '../pages/IslemEvrak/IslemEvrakList';
 import IslemEvrakDetail from '../pages/IslemEvrak/IslemEvrakDetail';
 import IslemEvrakPublicUpload from '../pages/IslemEvrak/IslemEvrakPublicUpload';
 import IslemTuruYonetimi from '../pages/IslemEvrak/IslemTuruYonetimi';
+import EvrakTalepSistemi from '../pages/EvrakTalep/EvrakTalepSistemi';
+import EvrakTalepPublic from '../pages/EvrakTalep/EvrakTalepPublic';
 import PublicUpload from '../pages/TesvikMakine/PublicUpload';
 import KdvMuafiyetIndir from '../pages/TesvikMakine/KdvMuafiyetIndir';
 import BelgeTakipPublicUpload from '../pages/DosyaTakip/BelgeTakipPublicUpload';
@@ -92,6 +94,7 @@ const AppRouter = () => {
       <Route path="/upload/tesvik/:token" element={<PublicUpload />} />
       {/* 🌐 İşlem Evrak Public Yükleme (token tabanlı, AUTH YOK) */}
       <Route path="/evrak/:token" element={<IslemEvrakPublicUpload />} />
+      <Route path="/evrak-talep/:token" element={<EvrakTalepPublic />} />
       {/* 🌐 KDV Muafiyet Yazısı Public İndirme (token tabanlı, AUTH YOK) */}
       <Route path="/kdv-muafiyet/:token" element={<KdvMuafiyetIndir />} />
       {/* 🌐 Belge Takip → firma yükleme bağlantısı (token tabanlı, AUTH YOK) */}
@@ -120,6 +123,7 @@ const AppRouter = () => {
       <Route path="/tesvikler/ara-kontrol" element={<Navigate to="/tesvikler" replace />} />
 
       {/* 🧩 İşlem ve Evrak Yönetimi */}
+      <Route path="/evrak-talep-sistemi" element={<ProtectedRoute><EvrakTalepSistemi /></ProtectedRoute>} />
       <Route path="/islem-evrak" element={
         <ProtectedRoute>
           <IslemEvrakList />

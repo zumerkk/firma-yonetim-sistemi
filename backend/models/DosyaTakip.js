@@ -337,6 +337,15 @@ const dosyaTakipSchema = new mongoose.Schema({
     olusturmaTarihi: { type: Date },
     sonKullanma: { type: Date } // boşsa süresiz (UPLOAD_TOKEN_DAYS)
   },
+  evrakTalepSayac: { type: Number, default: 0 },
+  evrakTalepBaglantisi: {
+    token: { type: String, select: false },
+    aktif: { type: Boolean, default: false },
+    olusturmaTarihi: Date,
+    ilkTarih: Date, sonTarih: Date,
+    sayac: { type: Number, default: 0 },
+    sonIp: { type: String, maxlength: 100 }
+  },
 
   // --- DURUM YÖNETİMİ (State Machine) ---
   anaAsama: {
@@ -569,6 +578,7 @@ dosyaTakipSchema.index({ 'muraacatSonrasi.takibiYapanPersonel': 1 });
 dosyaTakipSchema.index({ 'muraacatSonrasi.ekTakipEdenler': 1 });
 // Firmanın açtığı yükleme sayfası talebi bu alanla bulur (herkese açık uç koleksiyon taramasın)
 dosyaTakipSchema.index({ 'firmaYukleme.token': 1 }, { sparse: true });
+dosyaTakipSchema.index({ 'evrakTalepBaglantisi.token': 1 }, { sparse: true, unique: true });
 dosyaTakipSchema.index({ firmaUnvan: 'text', takipId: 'text', ytbNo: 'text' });
 
 /**

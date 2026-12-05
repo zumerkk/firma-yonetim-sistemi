@@ -330,6 +330,7 @@ app.use('/api/ingest', ingestRoutes); // 🧠 Akıllı veri yükleme (preview/co
 app.use('/api/screenshot-import', screenshotImportRoutes); // 📸 Ekran görüntüsünden teşvik oluşturma
 app.use('/api/tesvik-makine', tesvikMakineRoutes); // 🛠️ Teşvik Makine Teçhizat Yönetimi (admin/consultant)
 app.use('/api/islem-evrak', islemEvrakRoutes); // 🧩 İşlem ve Evrak Yönetimi
+app.use('/api/evrak-talep', require('./routes/evrakTalep'));
 app.use('/api/tesvik-evrak', tesvikEvrakUploadRoutes); // 🌐 Teşvik Evrak Public Upload (token tabanlı)
 app.use('/api/belge-takip-yukleme', belgeTakipYuklemeRoutes); // 🌐 Belge Takip → firma yükleme bağlantısı (token tabanlı, AUTH YOK)
 app.use('/api/musteri-belge', musteriPortalRoutes); // 🔗 Müşteri belge linki: belge künyesi + yerli/ithal liste + fatura kalemi (token)

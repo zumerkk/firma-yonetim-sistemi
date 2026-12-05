@@ -83,6 +83,20 @@ const islemTalebiSchema = new mongoose.Schema({
   // Talep yine İşlem & Evrak talebidir (aynı ekran, aynı mail, aynı yükleme linki); yalnız hangi Belge Takip
   // talebinden açıldığı tutulur ki Belge Takip'in Firma Maili sekmesinde listelensin.
   dosyaTakip: { type: mongoose.Schema.Types.ObjectId, ref: 'DosyaTakip', default: null, index: true },
+  evrakTalepSistemi: { type: Boolean, default: false, index: true },
+  evrakTalepNo: { type: Number, min: 1 },
+  evrakTalepTarihi: { type: Date },
+  evrakTalepMetni: { type: String, default: '', maxlength: 60000 },
+  evrakTalepYayinda: { type: Boolean, default: false },
+  evrakTalepYayinSurumu: { type: Number, default: 0 },
+  evrakTalepGorulenSurum: { type: Number, default: 0 },
+  evrakTalepBaglantiOzeti: { type: String, select: false },
+  evrakTalepErisim: {
+    ilkTarih: Date, sonTarih: Date,
+    sayac: { type: Number, default: 0 },
+    sonIp: { type: String, maxlength: 100 },
+    kullaniciAraci: { type: String, maxlength: 300 }
+  },
 
   istenenEvraklar: { type: [talepEvrakSchema], default: [] },
   yuklenenEvraklar: { type: [yuklenenEvrakSchema], default: [] },
@@ -160,6 +174,7 @@ const islemTalebiSchema = new mongoose.Schema({
       filePath: { type: String, trim: true, default: '' },
       mimeType: { type: String, trim: true, default: '' },
       fileSize: { type: Number, default: 0 },
+      aciklama: { type: String, trim: true, default: '', maxlength: 500 },
       tarih: { type: Date, default: Date.now }
     }, { _id: true })],
     default: []
@@ -184,8 +199,24 @@ const islemTalebiSchema = new mongoose.Schema({
 
 islemTalebiSchema.index({ firma: 1, createdAt: -1 });
 islemTalebiSchema.index({ durum: 1, createdAt: -1 });
+islemTalebiSchema.index({ dosyaTakip: 1, evrakTalepNo: 1 }, {
+  unique: true, partialFilterExpression: { evrakTalepSistemi: true, evrakTalepNo: { $type: 'number' } }
+});
 
 islemTalebiSchema.statics.DURUMLAR = DURUMLAR;
+
+// Yükleme depoda beklerken bağlantı kapatılmış veya taslağa dönmüş olabilir.
+// Yeni portalın public yazımları, token çözülürken görülen yetkiyi kayıtta da korur.
+islemTalebiSchema.pre('save', async function () {
+  const token = this.$locals.evrakTalepPublicToken;
+  if (!this.evrakTalepSistemi || !token || this.isNew) return;
+  const yetki = await require('../services/islemEvrak/islemEvrakService').resolveByToken(token);
+  if (!yetki?.talep || String(yetki.talep._id) !== String(this._id)) {
+    throw Object.assign(new Error('Bağlantı artık geçerli değil. Sayfayı yenileyin.'), { status: 409 });
+  }
+  this.$where = { ...(this.$where || {}), uploadToken: token,
+    evrakTalepBaglantiOzeti: this.evrakTalepBaglantiOzeti, evrakTalepYayinda: true, aktif: true };
+});
 
 // Silinen/yeniden istenen evrak ve değiştirilen açıklamalar da ortak Dashboard'da güncel kalır.
 islemTalebiSchema.pre('save', function () {

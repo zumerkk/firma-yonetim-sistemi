@@ -54,6 +54,15 @@ const values = (sheet, key) => {
   const column = headers.indexOf(key);
   return sheet.getRows(2, sheet.rowCount - 1).map((row) => row.getCell(column).value);
 };
+const dateCells = (sheet, key) => {
+  const column = sheet.getRow(1).values.indexOf(key);
+  return sheet.getRows(2, sheet.rowCount - 1).map((row) => row.getCell(column));
+};
+const datesAreExcelDates = (sheet, dateHeader, expectedDates) => {
+  const cells = dateCells(sheet, dateHeader);
+  expect(cells.map(({ value }) => value?.toISOString())).toEqual(expectedDates.map((d) => `${d}T00:00:00.000Z`));
+  expect(cells.every((cell) => cell.type === ExcelJS.ValueType.Date && cell.numFmt === 'dd.mm.yyyy')).toBe(true);
+};
 let mongo;
 let okuyucu;
 let oku;
@@ -114,25 +123,38 @@ test.each(['Tesvik', 'YeniTesvik'])('%s: yerli orijinal 6 ve 8 sırası, tüm ka
   expect(values(ws, 'Yevmiye No')).toEqual(['00027', '00027', '00027']);
   expect(values(ws, 'Tutar TL')).toEqual([1250.75, 1250.75, 1250.75]);
   expect(values(ws, 'Finansal Kiralama')).toEqual(['Evet', 'Hayır', 'Hayır']);
+  datesAreExcelDates(ws, 'Fatura Tarihi', ['2026-11-01', '2026-11-01', '2026-11-01']);
+  datesAreExcelDates(ws, 'Yevmiye Tarihi', ['2026-11-02', '2026-11-02', '2026-11-02']);
   expect(wb.getWorksheet('Evraklar').rowCount).toBe(10);
 });
 
-test.each(['Tesvik', 'YeniTesvik'])('%s: ithal 2 ve 3 sırası, çoklu evraklar beyanname/fatura/yevmiye sırasıyla tek PDF olur', async (model) => {
+test.each(['Tesvik', 'YeniTesvik'])('%s: ithal PDF her beyanname numarasıyla adlandırılır, aynı numaranın çoklu kalemleri sıralı birleşir', async (model) => {
   await proc(model, 2, 'import', [
     kalem('B-2-1', [ek('yevmiye_pdf', await pdf(301)), ek('beyanname_pdf', await pdf(101)), ek('yurtdisi_fatura_pdf', await pdf(201)), ek('beyanname_pdf', await pdf(102))]),
-    kalem('B-2-2', [ek('yurtdisi_fatura_pdf', await pdf(202)), ek('beyanname_pdf', await pdf(103)), ek('yevmiye_pdf', await pdf(302))])
+    kalem('B-2-2', [ek('yurtdisi_fatura_pdf', await pdf(202)), ek('beyanname_pdf', await pdf(103)), ek('yevmiye_pdf', await pdf(302))]),
+    kalem('B-2-1', [ek('yevmiye_pdf', await pdf(303)), ek('beyanname_pdf', await pdf(104)), ek('yurtdisi_fatura_pdf', await pdf(203))])
   ]);
   await proc(model, 3, 'import', [kalem('B-3', [ek('yevmiye_pdf', await pdf(311)), ek('yurtdisi_fatura_pdf', await pdf(211)), ek('beyanname_pdf', await pdf(111))])]);
   const zip = new AdmZip((await indir('import', model).expect(200)).body);
   const names = zip.getEntries().map(({ entryName }) => entryName);
-  expect(names).toEqual(['000202576169/', '000202576169/Birlesik-Evraklar.pdf', '000302576169/', '000302576169/Birlesik-Evraklar.pdf', 'Gerceklesen-Liste.xlsx']);
-  const merged = await PDFDocument.load(zip.readFile('000202576169/Birlesik-Evraklar.pdf'));
-  expect(merged.getPages().map((p) => p.getWidth())).toEqual([101, 102, 103, 201, 202, 301, 302]);
-  const third = await PDFDocument.load(zip.readFile('000302576169/Birlesik-Evraklar.pdf'));
+  expect(names).toEqual(['000202576169/', '000202576169/B-2-1.pdf', '000202576169/B-2-2.pdf', '000302576169/', '000302576169/B-3.pdf', 'Gerceklesen-Liste.xlsx']);
+  const merged = await PDFDocument.load(zip.readFile('000202576169/B-2-1.pdf'));
+  expect(merged.getPages().map((p) => p.getWidth())).toEqual([101, 102, 104, 201, 203, 301, 303]);
+  const second = await PDFDocument.load(zip.readFile('000202576169/B-2-2.pdf'));
+  expect(second.getPages().map((p) => p.getWidth())).toEqual([103, 202, 302]);
+  const third = await PDFDocument.load(zip.readFile('000302576169/B-3.pdf'));
   expect(third.getPages().map((p) => p.getWidth())).toEqual([111, 211, 311]);
   const wb = await workbook(zip);
-  expect(values(wb.getWorksheet('Gerçekleşen Liste'), 'Sıra No')).toEqual([2, 2, 3]);
-  expect(values(wb.getWorksheet('Evraklar'), 'İlk Sayfa')).toEqual([1, 2, 3, 4, 5, 6, 7, 1, 2, 3]);
+  const ws = wb.getWorksheet('Gerçekleşen Liste');
+  expect(values(ws, 'Sıra No')).toEqual([2, 2, 2, 3]);
+  datesAreExcelDates(ws, 'Beyanname Tarihi', Array(4).fill('2026-11-01'));
+  datesAreExcelDates(ws, 'Yevmiye Tarihi', Array(4).fill('2026-11-02'));
+  const manifest = wb.getWorksheet('Evraklar');
+  expect(values(manifest, 'İlk Sayfa')).toEqual([1, 2, 1, 3, 4, 2, 5, 6, 3, 7, 1, 2, 3]);
+  expect(values(manifest, 'Son Sayfa')).toEqual(values(manifest, 'İlk Sayfa'));
+  const yollar = values(manifest, 'Arşivdeki Dosya');
+  const numaralar = values(manifest, 'Fatura / Beyanname No');
+  expect(yollar.every((yol, index) => yol.endsWith(`/${numaralar[index]}.pdf`))).toBe(true);
 });
 
 test.each([['diger', '03', ['montaj', 'etutProje']], ['bina', '04', ['anaBina', 'idareBinalari']], ['arazi', '05', ['arazi', 'faizKarPayi']]])('%s giriş sırasına göre sıralanır, fatura tarihi veya gider türü sıra adını değiştirmez', async (liste, code, altKategoriler) => {
@@ -149,7 +171,43 @@ test.each([['diger', '03', ['montaj', 'etutProje']], ['bina', '04', ['anaBina', 
   const ws = (await workbook(zip)).getWorksheet('Gerçekleşen Liste');
   expect(values(ws, 'Klasör')).toEqual([`0001${code}576169`, `0002${code}576169`]);
   expect(values(ws, 'Fatura Sayısı')).toEqual(['G-1', 'G-2']);
+  datesAreExcelDates(ws, 'Fatura Tarihi', ['2026-11-01', '2025-01-01']);
+  datesAreExcelDates(ws, 'Yevmiye Tarihi', ['2026-11-02', '2026-11-02']);
   expect(zip.getEntries().filter((e) => !e.isDirectory)).toHaveLength(7);
+});
+
+test('ithal beyanname numaraları dosya adında güvenlidir; aynı adlar ve boş numaralar evrak kaybettirmez', async () => {
+  const numaralar = ['A/B', 'A:B', 'CON', 'name', 'NAME', '', ''];
+  await proc('Tesvik', 2, 'import', await Promise.all(numaralar.map(async (no, i) => kalem(no, [ek('beyanname_pdf', await pdf(101 + i))]))));
+  const zip = new AdmZip((await indir('import').expect(200)).body);
+  const names = zip.getEntries().filter((e) => !e.isDirectory && e.entryName.endsWith('.pdf')).map((e) => e.entryName);
+  expect(names).toEqual([
+    '000202576169/_CON.pdf', '000202576169/A_B.pdf', '000202576169/A_B_2.pdf',
+    '000202576169/Beyanname-006.pdf', '000202576169/Beyanname-007.pdf', '000202576169/name.pdf', '000202576169/NAME_2.pdf'
+  ].sort());
+  expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(7);
+  const widths = [];
+  for (const name of names) widths.push(...(await PDFDocument.load(zip.readFile(name))).getPages().map((p) => p.getWidth()));
+  expect(widths.sort((a, b) => a - b)).toEqual([101, 102, 103, 104, 105, 106, 107]);
+  const manifest = (await workbook(zip)).getWorksheet('Evraklar');
+  expect(values(manifest, 'Arşivdeki Dosya').every((p) => names.includes(p))).toBe(true);
+});
+
+test('Excel tarihleri saat diliminden kaymaz; boş tarihler boş kalır', async () => {
+  await proc('Tesvik', 6, 'local', [
+    { ...kalem('TARIH'), tarih: '2024-02-29T00:30:00+03:00', yevmiyeTarihi: '2026-01-01T23:30:00-05:00' },
+    { ...kalem('BOS'), tarih: null, yevmiyeTarihi: null }
+  ]);
+  const zip = new AdmZip((await indir().expect(200)).body);
+  const ws = (await workbook(zip)).getWorksheet('Gerçekleşen Liste');
+  const tarihHucreleri = dateCells(ws, 'Fatura Tarihi');
+  const yevmiyeHucreleri = dateCells(ws, 'Yevmiye Tarihi');
+  expect(tarihHucreleri[0].value.toISOString()).toBe('2024-02-29T00:00:00.000Z');
+  expect(yevmiyeHucreleri[0].value.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+  expect(tarihHucreleri[0].numFmt).toBe('dd.mm.yyyy');
+  expect(yevmiyeHucreleri[0].numFmt).toBe('dd.mm.yyyy');
+  expect(tarihHucreleri[1].value).toBeNull();
+  expect(yevmiyeHucreleri[1].value).toBeNull();
 });
 
 test('personel oturumu gerekir; müşteri bağlantısında toplu indirme rotası yoktur ve kapsam doğrulanır', async () => {

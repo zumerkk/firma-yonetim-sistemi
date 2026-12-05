@@ -405,7 +405,8 @@ async function deleteFile(doc) {
     try {
       const abs = path.isAbsolute(doc.filePath) ? doc.filePath : absOf(doc.filePath);
       const base = path.resolve(BASE_DIR);
-      if (abs && path.resolve(abs).startsWith(base) && (await fs.pathExists(abs))) {
+      if (abs && kokIcindemi(base, abs) && (await fs.pathExists(abs))
+        && kokIcindemi(await fs.realpath(base), await fs.realpath(abs))) {
         await fs.remove(abs);
       }
     } catch (err) {
@@ -417,8 +418,18 @@ async function deleteFile(doc) {
 // ════════════════════════════════════════════════════════════════
 // 📥 Dosya indir/serve — Cloudinary ise redirect, local ise sendFile
 // ════════════════════════════════════════════════════════════════
+function kokIcindemi(base, dosya) {
+  const goreli = path.relative(path.resolve(base), path.resolve(dosya));
+  return !!goreli && goreli !== '..' && !goreli.startsWith(`..${path.sep}`) && !path.isAbsolute(goreli);
+}
+
 function isCloudinaryUrl(url) {
-  return url && (url.includes('res.cloudinary.com') || url.includes('cloudinary.com'));
+  try {
+    const adres = new URL(url);
+    return ['https:', 'http:'].includes(adres.protocol) && adres.hostname === 'res.cloudinary.com'
+      && !adres.port && !adres.username && !adres.password
+      && /^\/[^/]+\/(image|raw|video)\/(upload|private|authenticated)\/.+/.test(adres.pathname);
+  } catch { return false; }
 }
 
 async function serveFile(doc, res, { buluttanIndir = bulutDosyasiniIndir } = {}) {
@@ -451,7 +462,7 @@ async function serveFile(doc, res, { buluttanIndir = bulutDosyasiniIndir } = {})
     : '';
   const base = path.resolve(BASE_DIR);
 
-  if (!abs || !path.resolve(abs).startsWith(base)) {
+  if (!abs || !kokIcindemi(base, abs)) {
     return res.status(403).json({ success: false, message: 'Yetkisiz dosya erişimi.' });
   }
   if (!(await fs.pathExists(abs))) {
@@ -460,7 +471,11 @@ async function serveFile(doc, res, { buluttanIndir = bulutDosyasiniIndir } = {})
       message: 'Dosya sunucuda bulunamadı. Sunucu yeniden başlatıldığında eski dosyalar silinmiş olabilir.'
     });
   }
-  return res.download(abs, gorunenAd);
+  const gercekYol = await fs.realpath(abs);
+  if (!kokIcindemi(await fs.realpath(base), gercekYol)) {
+    return res.status(403).json({ success: false, message: 'Yetkisiz dosya erişimi.' });
+  }
+  return res.download(gercekYol, gorunenAd);
 }
 
 uyarUcucuDepolama();
@@ -495,6 +510,7 @@ function cloudinaryUrlCoz(url) {
 
 /** Cloudinary adresindeki dosyayı indirir → { buffer, contentType } | null (sebep loglanır). */
 async function bulutDosyasiniIndir(url, mimeType = '') {
+  if (!isCloudinaryUrl(url)) return null;
   const kimlik = cloudinaryUrlCoz(url);
   ensureCloudinaryInit();
   // Parçalı (10 MiB üstü) dosya: adres manifesti gösteriyor, parçalar birleştirilir
@@ -513,7 +529,8 @@ async function bulutDosyasiniIndir(url, mimeType = '') {
   const sebepler = [];
   for (const aday of adaylar) {
     try {
-      const r = await fetch(aday);
+      const r = await cloudinaryYanitiniAl(aday);
+      if (!r) { sebepler.push('gecersiz-yonlendirme'); continue; }
       if (r.ok) {
         return {
           buffer: Buffer.from(await r.arrayBuffer()),
@@ -526,6 +543,22 @@ async function bulutDosyasiniIndir(url, mimeType = '') {
     }
   }
   console.error('🚨 [storageService] bulut dosyası alınamadı:', sebepler.join(' | ') || 'aday-yok');
+  return null;
+}
+
+async function cloudinaryYanitiniAl(adres) {
+  let sonraki = String(adres);
+  for (let i = 0; i < 5; i += 1) {
+    const url = new URL(sonraki);
+    if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username || url.password
+      || !['res.cloudinary.com', 'api.cloudinary.com'].includes(url.hostname)) return null;
+    const yanit = await fetch(url.href, { redirect: 'manual', signal: AbortSignal.timeout(25000) });
+    if (![301, 302, 303, 307, 308].includes(yanit.status)) return yanit;
+    const konum = yanit.headers.get('location');
+    if (!konum) return null;
+    sonraki = new URL(konum, url).href;
+    await yanit.body?.cancel();
+  }
   return null;
 }
 

@@ -19,7 +19,22 @@ jest.mock('../../contexts/DosyaTakipContext', () => ({ useDosyaTakip: () => mock
 jest.mock('../../components/Layout/LayoutWrapper', () => ({ children }) => children);
 jest.mock('../../components/Cari/TalepCariPaneli', () => () => null);
 jest.mock('../../components/IslemEvrak/BelgeTakipEvrakTalepleri', () => () => null);
+jest.mock('../../components/EvrakTalep/DosyaTakipEvrakTalepPanel', () => ({ dosyaTakipId }) => <div>Evrak Talep paneli {dosyaTakipId}</div>);
 jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
+
+test('Evrak Talep ayrı sekmeden açılır; Firma Maili ve Ödemeler eski adreslerinde kalır', async () => {
+  api.get.mockResolvedValue({ data: { success: true, data: [] } });
+  const { unmount } = render(<MemoryRouter initialEntries={['/dosya-takip/talep1?sekme=evrak-talep']}>
+    <Routes><Route path="/dosya-takip/:id" element={<DosyaTakipDetail />} /></Routes>
+  </MemoryRouter>);
+  const sekmeler = screen.getAllByRole('tab').map((sekme) => sekme.textContent);
+  expect(sekmeler.indexOf('Evrak Talep')).toBe(sekmeler.indexOf('Firma Maili') - 1);
+  expect(screen.getByRole('tab', { name: 'Evrak Talep' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Evrak Talep paneli talep1')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Ödemeler' }));
+  expect(screen.getByRole('tab', { name: 'Ödemeler' })).toHaveAttribute('aria-selected', 'true');
+  unmount();
+});
 
 test('Belge Takip dosya Aç işlemi yerel dosyayı da yetkili API ile önizler', async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -73,7 +88,7 @@ test.each([
   expect(screen.getByRole('tab', { name: 'Ödemeler' })).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(screen.getByRole('button', { name: state.geriDon ? 'Cari Takip ekranına dön' : 'Talep listesine dön' }));
   expect(await screen.findByTestId('donus-konumu')).toHaveTextContent(beklenen);
-  if (state.geriDon) expect(screen.getByTestId('donus-konumu')).toHaveTextContent('"filtre":"FİRMA"');
+  expect(screen.getByTestId('donus-konumu')).toHaveTextContent(state.geriDon ? '"filtre":"FİRMA"' : beklenen);
 });
 
 test('firma maili başka talebe taşınmaz ve geç gelen taslak yeni talebi açmaz', async () => {

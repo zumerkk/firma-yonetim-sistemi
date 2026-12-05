@@ -175,7 +175,7 @@ exports.turOrnekDosyaIndir = wrap(async (req, res) => {
 
 exports.talepListe = wrap(async (req, res) => {
   const { q, durum, islemTuru, firma, dosyaTakip, sayfa = 1, limit = 50 } = req.query;
-  const filtre = { aktif: true };
+  const filtre = { aktif: true, evrakTalepSistemi: { $ne: true } };
   if (durum) filtre.durum = durum;
   if (islemTuru) filtre.islemTuru = islemTuru;
   if (firma) filtre.firma = firma;
@@ -247,10 +247,12 @@ const tekrarIstemeAlanlari = (e) => (e?.tekrarIstemeTarihi
 // İstenen evrak listesi + notlar + varyant güncelleme (serbest düzenleme)
 exports.talepGuncelle = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi && (req.body?.istenenEvraklar !== undefined || req.body?.mailGovdesi !== undefined)) talep.evrakTalepYayinda = false;
   const { istenenEvraklar, notlar, mailAlicilar, mailCc, varyantKod, varyantAd,
     mailKonusu, mailGovdesi, talepMetni } = req.body || {};
 
   if (Array.isArray(istenenEvraklar)) {
+    if (talep.evrakTalepSistemi) await require('../services/islemEvrak/evrakTalepService').ornekleriDogrula(istenenEvraklar, talep.istenenEvraklar || []);
     // Yeni eklenen satırlara "kim istedi" damgası vur
     const mevcutEvraklar = new Map(talep.istenenEvraklar.map(e => [String(e._id), e]));
     talep.istenenEvraklar = istenenEvraklar.map((e) => ({
@@ -292,6 +294,7 @@ exports.talepGuncelle = wrap(async (req, res) => {
 // Varyant değişince şablonu yeniden uygula (evrak listesi + mail metni tazelensin)
 exports.talepVaryantUygula = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi) talep.evrakTalepYayinda = false;
   const { varyantKod } = req.body || {};
   const tur = await IslemTuru.findById(talep.islemTuru);
   if (!tur) { const e = new Error('İşlem türü bulunamadı.'); e.code = 'TUR_NOT_FOUND'; throw e; }
@@ -368,6 +371,7 @@ exports.talepMailOnizle = wrap(async (req, res) => {
 
 exports.talepMailGonder = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi) throw Object.assign(new Error('Bu talep Evrak Talep Sistemi üzerinden yayımlanır.'), { status: 400 });
   const { to, cc, subject, body, istekId } = req.body || {};
   // Bu maile özel dosya eklenince istek çok parçalı gelir; dizi alanı metin (JSON) olarak taşınır
   const diziOku = (deger) => {
@@ -444,7 +448,8 @@ exports.talepOrnekDosyaYukle = wrap(async (req, res) => {
       'istenenEvraklar._id': guncelEvrak._id,
       __v: guncelTalep.__v ?? { $exists: false }
     }, {
-      $set: { 'istenenEvraklar.$.ornekDosyalar': ornekler, 'istenenEvraklar.$.ornekDosya': ornekler[0] },
+      $set: { 'istenenEvraklar.$.ornekDosyalar': ornekler, 'istenenEvraklar.$.ornekDosya': ornekler[0],
+        ...(guncelTalep.evrakTalepSistemi && { evrakTalepYayinda: false }) },
       $max: { 'sonDegisiklikler.not': degisimTarihi },
       $inc: { __v: 1 }
     }, { new: true });
@@ -530,6 +535,7 @@ exports.talepFirmaEkiSil = wrap(async (req, res) => {
 // Maile özel eki linkten kaldırır. Gönderilmiş mail değişmez; depodaki kopya iz olarak kalır.
 exports.talepMailEkiSil = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi) talep.evrakTalepYayinda = false;
   const ek = talep.mailEkleri.id(req.params.ekId);
   if (!ek) { const e = new Error('Ek bulunamadı.'); e.code = 'TALEP_NOT_FOUND'; throw e; }
   ek.deleteOne();
@@ -579,6 +585,7 @@ exports.talepTekrarIstemeGeriAl = wrap(async (req, res) => {
 
 exports.talepLinkUret = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi) throw Object.assign(new Error('Evrak Talep sekmesindeki ortak müşteri bağlantısını kullanın.'), { status: 400 });
   const uploadLink = await svc.ensureUploadLink(talep, { days: Number(req.body?.gun) || undefined });
   res.json({ success: true, data: { uploadLink, token: talep.uploadToken } });
 });
@@ -596,7 +603,7 @@ exports.publicBilgi = async (req, res) => {
     const { talep } = sonuc;
     // Eski kayıttaki mailGovdesi gönderimden sonra değişmiş bir taslak olabilir.
     // Yalnız SMTP tarafından kabul edilen gönderimin ayrı kopyası paylaşılır.
-    const gonderilenMail = talep.sonGonderilenMail?.tarih ? talep.sonGonderilenMail : null;
+    const gonderilenMail = !talep.evrakTalepSistemi && talep.sonGonderilenMail?.tarih ? talep.sonGonderilenMail : null;
     // Alıcılar, personel notları ve SMTP kayıtları public cevaba dahil edilmez.
     res.json({
       success: true,
@@ -604,13 +611,17 @@ exports.publicBilgi = async (req, res) => {
         firmaAdi: talep.firmaAdi,
         islemAdi: talep.islemTuruAdi,
         varyantAd: talep.varyantAd || '',
+        ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
+          talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
+          ekler: (talep.mailEkleri || []).map((e) => ({ id: e._id, _id: e._id, dosyaAdi: e.dosyaAdi,
+            aciklama: e.aciklama || '', mimeType: e.mimeType, fileSize: e.fileSize })) }),
         gonderilenMail: gonderilenMail ? {
           konu: gonderilenMail.konu || '',
           govde: htmlMi(gonderilenMail.govde) ? htmlTemizle(gonderilenMail.govde) : (gonderilenMail.govde || ''),
           tarih: gonderilenMail.tarih
         } : null,
         // Bütün gönderilmiş mailler (en yeni önce) ve her birinin linke konmuş ekleri — müşteri (23.10.2026)
-        gonderilenMailler: svc.firmaIcinGonderilenMailler(talep),
+        gonderilenMailler: talep.evrakTalepSistemi ? [] : svc.firmaIcinGonderilenMailler(talep),
         // Maile yazılmayan evrak firmaya da gösterilmez: aksi halde firma, mailde
         // hiç bahsedilmeyen bir belgeyi portalde görüp kafası karışıyordu.
         istenenEvraklar: (talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e) => ({
@@ -672,11 +683,15 @@ exports.publicOrnekIndir = async (req, res) => {
 };
 
 exports.publicYukle = async (req, res) => {
+  const yeniKayitlar = [];
+  let yeniPortal = false;
+  let kaydedildi = false;
   try {
     const sonuc = await svc.resolveByToken(req.params.token);
     if (!sonuc) return res.status(404).json({ success: false, message: 'Bağlantı bulunamadı veya geçersiz.' });
     if (sonuc.expired) return res.status(410).json({ success: false, message: 'Bağlantının süresi dolmuş.' });
     const { talep } = sonuc;
+    yeniPortal = talep.evrakTalepSistemi === true;
 
     const files = req.uploadedFiles || (req.file ? [req.file] : []);
     if (!files.length) return res.status(400).json({ success: false, message: 'Lütfen en az bir dosya seçin.' });
@@ -693,6 +708,7 @@ exports.publicYukle = async (req, res) => {
     }
     for (const file of files) {
       const kayit = await svc.dosyaKaydet(talep, file, 'Gelen');
+      yeniKayitlar.push(kayit);
       talep.yuklenenEvraklar.push({
         istenenEvrakId: hedefEvrak ? hedefEvrak._id : undefined,
         istenenEvrakAdi: hedefEvrak ? hedefEvrak.ad : '',
@@ -702,6 +718,7 @@ exports.publicYukle = async (req, res) => {
     }
     talep.durumTazele();
     await talep.save();
+    kaydedildi = true;
 
     // 🔔 Sorumluya bilgilendirme — mail + sistem bildirimi (best-effort: firma bundan etkilenmez)
     //
@@ -744,6 +761,10 @@ exports.publicYukle = async (req, res) => {
       count: files.length
     });
   } catch (err) {
+    if (yeniPortal && !kaydedildi) await Promise.allSettled(yeniKayitlar.map((d) => storageService.deleteFile(d)));
+    if (yeniPortal && (err.status === 409 || err.name === 'DocumentNotFoundError')) {
+      return res.status(409).json({ success: false, message: 'Bağlantı veya talep değişti. Sayfayı yenileyin.' });
+    }
     if (err && err.code === 'UNSUPPORTED_FILE_TYPE') return res.status(415).json({ success: false, message: err.message });
     console.error('🚨 [islemEvrak] publicYukle:', err && (err.stack || err.message));
     res.status(500).json({ success: false, message: 'Dosya yüklenemedi. Lütfen tekrar deneyin.' });

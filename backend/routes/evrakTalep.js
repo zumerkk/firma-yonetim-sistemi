@@ -1,0 +1,36 @@
+const express = require('express');
+const router = express.Router();
+const { authenticate, authorize } = require('../middleware/auth');
+const { uploadMultiple } = require('../middleware/tesvikUpload');
+const ctrl = require('../controllers/evrakTalepController');
+const legacy = require('../controllers/islemEvrakController');
+const editor = authorize('admin', 'kullanici');
+router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+
+router.get('/public/:token', ctrl.publicListe);
+router.post('/public/:token/talepler/:id/ac', ctrl.publicAc);
+router.use(authenticate);
+router.get('/erisimler', ctrl.erisimler);
+router.get('/metinler', ctrl.metinListe);
+router.post('/metinler', editor, ctrl.metinKaydet);
+router.put('/metinler/:id', editor, ctrl.metinKaydet);
+router.delete('/metinler/:id', editor, ctrl.metinSil);
+router.get('/listeler', legacy.turListe);
+router.post('/listeler', editor, ctrl.listeKaydet);
+router.post('/listeler/ornek-yukle', editor, uploadMultiple('dosyalar'), ctrl.ornekYukle);
+router.get('/listeler/:id', legacy.turDetay);
+router.put('/listeler/:id', editor, ctrl.listeKaydet);
+router.delete('/listeler/:id', editor, legacy.turSil);
+router.get('/dosyalar/:id', ctrl.dosyaVerisi);
+router.post('/dosyalar/:id/talepler', editor, ctrl.talepOlustur);
+router.post('/dosyalar/:id/link', editor, ctrl.linkUret);
+router.delete('/dosyalar/:id/link', editor, ctrl.linkKapat);
+router.patch('/talepler/:id', editor, ctrl.talepGuncelle);
+router.post('/talepler/:id/yayinla', editor, ctrl.yayinla);
+router.delete('/talepler/:id', editor, ctrl.talepSil);
+router.post('/talepler/:id/ekler', editor, ctrl.talepYetkisi, uploadMultiple('dosyalar'), ctrl.ekEkle);
+router.patch('/talepler/:id/ekler/:ekId', editor, ctrl.ekGuncelle);
+router.delete('/talepler/:id/ekler/:ekId', editor, ctrl.ekSil);
+router.get('/talepler/:id/ekler/:ekId/indir', ctrl.ekIndir);
+
+module.exports = router;

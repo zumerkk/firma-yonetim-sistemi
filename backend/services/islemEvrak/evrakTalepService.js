@@ -1,0 +1,266 @@
+const crypto = require('node:crypto');
+const mongoose = require('mongoose');
+const DosyaTakip = require('../../models/DosyaTakip');
+const IslemTalebi = require('../../models/IslemTalebi');
+const IslemTuru = require('../../models/IslemTuru');
+const EvrakTalepMetni = require('../../models/EvrakTalepMetni');
+const Notification = require('../../models/Notification');
+const EvrakTalepOrnegi = require('../../models/EvrakTalepOrnegi');
+const ortak = require('./islemEvrakService');
+const tokenService = require('../tesvikMakine/uploadTokenService');
+const { htmlTemizle, htmlMetneCevir } = require('../../utils/mailHtml');
+
+const hata = (status, message) => Object.assign(new Error(message), { status });
+const idGecerli = (id) => mongoose.isObjectIdOrHexString(id);
+const yeniToken = () => crypto.randomBytes(24).toString('base64url');
+const baglantiOzeti = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const yazi = (deger, ad, sinir, bos = false) => {
+  if (typeof deger !== 'string' || deger.trim().length > sinir || (!bos && !deger.trim())) throw hata(400, `${ad} 1–${sinir} karakter olmalıdır.`);
+  return deger.trim();
+};
+const metinOku = (deger) => {
+  const temiz = htmlTemizle(yazi(deger, 'Metin', 60000));
+  if (!htmlMetneCevir(temiz)) throw hata(400, 'Talep metnini yazın.');
+  return temiz;
+};
+
+async function dosyaBul(id, tokenGoster = false) {
+  if (!idGecerli(id)) throw hata(404, 'Talep Takip kaydı bulunamadı.');
+  const query = DosyaTakip.findOne({ _id: id, aktif: { $ne: false } });
+  if (tokenGoster) query.select('+evrakTalepBaglantisi.token');
+  const dosya = await query;
+  if (!dosya) throw hata(404, 'Talep Takip kaydı bulunamadı.');
+  return dosya;
+}
+
+async function talepBul(id) {
+  if (!idGecerli(id)) throw hata(404, 'Evrak talebi bulunamadı.');
+  const talep = await IslemTalebi.findOne({ _id: id, evrakTalepSistemi: true, aktif: true });
+  if (!talep) throw hata(404, 'Evrak talebi bulunamadı.');
+  const dosya = await dosyaBul(talep.dosyaTakip);
+  if (String(dosya.firma) !== String(talep.firma)) throw hata(404, 'Evrak talebi bulunamadı.');
+  return talep;
+}
+
+function gorunum(talep) {
+  const t = talep.toObject ? talep.toObject() : talep;
+  const { uploadToken, ...data } = t;
+  return { ...data, talepNo: t.evrakTalepNo, talepTarihi: t.evrakTalepTarihi || t.createdAt,
+    yayinda: t.evrakTalepYayinda === true, metin: t.evrakTalepMetni || '',
+    erisim: t.evrakTalepErisim || {}, ekler: t.mailEkleri || [] };
+}
+
+function linkGorunumu(dosya) {
+  const b = dosya.evrakTalepBaglantisi;
+  return { aktif: b?.aktif === true, url: b?.aktif && b?.token ? tokenService.buildUploadLink(b.token, '/evrak-talep') : '' };
+}
+
+async function dosyaVerisi(id) {
+  const dosya = await dosyaBul(id, true);
+  const talepler = await IslemTalebi.find({ dosyaTakip: id, firma: dosya.firma, evrakTalepSistemi: true, aktif: true }).sort({ evrakTalepNo: 1 });
+  return { dosyaTakip: { _id: dosya._id, takipId: dosya.takipId, firmaAdi: dosya.firmaUnvan || talepler[0]?.firmaAdi || '' },
+    link: linkGorunumu(dosya), talepler: talepler.map(gorunum) };
+}
+
+async function linkUret(id, yenile = false) {
+  const dosya = await dosyaBul(id, true);
+  if (!yenile && dosya.evrakTalepBaglantisi?.aktif && dosya.evrakTalepBaglantisi?.token) return linkGorunumu(dosya);
+  const filtre = { _id: id, aktif: { $ne: false } };
+  if (!yenile) filtre.$or = [{ 'evrakTalepBaglantisi.aktif': { $ne: true } }, { 'evrakTalepBaglantisi.token': { $exists: false } }];
+  const yeni = await DosyaTakip.findOneAndUpdate(filtre, { $set: {
+    'evrakTalepBaglantisi.token': yeniToken(), 'evrakTalepBaglantisi.aktif': true,
+    'evrakTalepBaglantisi.olusturmaTarihi': new Date()
+  } }, { new: true }).select('+evrakTalepBaglantisi.token');
+  const sonuc = yeni || await dosyaBul(id, true);
+  // Yeni bağlantıda eski talep-alt tokenları kullanılamaz; açılan talep için tekrar üretilir.
+  if (yeni) await IslemTalebi.updateMany({ dosyaTakip: id, evrakTalepSistemi: true }, { $unset: { uploadToken: 1, uploadTokenExpiresAt: 1, evrakTalepBaglantiOzeti: 1 } });
+  return linkGorunumu(sonuc);
+}
+
+async function linkKapat(id) {
+  await dosyaBul(id);
+  await DosyaTakip.updateOne({ _id: id }, { $set: { 'evrakTalepBaglantisi.aktif': false } });
+  await IslemTalebi.updateMany({ dosyaTakip: id, evrakTalepSistemi: true }, { $unset: { uploadToken: 1, uploadTokenExpiresAt: 1, evrakTalepBaglantiOzeti: 1 } });
+  return { aktif: false, url: '' };
+}
+
+function ornekOzeti(ornek) {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    String(ornek.dosyaAdi || ''), String(ornek.fileUrl || ''), String(ornek.filePath || ''),
+    String(ornek.mimeType || ''), Number(ornek.fileSize) || 0
+  ])).digest('hex');
+}
+
+async function ornekleriDogrula(satirlar, mevcutSatirlar = []) {
+  const oncekiler = new Set(mevcutSatirlar.flatMap((e) => ortak.ornekDosyalari(e).map(ornekOzeti)));
+  const ornekler = satirlar.flatMap((e) => {
+    if (!e || typeof e !== 'object') throw hata(400, 'Evrak satırı geçersiz.');
+    const liste = ortak.ornekDosyalari(e);
+    if (liste.length > 10) throw hata(400, 'Bir evrak satırında en fazla 10 örnek dosya olabilir.');
+    return liste;
+  });
+  const beklenen = [...new Set(ornekler.map(ornekOzeti).filter((ozet) => !oncekiler.has(ozet)))];
+  const yuklenen = await EvrakTalepOrnegi.find({ ozet: { $in: beklenen } }).select('ozet').lean();
+  const onayli = new Set(yuklenen.map(({ ozet }) => ozet));
+  if (beklenen.some((ozet) => !onayli.has(ozet))) throw hata(400, 'Örnek dosya kaydı geçersiz. Dosyayı örnek yükleme alanından yeniden seçin.');
+}
+
+async function evraklariOku(girdi, talep, user, kaynakSatirlar = []) {
+  if (!Array.isArray(girdi) || girdi.length > 250) throw hata(400, 'En fazla 250 evrak satırı ekleyebilirsiniz.');
+  await ornekleriDogrula(girdi, [...(talep.istenenEvraklar || []), ...kaynakSatirlar]);
+  const mevcut = new Map((talep.istenenEvraklar || []).map((e) => [String(e._id), e]));
+  const idler = new Set();
+  return girdi.map((e) => {
+    if (!e || typeof e !== 'object') throw hata(400, 'Evrak satırı geçersiz.');
+    const eski = e._id ? mevcut.get(String(e._id)) : null;
+    if (e._id && (!eski || idler.has(String(e._id)))) throw hata(400, 'Evrak satırının kimliği geçersiz veya yinelenmiş.');
+    if (eski) idler.add(String(eski._id));
+    const ornekler = Array.isArray(e.ornekDosyalar) ? e.ornekDosyalar : ortak.ornekDosyalari(e);
+    return { ...(eski?.toObject?.() || {}), ...(eski ? { _id: eski._id } : {}),
+      ad: yazi(e.ad, 'Evrak adı', 200), aciklama: yazi(e.aciklama || '', 'Açıklama', 2000, true),
+      zorunlu: e.zorunlu !== false, ornekDosyalar: ornekler, ornekDosya: ornekler[0],
+      isteyenKullanici: eski?.isteyenKullanici || user?._id,
+      isteyenAdi: eski?.isteyenAdi || user?.adSoyad || '', istenmeTarihi: eski?.istenmeTarihi || new Date()
+    };
+  });
+}
+
+async function talepOlustur(dosyaId, body, user) {
+  const metin = metinOku(body.metin);
+  const dosya = await dosyaBul(dosyaId);
+  if (!idGecerli(body.islemTuruId) || !await IslemTuru.exists({ _id: body.islemTuruId, aktif: true })) throw hata(400, 'Bir evrak listesi seçin.');
+  let talep;
+  try {
+    talep = await ortak.talepOlustur({ dosyaTakipId: dosyaId, islemTuruId: body.islemTuruId, varyantKod: body.varyantKod || '', firmaId: dosya.firma, user });
+    talep.evrakTalepSistemi = true;
+    talep.evrakTalepMetni = metin;
+    if (body.istenenEvraklar !== undefined) talep.istenenEvraklar = await evraklariOku(body.istenenEvraklar, talep, user);
+    const sayac = await DosyaTakip.findOneAndUpdate({ _id: dosyaId }, { $inc: { evrakTalepSayac: 1 } }, { new: true }).select('evrakTalepSayac');
+    talep.evrakTalepNo = sayac.evrakTalepSayac;
+    talep.evrakTalepTarihi = new Date();
+    await talep.save();
+    return gorunum(talep);
+  } catch (error) {
+    if (talep) await IslemTalebi.deleteOne({ _id: talep._id });
+    throw error;
+  }
+}
+
+async function talepGuncelle(id, body, user) {
+  const talep = await talepBul(id);
+  const kaynakId = body.islemTuruId === undefined ? String(talep.islemTuru) : body.islemTuruId;
+  if (body.varyantKod !== undefined && (typeof body.varyantKod !== 'string' || body.varyantKod.length > 100)) throw hata(400, 'Liste varyantı geçersiz.');
+  const varyantKod = body.varyantKod === undefined
+    ? (String(kaynakId) === String(talep.islemTuru) ? talep.varyantKod || '' : '') : body.varyantKod;
+  const kaynakDegisti = String(kaynakId) !== String(talep.islemTuru) || varyantKod !== (talep.varyantKod || '');
+  let kaynakSatirlar = [];
+  if (kaynakDegisti) {
+    if (!idGecerli(kaynakId)) throw hata(400, 'Bir evrak listesi seçin.');
+    const kaynak = await IslemTuru.findOne({ _id: kaynakId, aktif: true });
+    if (!kaynak) throw hata(400, 'Seçilen evrak listesi bulunamadı veya artık etkin değil.');
+    if (varyantKod && !kaynak.varyantlar.some((v) => v.kod === varyantKod)) throw hata(400, 'Seçilen liste varyantı bulunamadı.');
+    const secim = kaynak.varyantCoz(varyantKod);
+    kaynakSatirlar = secim.istenenEvraklar || [];
+    talep.islemTuru = kaynak._id; talep.islemTuruAdi = kaynak.ad;
+    talep.varyantKod = secim.kod || ''; talep.varyantAd = secim.ad || '';
+  }
+  if (body.metin !== undefined) talep.evrakTalepMetni = metinOku(body.metin);
+  if (body.istenenEvraklar !== undefined) talep.istenenEvraklar = await evraklariOku(body.istenenEvraklar, talep, user, kaynakSatirlar);
+  talep.evrakTalepYayinda = false;
+  talep.sonGuncelleyen = user?._id;
+  talep.durumTazele();
+  await talep.save();
+  return gorunum(talep);
+}
+
+async function yayinla(id) {
+  const talep = await talepBul(id);
+  metinOku(talep.evrakTalepMetni);
+  if (!(talep.istenenEvraklar || []).some((e) => e.zorunlu !== false)) throw hata(400, 'En az bir istenen evrak seçin.');
+  await linkUret(talep.dosyaTakip);
+  const guncel = await IslemTalebi.findOneAndUpdate({ _id: id, aktif: true, evrakTalepSistemi: true }, {
+    $set: { evrakTalepYayinda: true }, $inc: { evrakTalepYayinSurumu: 1 }
+  }, { new: true });
+  return gorunum(guncel);
+}
+
+async function publicDosya(token) {
+  if (typeof token !== 'string' || token.length > 150) throw hata(404, 'Bağlantı bulunamadı veya geçersiz.');
+  const dosya = await DosyaTakip.findOne({ 'evrakTalepBaglantisi.token': token, 'evrakTalepBaglantisi.aktif': true, aktif: { $ne: false } }).select('+evrakTalepBaglantisi.token');
+  if (!dosya) throw hata(404, 'Bağlantı bulunamadı veya geçersiz.');
+  return dosya;
+}
+
+async function publicListe(token, { ip = '' } = {}) {
+  const dosya = await publicDosya(token);
+  const simdi = new Date();
+  const onceki = await DosyaTakip.findOneAndUpdate({ _id: dosya._id, 'evrakTalepBaglantisi.token': token, 'evrakTalepBaglantisi.aktif': true }, {
+    $set: { 'evrakTalepBaglantisi.sonTarih': simdi, 'evrakTalepBaglantisi.sonIp': String(ip).slice(0, 100) },
+    $inc: { 'evrakTalepBaglantisi.sayac': 1 }, $min: { 'evrakTalepBaglantisi.ilkTarih': simdi }
+  }, { new: false });
+  if (!onceki) throw hata(404, 'Bağlantı bulunamadı veya geçersiz.');
+  if (!onceki.evrakTalepBaglantisi?.ilkTarih && onceki.olusturanKullanici) {
+    await Notification.createNotification({ userId: onceki.olusturanKullanici, title: 'Evrak talep formu açıldı',
+      message: `${String(dosya.firmaUnvan || 'Firma').slice(0, 300)} — evrak talep bağlantısı açıldı.`, category: 'general',
+      actionButton: { text: 'Talebi aç', url: `/dosya-takip/${dosya._id}?sekme=evrak-talep`, action: 'navigate' }
+    }).catch((e) => console.error('Evrak talep bağlantı bildirimi:', e.message));
+  }
+  const talepler = await IslemTalebi.find({ dosyaTakip: dosya._id, firma: dosya.firma, evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true })
+    .select('firmaAdi evrakTalepNo evrakTalepTarihi evrakTalepYayinSurumu evrakTalepGorulenSurum durum createdAt').sort({ evrakTalepNo: 1 }).lean();
+  return { firmaAdi: dosya.firmaUnvan || talepler[0]?.firmaAdi || '', takipId: dosya.takipId,
+    talepler: talepler.map((t) => ({ _id: t._id, talepNo: t.evrakTalepNo, talepTarihi: t.evrakTalepTarihi || t.createdAt,
+      yeni: t.evrakTalepYayinSurumu > t.evrakTalepGorulenSurum, durum: t.durum })) };
+}
+
+async function publicAc(token, talepId, { ip = '', kullaniciAraci = '' } = {}) {
+  const dosya = await publicDosya(token);
+  if (!idGecerli(talepId)) throw hata(404, 'Evrak talebi bulunamadı.');
+  const filtre = { _id: talepId, dosyaTakip: dosya._id, firma: dosya.firma, evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true };
+  const talep = await IslemTalebi.findOne(filtre);
+  if (!talep) throw hata(404, 'Evrak talebi bulunamadı.');
+  const simdi = new Date();
+  const degisim = { $set: { evrakTalepGorulenSurum: talep.evrakTalepYayinSurumu,
+    'evrakTalepErisim.sonTarih': simdi, 'evrakTalepErisim.sonIp': String(ip).slice(0, 100),
+    'evrakTalepErisim.kullaniciAraci': String(kullaniciAraci).slice(0, 300) }, $inc: { 'evrakTalepErisim.sayac': 1 }, $min: { 'evrakTalepErisim.ilkTarih': simdi } };
+  const onceki = await IslemTalebi.findOneAndUpdate(filtre, degisim, { new: false });
+  if (!onceki) throw hata(404, 'Evrak talebi bulunamadı.');
+  const ilk = !onceki.evrakTalepErisim?.ilkTarih;
+  let guncel = await IslemTalebi.findById(talepId).select('+evrakTalepBaglantiOzeti');
+  // Alt bağlantı yalnız açılan talebe aittir; grup kapatılır veya yenilenirse geçersizleşir.
+  const beklenenOzet = baglantiOzeti(token);
+  if (!guncel.uploadToken || guncel.evrakTalepBaglantiOzeti !== beklenenOzet) {
+    await IslemTalebi.updateOne({ ...filtre,
+      uploadToken: guncel.uploadToken === undefined ? { $exists: false } : guncel.uploadToken,
+      evrakTalepBaglantiOzeti: guncel.evrakTalepBaglantiOzeti === undefined ? { $exists: false } : guncel.evrakTalepBaglantiOzeti
+    }, {
+      $set: { uploadToken: yeniToken(), uploadTokenExpiresAt: null, evrakTalepBaglantiOzeti: beklenenOzet }
+    });
+    guncel = await IslemTalebi.findById(talepId).select('+evrakTalepBaglantiOzeti');
+  }
+  await publicDosya(token);
+  if (!guncel?.uploadToken || guncel.evrakTalepBaglantiOzeti !== beklenenOzet) throw hata(409, 'Bağlantı değişti. Sayfayı yenileyin.');
+  if (ilk && guncel.olusturanKullanici) {
+    await Notification.createNotification({ userId: guncel.olusturanKullanici, title: 'Evrak talebi açıldı',
+      message: `${guncel.firmaAdi.slice(0, 300)} — Talep ${guncel.evrakTalepNo} açıldı.`, category: 'general',
+      actionButton: { text: 'Talebi aç', url: `/dosya-takip/${guncel.dosyaTakip}?sekme=evrak-talep`, action: 'navigate' }
+    }).catch((e) => console.error('Evrak talep giriş bildirimi:', e.message));
+  }
+  return guncel;
+}
+
+async function erisimler(limit = 10) {
+  const adet = Math.min(50, Math.max(1, Number(limit) || 10));
+  const talepler = await IslemTalebi.find({ evrakTalepSistemi: true, aktif: true, 'evrakTalepErisim.sonTarih': { $exists: true } })
+    .select('dosyaTakip firmaAdi evrakTalepNo evrakTalepErisim').sort({ 'evrakTalepErisim.sonTarih': -1 }).limit(adet).lean();
+  const roots = await DosyaTakip.find({ aktif: { $ne: false }, 'evrakTalepBaglantisi.sonTarih': { $exists: true } })
+    .select('firmaUnvan evrakTalepBaglantisi').sort({ 'evrakTalepBaglantisi.sonTarih': -1 }).limit(adet).lean();
+  const satirlar = talepler.map((t) => ({ _id: t._id, dosyaTakip: t.dosyaTakip, firmaAdi: t.firmaAdi, talepNo: t.evrakTalepNo,
+    sonAcilmaTarihi: t.evrakTalepErisim.sonTarih, ilkAcilmaTarihi: t.evrakTalepErisim.ilkTarih,
+    acilmaSayisi: t.evrakTalepErisim.sayac, ip: t.evrakTalepErisim.sonIp }));
+  satirlar.push(...roots.map((d) => ({ _id: `dosya-${d._id}`, dosyaTakip: d._id, firmaAdi: d.firmaUnvan, talepNo: null,
+    sonAcilmaTarihi: d.evrakTalepBaglantisi.sonTarih, ilkAcilmaTarihi: d.evrakTalepBaglantisi.ilkTarih,
+    acilmaSayisi: d.evrakTalepBaglantisi.sayac, ip: d.evrakTalepBaglantisi.sonIp })));
+  return satirlar.sort((a, b) => new Date(b.sonAcilmaTarihi) - new Date(a.sonAcilmaTarihi)).slice(0, adet);
+}
+
+module.exports = { hata, yazi, metinOku, talepBul, dosyaVerisi, linkUret, linkKapat, talepOlustur, talepGuncelle, yayinla, publicListe, publicAc, gorunum, erisimler, EvrakTalepMetni, ornekOzeti, ornekleriDogrula, EvrakTalepOrnegi };

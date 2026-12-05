@@ -22,8 +22,9 @@ import usePanoDosyaYapistir from '../../hooks/usePanoDosyaYapistir';
 import svc from '../../services/islemEvrakService';
 import { editoreHazirla, htmlTemizle } from '../../utils/mailHtml';
 
-const IslemEvrakPublicUpload = () => {
-  const { token } = useParams();
+const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu = false }) => {
+  const params = useParams();
+  const token = verilenToken || params.token;
   const [bilgi, setBilgi] = useState(null);
   const [loading, setLoading] = useState(true);
   const [hata, setHata] = useState('');
@@ -137,7 +138,8 @@ const IslemEvrakPublicUpload = () => {
   const nedenKaydet = async (evrakId) => {
     setYukleniyor(true); setHata(''); setSonuc('');
     try {
-      const r = await svc.publicNedenKaydet(token, { istenenEvrakId: evrakId, neden: nedenler[evrakId] || '' });
+      const neden = nedenler[evrakId] ?? bilgi?.istenenEvraklar?.find((e) => e.id === evrakId)?.yuklenememeNedeni ?? '';
+      const r = await svc.publicNedenKaydet(token, { istenenEvrakId: evrakId, neden });
       setSonuc(r.message);
       await yukle(true);
       setNedenAcik(prev => ({ ...prev, [evrakId]: false }));
@@ -179,8 +181,8 @@ const IslemEvrakPublicUpload = () => {
     : (bilgi.gonderilenMail ? [{ ...bilgi.gonderilenMail, ekler: [] }] : []);
 
   return (
-    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 720, mx: 'auto' }}>
-      <Paper sx={{ p: 3, mb: 2 }}>
+    <Box sx={{ p: gomulu ? 0 : { xs: 2, md: 4 }, maxWidth: gomulu ? 'none' : 720, mx: 'auto' }}>
+      {!gomulu && <Paper sx={{ p: 3, mb: 2 }}>
         <Typography variant="h6" sx={{ fontWeight: 700 }}>{bilgi.islemAdi}</Typography>
         <Typography variant="body2" color="text.secondary">
           {bilgi.firmaAdi}{bilgi.varyantAd ? ` · ${bilgi.varyantAd}` : ''}
@@ -188,9 +190,9 @@ const IslemEvrakPublicUpload = () => {
         <Typography variant="body2" sx={{ mt: 1.5 }}>
           Aşağıda listelenen evrakları bu sayfadan yükleyebilirsiniz.
         </Typography>
-      </Paper>
+      </Paper>}
 
-      {mailler.length > 0 && (
+      {!gomulu && mailler.length > 0 && (
         // Müşteri (23.10.2026): "linkte en güncel mail içeriği görünüyor birde ama eski/önceki gönderilen
         // mailleri de kapalı bir şekilde gösterme … bir bütün olarak" — en yenisi açık, öncekiler kapalı.
         <Paper component="section" aria-label="Gönderilen mail" sx={{ p: 3, mb: 2 }}>
@@ -227,7 +229,7 @@ const IslemEvrakPublicUpload = () => {
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{e.ad}</Typography>
                   {e.aciklama && <Typography variant="caption" color="text.secondary">{e.aciklama}</Typography>}
-                  {e.yuklenememeNedeni && !e.tekrarIstendi && <Typography variant="body2" sx={{ mt: 0.5 }}>Yüklenememe nedeni: {e.yuklenememeNedeni}</Typography>}
+                  {e.yuklenememeNedeni && !e.tekrarIstendi && <Typography variant="body2" sx={{ mt: 0.5 }}>{bilgiNotu ? 'Bilgi notu' : 'Yüklenememe nedeni'}: {e.yuklenememeNedeni}</Typography>}
                   {/* Müşteri (09.10.2026): eksik / hatalı gelen evrak aynı bağlantıdan yeniden istenir */}
                   {e.tekrarIstendi && (
                     <Typography variant="body2" sx={{ mt: 0.5, color: '#b91c1c', fontWeight: 600 }}>
@@ -236,16 +238,16 @@ const IslemEvrakPublicUpload = () => {
                   )}
                 </Box>
                 {e.tekrarIstendi && <Chip label="Tekrar yükleyin" size="small" color="error" />}
-                {e.geldiMi && <Chip label={e.yuklenememeNedeni ? 'Neden bildirildi' : 'Yüklendi'} size="small" color="success" />}
+                {e.geldiMi && <Chip label={e.yuklenememeNedeni ? (bilgiNotu ? 'Bilgi notu eklendi' : 'Neden bildirildi') : 'Yüklendi'} size="small" color="success" />}
                 <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={yukleniyor}
                   onClick={() => setSeciliEvrak(e.id)}>
                   Dosya yükle
                   <input hidden type="file" multiple aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
                 </Button>
-                <Button size="small" disabled={yukleniyor} onClick={() => {
+                {!bilgiNotu && <Button size="small" disabled={yukleniyor} onClick={() => {
                   setNedenAcik(prev => ({ ...prev, [e.id]: !prev[e.id] }));
                   setNedenler(prev => ({ ...prev, [e.id]: prev[e.id] ?? e.yuklenememeNedeni ?? '' }));
-                }}>Yükleyemiyorum</Button>
+                }}>Yükleyemiyorum</Button>}
               </Stack>
               <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 0.5 }}>
                 {/* Müşteri (29.09.2026): "Bu belge yükleme linkinde mailde gönderdiğimiz ekleri de
@@ -259,7 +261,14 @@ const IslemEvrakPublicUpload = () => {
                   </Button>
                 ))}
               </Stack>
-              {nedenAcik[e.id] && <Stack spacing={1} sx={{ mt: 1 }}>
+              {bilgiNotu && <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+                <TextField size="small" label="Bilgi notu ekle" value={nedenler[e.id] ?? e.yuklenememeNedeni ?? ''}
+                  sx={{ width: { xs: '100%', sm: '5cm' } }} inputProps={{ maxLength: 2000, 'aria-label': `${e.ad} bilgi notu` }} disabled={yukleniyor}
+                  onChange={(event) => { const value = event.target.value; setNedenler(prev => ({ ...prev, [e.id]: value })); }} />
+                <Button size="small" variant="outlined" disabled={yukleniyor || !(nedenler[e.id] ?? e.yuklenememeNedeni)?.trim()}
+                  onClick={() => nedenKaydet(e.id)}>Notu Kaydet</Button>
+              </Stack>}
+              {!bilgiNotu && nedenAcik[e.id] && <Stack spacing={1} sx={{ mt: 1 }}>
                 <TextField multiline minRows={2} size="small" label={`${e.ad} yüklenememe nedeni`}
                   value={nedenler[e.id] || ''} inputProps={{ maxLength: 2000 }} disabled={yukleniyor}
                   onChange={event => { const value = event.target.value; setNedenler(prev => ({ ...prev, [e.id]: value })); }} />
@@ -328,15 +337,15 @@ const IslemEvrakPublicUpload = () => {
           {hata && <Alert severity="error" onClose={() => setHata('')}>{hata}</Alert>}
           <Typography variant="caption" color="text.secondary">
             Her evrakın yanındaki düğmeden birden fazla dosya seçebilirsiniz. Dosya başına en fazla {bilgi.maxUploadMB} MB.
-            Yükleyemediğiniz evrak için neden belirtmeniz yanıt olarak kabul edilir.
+            {bilgiNotu ? 'Evrak hakkında bilgi notu ekleyebilirsiniz.' : 'Yükleyemediğiniz evrak için neden belirtmeniz yanıt olarak kabul edilir.'}
           </Typography>
         </Stack>
       </Paper>
 
-      <Divider sx={{ my: 3, opacity: 0 }} />
+      {!gomulu && <><Divider sx={{ my: 3, opacity: 0 }} />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center' }}>
         GM Planlama Yatırım Danışmanlık
-      </Typography>
+      </Typography></>}
     </Box>
   );
 };
