@@ -7,6 +7,7 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
 import IslemEvrakPublicUpload from '../IslemEvrak/IslemEvrakPublicUpload';
+import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import { editoreHazirla, htmlTemizle } from '../../utils/mailHtml';
 import { dosyayiGoster } from '../../utils/evrakDosyasi';
 import { hataMesaji } from '../../utils/hataMesaji';
@@ -21,11 +22,12 @@ export default function EvrakTalepPublic() {
   const [acik, setAcik] = useState(false);
   const [busy, setBusy] = useState('');
   const [hata, setHata] = useState('');
+  const [onizleme, setOnizleme] = useState(null);
   const istek = useRef(null);
   const satirlar = useRef({});
 
   useEffect(() => {
-    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy('');
+    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy(''); setOnizleme(null);
     svc.publicListe(token, { signal: controller.signal })
       .then((r) => { if (!controller.signal.aborted) setVeri(r); })
       .catch((e) => { if (!controller.signal.aborted) setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya kapatılmış.'); });
@@ -55,13 +57,18 @@ export default function EvrakTalepPublic() {
   };
 
   const ekiAc = async (detay, ek, onizle) => {
-    const pencere = onizle ? window.open('', '_blank') : null;
-    if (pencere) { pencere.opener = null; pencere.document.title = 'Ek açılıyor'; }
+    if (onizle) {
+      setOnizleme({
+        ad: ek.dosyaAdi || 'Ek', mimeType: ek.mimeType,
+        yukle: (signal) => eskiSvc.publicMailEkiIndir(detay.uploadToken, kimlik(ek), { signal })
+      });
+      return;
+    }
     setHata('');
     try {
       const response = await eskiSvc.publicMailEkiIndir(detay.uploadToken, kimlik(ek));
-      dosyayiGoster(response, ek, pencere);
-    } catch (e) { pencere?.close(); setHata(await hataMesaji(e, 'Ek açılamadı.')); }
+      dosyayiGoster(response, ek);
+    } catch (e) { setHata(await hataMesaji(e, 'Ek açılamadı.')); }
   };
 
   return <Box sx={{ bgcolor: '#f1f5f9', minHeight: '100vh', p: { xs: 1.5, md: 3 } }}>
@@ -111,5 +118,6 @@ export default function EvrakTalepPublic() {
         </Accordion>;
       })}
     </Box>
+    <DosyaOnizlemeDialog dosya={onizleme} onClose={() => setOnizleme(null)} />
   </Box>;
 }

@@ -11,6 +11,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/Edit';
 import { useAuth } from '../../contexts/AuthContext';
 import ZenginMetinEditoru from '../common/ZenginMetinEditoru';
+import DosyaOnizlemeDialog from '../common/DosyaOnizlemeDialog';
 import EvrakListesiEditoru from './EvrakListesiEditoru';
 import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
@@ -44,6 +45,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   const [ekDosyalar, setEkDosyalar] = useState([]);
   const [ekDuzenlemeleri, setEkDuzenlemeleri] = useState({});
   const [acik, setAcik] = useState(false);
+  const [onizleme, setOnizleme] = useState(null);
   const kapsam = useRef(dosyaTakipId); kapsam.current = dosyaTakipId;
   const kapsamSurumu = useRef(0);
   const govde = useRef('');
@@ -56,7 +58,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   }, [dosyaTakipId]);
   useEffect(() => {
     kapsamSurumu.current += 1;
-    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false);
+    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false); setOnizleme(null);
     Promise.all([yukle(controller.signal), svc.metinler({ signal: controller.signal }), svc.listeler({ signal: controller.signal })])
       .then(([, m, l]) => { if (!controller.signal.aborted) { setMetinler(liste(m)); setListeler(liste(l)); } })
       .catch((error) => { if (!controller.signal.aborted) setHata(error?.response?.data?.message || 'Evrak talepleri yüklenemedi.'); });
@@ -141,22 +143,29 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     }
   });
   const dosyaIndir = (talep, dosya, ek, onizle) => {
-    const pencere = onizle ? window.open('', '_blank') : null;
-    if (pencere) { pencere.opener = null; pencere.document.title = 'Evrak açılıyor'; }
+    if (onizle) {
+      setOnizleme({
+        ad: dosya.orijinalAd || dosya.dosyaAdi || 'Evrak', mimeType: dosya.mimeType,
+        yukle: (signal) => ek ? svc.ekIndir(talep._id, kimlik(dosya), { signal }) : eskiSvc.dosyaIndir(talep._id, dosya._id, signal)
+      });
+      return;
+    }
     islem(async () => {
-      try {
-        const response = ek ? await svc.ekIndir(talep._id, kimlik(dosya)) : await eskiSvc.dosyaIndir(talep._id, dosya._id);
-        dosyayiGoster(response, dosya, pencere);
-      } catch (error) { pencere?.close(); throw error; }
+      const response = ek ? await svc.ekIndir(talep._id, kimlik(dosya)) : await eskiSvc.dosyaIndir(talep._id, dosya._id);
+      dosyayiGoster(response, dosya);
     });
   };
+  const ornekOnizle = (talepId, evrakId, ornek, sira) => setOnizleme({
+    ad: ornek.dosyaAdi || 'Örnek dosya', mimeType: ornek.mimeType,
+    yukle: (signal) => eskiSvc.dosyaIndir(talepId, evrakId, signal, sira)
+  });
   const ornekIndir = (evrak, _i, j, ornek) => {
     if (!form._id || !evrak._id) { setHata('Örneği indirmek için önce taslağı kaydedin.'); return; }
     const kayitli = veri?.talepler?.find((t) => t._id === form._id)?.istenenEvraklar?.find((e) => e._id === evrak._id);
     const anahtar = (o) => o.filePath || o.fileUrl || o.dosyaAdi;
     const sira = ornekDosyalari(kayitli).findIndex((o) => anahtar(o) === anahtar(ornek));
     if (sira < 0) { setHata('Örneği indirmek için önce değişiklikleri kaydedin.'); return; }
-    islem(async () => { dosyayiGoster(await eskiSvc.dosyaIndir(form._id, evrak._id, undefined, sira), ornek); });
+    ornekOnizle(form._id, evrak._id, ornek, sira);
   };
   const kilitli = busy || ornekBusy;
   const paylasilanSayisi = (veri?.talepler || []).filter((t) => t.yayinda).length;
@@ -206,9 +215,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
           {(talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
             <Typography variant="body2" fontWeight={600}>{i + 1}. {e.ad}</Typography>
             {e.aciklama && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{e.aciklama}</Typography>}
-            {ornekDosyalari(e).map((o, j) => <Button key={`${o.dosyaAdi}-${j}`} size="small" disabled={kilitli} onClick={() => islem(async () => {
-              dosyayiGoster(await eskiSvc.dosyaIndir(talep._id, e._id, undefined, j), o);
-            })}>{o.dosyaAdi}</Button>)}
+            {ornekDosyalari(e).map((o, j) => <Button key={`${o.dosyaAdi}-${j}`} size="small" disabled={kilitli}
+              onClick={() => ornekOnizle(talep._id, e._id, o, j)}>{o.dosyaAdi}</Button>)}
           </Box>)}
           <Typography variant="subtitle2" fontWeight={700}>Ekler</Typography>
           {(talep.ekler || []).map((e) => <Stack key={kimlik(e)} direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ py: 0.5 }}>
@@ -296,5 +304,6 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
         <Button variant="contained" disabled={kilitli || !gecerli || !istenenVar(form)} onClick={() => kaydet(true)}>Kaydet ve Müşteriye Paylaş</Button>
       </DialogActions>
     </Dialog>
+    <DosyaOnizlemeDialog dosya={onizleme} onClose={() => setOnizleme(null)} />
   </Box>;
 }

@@ -1,27 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
-  DialogTitle, IconButton, Typography, useMediaQuery, useTheme
+  DialogTitle, IconButton, MenuItem, TextField, Typography, useMediaQuery, useTheme
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import { blobVerisi, pdfKutuphaneAl, pdfVarlikYolu } from '../../utils/pdfOnizleme';
+import { officeOnizlemeHazirla } from '../../utils/officeOnizleme';
 
 const RESIM_MIMELERI = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/avif'];
-const UZANTILAR = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif' };
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const EXCEL_MIMELERI = ['application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
+const UZANTILAR = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', docx: DOCX_MIME, xls: EXCEL_MIMELERI[0], xlsx: EXCEL_MIMELERI[1] };
+const mimeTuru = (mime) => mime === 'application/pdf' ? 'pdf' : RESIM_MIMELERI.includes(mime) ? 'resim'
+  : mime === DOCX_MIME ? 'docx' : EXCEL_MIMELERI.includes(mime) ? 'excel' : '';
 
 export const onizlemeTuru = (dosya, blob) => {
   const gelenMime = (blob?.type || '').split(';')[0].toLowerCase();
   const mime = (gelenMime && gelenMime !== 'application/octet-stream'
     ? gelenMime : (dosya?.mimeType || gelenMime)).split(';')[0].toLowerCase();
-  if (mime === 'application/pdf') return 'pdf';
-  if (RESIM_MIMELERI.includes(mime)) return 'resim';
+  if (mimeTuru(mime)) return mimeTuru(mime);
   // Genel MIME ile kaydedilmiş eski dosyalarda uzantı kullanılabilir. HTML/SVG
   // gibi etkin içerikler hiçbir zaman uygulama origin'inde çalıştırılmaz.
   if (mime && mime !== 'application/octet-stream') return '';
   const uzanti = String(dosya?.ad || '').toLowerCase().split('.').pop();
   const tahmin = UZANTILAR[uzanti];
-  return tahmin === 'application/pdf' ? 'pdf' : (RESIM_MIMELERI.includes(tahmin) ? 'resim' : '');
+  return mimeTuru(tahmin);
 };
 
 // Ekranın üstünde/altında bu kadar alan içindeki sayfalar çizili tutulur.
@@ -202,6 +206,36 @@ const PdfSayfasi = ({ blob }) => {
   );
 };
 
+const OfficeSayfasi = ({ icerik }) => {
+  const [sayfaNo, setSayfaNo] = useState(0);
+  if (icerik.tur === 'docx') return <Box sx={{ overflow: 'auto', p: { xs: 1.5, md: 3 }, bgcolor: '#f1f5f9', height: '100%' }}>
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>Metin ve tablolar gösteriliyor; özgün düzen ve görseller için dosyayı indirebilirsiniz.</Typography>
+    <Box component="section" aria-label="Word belgesi" dangerouslySetInnerHTML={{ __html: icerik.office.html }}
+      sx={{ bgcolor: '#fff', p: { xs: 2, md: 4 }, mx: 'auto', maxWidth: 900, overflowWrap: 'anywhere',
+        '& table': { borderCollapse: 'collapse', maxWidth: '100%', width: '100%', my: 2 },
+        '& td, & th': { border: '1px solid #cbd5e1', p: 1, verticalAlign: 'top' },
+        '& p': { my: 1 }, '& li': { my: 0.5 } }} />
+  </Box>;
+  const sayfalar = icerik.office.sayfalar;
+  const sayfa = sayfalar[sayfaNo] || sayfalar[0];
+  return <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
+    <Box sx={{ p: 1.5, borderBottom: '1px solid #e2e8f0' }}>
+      {sayfa && <TextField select size="small" label="Çalışma Sayfası" value={sayfaNo} onChange={(e) => setSayfaNo(Number(e.target.value))} sx={{ minWidth: 200, maxWidth: '100%' }}>
+        {sayfalar.map((s, i) => <MenuItem key={`${s.ad}-${i}`} value={i}>{s.ad}</MenuItem>)}
+      </TextField>}
+      {icerik.office.sinirli && <Alert severity="info" sx={{ mt: 1 }}>Önizleme en fazla 20 çalışma sayfası, sayfa başına 200 satır ve 40 sütun gösterir. Tüm içerik için dosyayı indirin.</Alert>}
+    </Box>
+    <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', bgcolor: '#f8fafc', p: 1 }}>
+      {sayfa?.satirlar.length > 0 ? <Box component="table" aria-label={`${sayfa.ad} Excel önizlemesi`}
+        sx={{ borderCollapse: 'collapse', bgcolor: '#fff', fontSize: 13, '& th, & td': { border: '1px solid #cbd5e1', p: 1, verticalAlign: 'top' },
+          '& th': { bgcolor: '#e2e8f0', fontWeight: 600 }, '& td': { minWidth: 90, maxWidth: 320, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }}>
+        <thead><tr><th scope="col">Satır</th>{sayfa.sutunlar.map((c) => <th scope="col" key={c}>{c}</th>)}</tr></thead>
+        <tbody>{sayfa.satirlar.map((r) => <tr key={r.no}><th scope="row">{r.no}</th>{r.degerler.map((v, c) => <td key={c}>{v}</td>)}</tr>)}</tbody>
+      </Box> : <Typography color="text.secondary" sx={{ p: 2 }}>Bu çalışma sayfası boş.</Typography>}
+    </Box>
+  </Box>;
+};
+
 /** dosya: { ad, mimeType, yukle(signal, indir) -> AxiosResponse | Blob }. */
 export default function DosyaOnizlemeDialog({ dosya, onClose }) {
   const tema = useTheme();
@@ -230,9 +264,17 @@ export default function DosyaOnizlemeDialog({ dosya, onClose }) {
         const blob = yanit instanceof Blob ? yanit : yanit.data;
         if (!(blob instanceof Blob)) throw new Error('Dosya okunamadı.');
         url = URL.createObjectURL(blob);
-        setIcerik({ blob, url, tur: onizlemeTuru(dosya, blob) });
+        const gercekTur = onizlemeTuru(dosya, blob);
+        setIcerik({ blob, url, tur: gercekTur });
+        if (['docx', 'excel'].includes(gercekTur)) {
+          const office = await officeOnizlemeHazirla(blob, gercekTur, { signal: controller.signal });
+          if (controller.signal.aborted) return;
+          setIcerik({ blob, url, tur: gercekTur, office });
+        }
       } catch (e) {
-        if (!controller.signal.aborted) setHata('Dosya alınamadı. Yeniden deneyebilir veya indirme düğmesini kullanabilirsiniz.');
+        if (!controller.signal.aborted) setHata(['docx', 'excel'].includes(tur)
+          ? e?.message || 'Office önizlemesi açılamadı. Dosyayı indirerek açabilirsiniz.'
+          : 'Dosya alınamadı. Yeniden deneyebilir veya indirme düğmesini kullanabilirsiniz.');
       } finally { if (!controller.signal.aborted) setYukleniyor(false); }
     })();
     return () => {
@@ -285,7 +327,8 @@ export default function DosyaOnizlemeDialog({ dosya, onClose }) {
           : hata ? <Alert severity="error" sx={{ m: 2 }} action={<Button color="inherit" size="small" onClick={() => setTekrar((v) => v + 1)}>Yeniden dene</Button>}>{hata}</Alert>
             : icerik?.tur === 'pdf' ? <PdfSayfasi blob={icerik.blob} />
               : icerik?.tur === 'resim' ? <Box sx={{ overflow: 'auto', height: '100%', p: 1.5, bgcolor: '#f1f5f9', textAlign: 'center' }}><Box component="img" src={icerik.url} alt={dosya?.ad || 'Evrak'} onError={() => setHata('Görsel görüntülenemedi. Dosyayı indirerek açabilirsiniz.')} sx={{ maxWidth: '100%', height: 'auto' }} /></Box>
-                : <Alert severity="info" sx={{ m: 2 }}>Bu dosya türü uygulama içinde görüntülenemiyor. Dosyayı indirerek açabilirsiniz.</Alert>}
+                : icerik?.office ? <OfficeSayfasi icerik={icerik} />
+                  : <Alert severity="info" sx={{ m: 2 }}>Bu dosya türü uygulama içinde görüntülenemiyor. {String(dosya?.ad || '').toLowerCase().endsWith('.doc') ? 'Eski Word (.doc) dosyalarını indirerek açabilirsiniz.' : 'Dosyayı indirerek açabilirsiniz.'}</Alert>}
       </DialogContent>
       <DialogActions sx={{ px: 2, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={onClose}>Kapat</Button>

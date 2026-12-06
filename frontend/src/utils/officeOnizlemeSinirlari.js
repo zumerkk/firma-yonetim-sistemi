@@ -1,0 +1,8 @@
+export const OFFICE_DOSYA_SINIRI = 10 * 1024 * 1024;
+export const OFFICE_METIN_SINIRI = 500000;
+export const OFFICE_HTML_SINIRI = 1000000;
+export const OFFICE_SAYFA_SINIRI = 20;
+export const OFFICE_SATIR_SINIRI = 200;
+export const OFFICE_SUTUN_SINIRI = 40;
+export const OFFICE_HUCRE_SINIRI = 2000;
+export const OFFICE_SURE_SINIRI = 15000;

@@ -1,8 +1,10 @@
+/* eslint-disable testing-library/no-node-access -- Security assertions inspect forbidden active elements with no accessible role. */
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useMediaQuery } from '@mui/material';
 import DosyaOnizlemeDialog, { onizlemeTuru } from './DosyaOnizlemeDialog';
 import { blobVerisi, pdfKutuphaneAl } from '../../utils/pdfOnizleme';
+import { officeOnizlemeHazirla } from '../../utils/officeOnizleme';
 
 jest.mock('@mui/material', () => ({ ...jest.requireActual('@mui/material'), useMediaQuery: jest.fn() }));
 jest.mock('../../utils/pdfOnizleme', () => ({
@@ -10,6 +12,7 @@ jest.mock('../../utils/pdfOnizleme', () => ({
   pdfKutuphaneAl: jest.fn(),
   blobVerisi: jest.fn(async () => new Uint8Array([37, 80, 68, 70]))
 }));
+jest.mock('../../utils/officeOnizleme', () => ({ officeOnizlemeHazirla: jest.fn() }));
 
 const createObjectURL = URL.createObjectURL;
 const revokeObjectURL = URL.revokeObjectURL;
@@ -99,8 +102,8 @@ test('görsel mobilde tam ekran diyalogda gösterilir; indirme kendiliğinden ba
   expect(dosya.yukle).toHaveBeenCalledTimes(1);
 });
 
-test('Office belgesi dış sağlayıcıya gönderilmez; sadece açık İndir eylemi dosyayı alır', async () => {
-  const dosya = { ad: 'Makine.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', yukle: jest.fn(async () => new Blob(['excel'])) };
+test('eski DOC dış sağlayıcıya gönderilmez; sadece açık İndir eylemi dosyayı alır', async () => {
+  const dosya = { ad: 'Eski belge.doc', mimeType: 'application/msword', yukle: jest.fn(async () => new Blob(['doc'])) };
   render(<DosyaOnizlemeDialog dosya={dosya} onClose={() => {}} />);
   expect(await screen.findByText(/Bu dosya türü uygulama içinde görüntülenemiyor/)).toBeInTheDocument();
   expect(dosya.yukle).not.toHaveBeenCalled();
@@ -109,6 +112,68 @@ test('Office belgesi dış sağlayıcıya gönderilmez; sadece açık İndir eyl
   fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
   await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
   expect(dosya.yukle).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+});
+
+test('DOCX metni ve tabloları aynı diyalogda açılır, özgün dosya önizleme verisinden indirilir', async () => {
+  const blob = new Blob(['docx'], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  officeOnizlemeHazirla.mockResolvedValue({ tur: 'docx', html: '<p><strong>Proje Künyesi</strong></p><table><tr><td>Köprülü Vinç</td><td>4</td></tr></table>' });
+  const dosya = { ad: 'Proje_Künyesi.docx', mimeType: blob.type, yukle: jest.fn(async () => blob) };
+  render(<DosyaOnizlemeDialog dosya={dosya} onClose={() => {}} />);
+  const icerik = await screen.findByRole('region', { name: 'Word belgesi' });
+  expect(icerik).toHaveTextContent('Proje Künyesi'); expect(icerik).toHaveTextContent('Köprülü Vinç');
+  expect(screen.getByRole('table')).toBeInTheDocument();
+  expect(officeOnizlemeHazirla).toHaveBeenCalledWith(blob, 'docx', { signal: expect.any(AbortSignal) });
+  expect(document.querySelector('iframe')).toBeNull(); expect(anchorClick).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
+  expect(anchorClick.mock.instances[0].download).toBe('Proje_Künyesi.docx');
+  expect(dosya.yukle).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['Makine.xls', 'application/vnd.ms-excel'],
+  ['Makine.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+])('%s hücreleri metin olarak gösterilir ve çalışma sayfaları değiştirilebilir', async (ad, mimeType) => {
+  const blob = new Blob(['excel'], { type: mimeType });
+  officeOnizlemeHazirla.mockResolvedValue({ tur: 'excel', sinirli: true, sayfalar: [
+    { ad: 'Finansman', sutunlar: ['A', 'B'], satirlar: [{ no: 1, degerler: ['Köprülü Vinç', '1.234.567,00'] }, { no: 2, degerler: ['<img src=x onerror=calis()>', 'https://example.test/'] }] },
+    { ad: 'İkinci Sayfa', sutunlar: ['A'], satirlar: [{ no: 1, degerler: ['İkinci sayfa içeriği'] }] }
+  ] });
+  render(<DosyaOnizlemeDialog dosya={{ ad, mimeType, yukle: jest.fn(async () => blob) }} onClose={() => {}} />);
+  const tablo = await screen.findByRole('table', { name: 'Finansman Excel önizlemesi' });
+  expect(tablo).toHaveTextContent('Köprülü Vinç'); expect(tablo).toHaveTextContent('1.234.567,00');
+  expect(tablo).toHaveTextContent('<img src=x onerror=calis()>');
+  expect(document.querySelector('img, iframe, a')).toBeNull();
+  expect(screen.getByText(/Önizleme en fazla 20 çalışma sayfası/)).toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Çalışma Sayfası' }));
+  fireEvent.click(screen.getByRole('option', { name: 'İkinci Sayfa' }));
+  expect(screen.getByRole('table', { name: 'İkinci Sayfa Excel önizlemesi' })).toHaveTextContent('İkinci sayfa içeriği');
+  expect(screen.queryByRole('table', { name: 'Finansman Excel önizlemesi' })).not.toBeInTheDocument();
+  expect(anchorClick).not.toHaveBeenCalled();
+});
+
+test('Office önizlemesi çözümlenemese de alınan özgün dosya indirme için kalır', async () => {
+  officeOnizlemeHazirla.mockRejectedValue(new Error('Belge parola korumalı olabilir.'));
+  const dosya = { ad: 'Korumalı.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', yukle: jest.fn(async () => new Blob(['excel'])) };
+  render(<DosyaOnizlemeDialog dosya={dosya} onClose={() => {}} />);
+  await screen.findByText('Belge parola korumalı olabilir.');
+  fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
+  expect(anchorClick).toHaveBeenCalledTimes(1); expect(dosya.yukle).toHaveBeenCalledTimes(1);
+});
+
+test('eski Office çözümlemesi geç biterse yeni dosyanın önizlemesini değiştirmez', async () => {
+  let bitir;
+  officeOnizlemeHazirla.mockImplementation(() => new Promise((resolve) => { bitir = resolve; }));
+  const eski = { ad: 'Eski.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', yukle: jest.fn(async () => new Blob(['word'])) };
+  const yeni = { ad: 'Yeni.png', mimeType: 'image/png', yukle: jest.fn(async () => new Blob(['png'], { type: 'image/png' })) };
+  const { rerender } = render(<DosyaOnizlemeDialog dosya={eski} onClose={() => {}} />);
+  await waitFor(() => expect(officeOnizlemeHazirla).toHaveBeenCalled());
+  const signal = officeOnizlemeHazirla.mock.calls[0][2].signal;
+  rerender(<DosyaOnizlemeDialog dosya={yeni} onClose={() => {}} />);
+  expect(await screen.findByRole('img', { name: 'Yeni.png' })).toBeInTheDocument();
+  bitir({ tur: 'docx', html: '<p>Geç gelen eski içerik</p>' });
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  expect(screen.queryByText('Geç gelen eski içerik')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Word belgesi' })).not.toBeInTheDocument();
 });
 
 test('başarısız dosya isteği görünür hata ve yeniden deneme sunar', async () => {
@@ -143,4 +208,8 @@ test('SVG ve HTML görüntülenmez; genel MIME kayıtlı PDF türünü kaybettir
   expect(onizlemeTuru({ ad: 'belge.pdf', mimeType: 'text/html' })).toBe('');
   expect(onizlemeTuru({ ad: 'Belge 17.10.2026', mimeType: 'application/pdf' }, new Blob(['pdf']))).toBe('pdf');
   expect(onizlemeTuru({ ad: 'belge.pdf' })).toBe('pdf');
+  expect(onizlemeTuru({ ad: 'makine.xls', mimeType: 'application/octet-stream' })).toBe('excel');
+  expect(onizlemeTuru({ ad: 'makine.xlsx' })).toBe('excel');
+  expect(onizlemeTuru({ ad: 'proje.docx' })).toBe('docx');
+  expect(onizlemeTuru({ ad: 'proje.docx' }, new Blob(['html'], { type: 'text/html' }))).toBe('');
 });

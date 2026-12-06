@@ -1,11 +1,18 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Panel from './DosyaTakipEvrakTalepPanel';
+import DosyaOnizlemeDialog from '../common/DosyaOnizlemeDialog';
 import svc from '../../services/evrakTalepService';
+import eskiSvc from '../../services/islemEvrakService';
+import { dosyayiGoster } from '../../utils/evrakDosyasi';
 import { useAuth } from '../../contexts/AuthContext';
 
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
-jest.mock('../../services/evrakTalepService', () => ({ dosya: jest.fn(), metinler: jest.fn(), listeler: jest.fn(), talepOlustur: jest.fn(), talepKaydet: jest.fn(), talepYayinla: jest.fn(), talepSil: jest.fn(), ekYukle: jest.fn(), ekKaydet: jest.fn(), ekSil: jest.fn(), link: jest.fn(), linkKapat: jest.fn() }));
+jest.mock('../../services/evrakTalepService', () => ({ dosya: jest.fn(), metinler: jest.fn(), listeler: jest.fn(), talepOlustur: jest.fn(), talepKaydet: jest.fn(), talepYayinla: jest.fn(), talepSil: jest.fn(), ekYukle: jest.fn(), ekKaydet: jest.fn(), ekSil: jest.fn(), ekIndir: jest.fn(), link: jest.fn(), linkKapat: jest.fn() }));
+jest.mock('../../services/islemEvrakService', () => ({ dosyaIndir: jest.fn() }));
+jest.mock('../../utils/evrakDosyasi', () => ({ dosyayiGoster: jest.fn() }));
+jest.mock('../common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 jest.mock('../common/ZenginMetinEditoru', () => ({ value, onChange, etiket, disabled }) => <textarea aria-label={etiket} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />);
 
 const talep = { _id: 'talep1', talepNo: 1, talepTarihi: '2026-12-05T12:00:00Z', islemTuru: 'grup1', metin: '<p>İlk metin</p>', yayinda: false,
@@ -13,6 +20,7 @@ const talep = { _id: 'talep1', talepNo: 1, talepTarihi: '2026-12-05T12:00:00Z', 
 const dosya = { dosyaTakip: { _id: 'dosya1', firmaAdi: 'Firma A' }, link: { url: 'https://gmplansis.com/evrak-talep/key', aktif: true }, talepler: [] };
 beforeEach(() => {
   jest.clearAllMocks(); useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
+  DosyaOnizlemeDialog.mockImplementation(({ dosya, onClose }) => dosya ? createPortal(<div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div>, document.body) : null);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn().mockResolvedValue() } });
   svc.dosya.mockResolvedValue(dosya); svc.metinler.mockResolvedValue([{ _id: 'm1', ad: 'Matbu', metin: '<p>Seçilen metin</p>' }]);
   svc.listeler.mockResolvedValue([{ _id: 'grup1', ad: 'Yeni Belge', istenenEvraklar: [{ _id: 'ornek-id', ad: 'Vergi Levhası', zorunlu: true }] }]);
@@ -22,6 +30,7 @@ const yeniAc = async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Yeni Evrak Talebi' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Yeni Evrak Talebi' })); await screen.findByRole('dialog');
 };
+const onizlemeDosyasi = () => DosyaOnizlemeDialog.mock.calls[DosyaOnizlemeDialog.mock.calls.length - 1][0].dosya;
 
 test('metin ve liste seçilip düzenlenen talep açıkça paylaşılır; grup satır kimliği yeni talebe taşınmaz', async () => {
   svc.talepOlustur.mockResolvedValue(talep); svc.talepYayinla.mockResolvedValue({ ...talep, yayinda: true });
@@ -219,4 +228,87 @@ test('hiç evrak seçilmemişse yalnız taslak kaydı yapılır; personel bir ev
   await waitFor(() => expect(svc.talepYayinla).toHaveBeenCalledWith('talep1'));
   expect(svc.talepKaydet).toHaveBeenLastCalledWith('talep1', expect.objectContaining({ istenenEvraklar: [expect.objectContaining({ zorunlu: true })] }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+test.each([
+  ['firma-belgesi.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['firma-tablosu.xls', 'application/vnd.ms-excel']
+])('firmadan gelen %s aynı sayfadaki önizlemeye doğru dosya ve iptal sinyaliyle bağlanır', async (ad, mimeType) => {
+  const gelen = { _id: 'gelen1', istenenEvrakAdi: 'Vergi Levhası', orijinalAd: ad, dosyaAdi: 'depo-kimligi', mimeType };
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [{ ...talep, yuklenenEvraklar: [gelen] }] });
+  const response = { data: new Blob(['dosya'], { type: mimeType }) };
+  eskiSvc.dosyaIndir.mockResolvedValue(response);
+  const popup = jest.spyOn(window, 'open').mockImplementation(() => null);
+  try {
+    render(<Panel dosyaTakipId="dosya1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Önizle', exact: true }));
+    const modal = await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+    expect(modal).toHaveTextContent(ad);
+    const descriptor = onizlemeDosyasi();
+    expect(descriptor).toEqual(expect.objectContaining({ ad, mimeType, yukle: expect.any(Function) }));
+    expect(eskiSvc.dosyaIndir).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    expect(await descriptor.yukle(controller.signal)).toBe(response);
+    expect(eskiSvc.dosyaIndir).toHaveBeenCalledWith('talep1', 'gelen1', controller.signal);
+    expect(popup).not.toHaveBeenCalled(); expect(dosyayiGoster).not.toHaveBeenCalled();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Önizlemeyi kapat' }));
+    expect(screen.queryByRole('dialog', { name: 'Dosya önizleme' })).not.toBeInTheDocument();
+  } finally { popup.mockRestore(); }
+});
+
+test('firmadan gelen dosyada yalnız İndir özgün indirmeyi başlatır', async () => {
+  const gelen = { _id: 'gelen1', istenenEvrakAdi: 'Vergi Levhası', orijinalAd: 'vergi.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  const response = { data: new Blob(['dosya']) };
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [{ ...talep, yuklenenEvraklar: [gelen] }] });
+  eskiSvc.dosyaIndir.mockResolvedValue(response);
+  const popup = jest.spyOn(window, 'open').mockImplementation(() => null);
+  try {
+    render(<Panel dosyaTakipId="dosya1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'İndir', exact: true }));
+    await waitFor(() => expect(dosyayiGoster).toHaveBeenCalledWith(response, gelen));
+    expect(eskiSvc.dosyaIndir).toHaveBeenCalledWith('talep1', 'gelen1');
+    expect(screen.queryByRole('dialog', { name: 'Dosya önizleme' })).not.toBeInTheDocument();
+    expect(popup).not.toHaveBeenCalled();
+  } finally { popup.mockRestore(); }
+});
+
+test('talep eki modal yükleyicisi talep ve ek kimliğini korur; dosya değişince eski modal kapanır', async () => {
+  const ek = { _id: 'ek1', dosyaAdi: 'aciklama.pdf', mimeType: 'application/pdf' };
+  svc.dosya.mockImplementation(async (id) => id === 'dosya1' ? { ...dosya, talepler: [{ ...talep, ekler: [ek] }] } : { ...dosya, dosyaTakip: { _id: id, firmaAdi: 'Firma B' }, talepler: [] });
+  svc.ekIndir.mockResolvedValue({ data: new Blob(['pdf']) });
+  const { rerender } = render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Önizle', exact: true }));
+  await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+  const descriptor = onizlemeDosyasi();
+  expect(descriptor).toEqual(expect.objectContaining({ ad: 'aciklama.pdf', mimeType: 'application/pdf' }));
+  const controller = new AbortController(); await descriptor.yukle(controller.signal);
+  expect(svc.ekIndir).toHaveBeenCalledWith('talep1', 'ek1', { signal: controller.signal });
+  expect(eskiSvc.dosyaIndir).not.toHaveBeenCalled(); expect(dosyayiGoster).not.toHaveBeenCalled();
+  rerender(<Panel dosyaTakipId="dosya2" />);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Dosya önizleme' })).not.toBeInTheDocument());
+  expect(onizlemeDosyasi()).toBeNull();
+});
+
+test('kayıtlı örnekler listeden ve düzenleyiciden aynı modalda doğru örnek sırasıyla açılır', async () => {
+  const ornek = { dosyaAdi: 'doldurulacak.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filePath: '/kayitli/ornek.docx' };
+  const satir = { ...talep.istenenEvraklar[0], ornekDosyalar: [{ dosyaAdi: 'ilk.pdf', filePath: '/kayitli/ilk.pdf' }, ornek] };
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [{ ...talep, istenenEvraklar: [satir] }] });
+  eskiSvc.dosyaIndir.mockResolvedValue({ data: new Blob(['docx']) });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'doldurulacak.docx', exact: true }));
+  let modal = await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+  const controller = new AbortController(); await onizlemeDosyasi().yukle(controller.signal);
+  expect(eskiSvc.dosyaIndir).toHaveBeenLastCalledWith('talep1', 'e1', controller.signal, 1);
+  expect(onizlemeDosyasi()).toEqual(expect.objectContaining({ ad: ornek.dosyaAdi, mimeType: ornek.mimeType }));
+  fireEvent.click(within(modal).getByRole('button', { name: 'Önizlemeyi kapat' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'doldurulacak.docx', exact: true }));
+  modal = await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+  const editorController = new AbortController(); await onizlemeDosyasi().yukle(editorController.signal);
+  expect(eskiSvc.dosyaIndir).toHaveBeenLastCalledWith('talep1', 'e1', editorController.signal, 1);
+  expect(dosyayiGoster).not.toHaveBeenCalled();
 });

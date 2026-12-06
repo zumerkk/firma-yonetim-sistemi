@@ -1,12 +1,15 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import Public from './EvrakTalepPublic';
+import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
 
 jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn() }));
 jest.mock('../../services/islemEvrakService', () => ({ publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicMailEkiIndir: jest.fn(), publicOrnekIndir: jest.fn(), publicEkBelgeEkle: jest.fn(), publicEkBelgeSil: jest.fn() }));
+jest.mock('../../components/common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
   { _id: 't1', talepNo: 1, talepTarihi: '2026-12-05T12:00:00Z', yeni: true, metin: 'İndekste olsa da gizli içerik' },
   { _id: 't2', talepNo: 2, talepTarihi: '2026-12-05T13:00:00Z', yeni: true }
@@ -14,8 +17,10 @@ const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
 const detay = { uploadToken: 'child-1', metin: '<p>Sayın <b>Yetkili</b></p><script>kotu()</script>', ekler: [{ id: 'ek1', dosyaAdi: 'talimat.pdf', aciklama: 'İmzalı gönderin.', mimeType: 'application/pdf' }],
   firmaAdi: 'Firma A', istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası' }], maxUploadMB: 100 };
 const ac = () => render(<MemoryRouter initialEntries={['/evrak-talep/group-token']}><Routes><Route path="/evrak-talep/:token" element={<Public />} /></Routes></MemoryRouter>);
+const onizlemeDosyasi = () => DosyaOnizlemeDialog.mock.calls[DosyaOnizlemeDialog.mock.calls.length - 1][0].dosya;
 beforeEach(() => {
   jest.clearAllMocks(); svc.publicListe.mockResolvedValue(index); svc.publicAc.mockResolvedValue(detay); eskiSvc.publicBilgi.mockResolvedValue(detay);
+  DosyaOnizlemeDialog.mockImplementation(({ dosya, onClose }) => dosya ? createPortal(<div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div>, document.body) : null);
 });
 
 test('başlangıçta yalnız numaralı tarihli talepler görünür; içerik ve yükleme açılmadan istenmez', async () => {
@@ -74,4 +79,48 @@ test('ek indirmesi açılan talebin dosya kimliği ve çocuk anahtarıyla yapıl
     await waitFor(() => expect(eskiSvc.publicMailEkiIndir).toHaveBeenCalledWith('child-1', 'ek1'));
     await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:ek'));
   } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
+});
+
+test.each(['Önizle', 'talimat.pdf'])('müşteride %s eki aynı sayfada açar; yalnız çocuk anahtarıyla ve iptal sinyaliyle yükler', async (dugmeAdi) => {
+  const response = { data: new Blob(['pdf'], { type: 'application/pdf' }) };
+  eskiSvc.publicMailEkiIndir.mockResolvedValue(response);
+  const popup = jest.spyOn(window, 'open').mockImplementation(() => null);
+  const download = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  localStorage.removeItem('token');
+  try {
+    ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+    const ekler = within(await screen.findByRole('region', { name: 'Talep 1 ekleri' }));
+    fireEvent.click(ekler.getByRole('button', { name: dugmeAdi, exact: true }));
+    const modal = await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+    expect(modal).toHaveTextContent('talimat.pdf');
+    const descriptor = onizlemeDosyasi();
+    expect(descriptor).toEqual(expect.objectContaining({ ad: 'talimat.pdf', mimeType: 'application/pdf', yukle: expect.any(Function) }));
+    expect(eskiSvc.publicMailEkiIndir).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    expect(await descriptor.yukle(controller.signal)).toBe(response);
+    expect(eskiSvc.publicMailEkiIndir).toHaveBeenCalledWith('child-1', 'ek1', { signal: controller.signal });
+    expect(popup).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled();
+    expect(localStorage.getItem('token')).toBeNull();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Önizlemeyi kapat' }));
+    expect(screen.queryByRole('dialog', { name: 'Dosya önizleme' })).not.toBeInTheDocument();
+  } finally { popup.mockRestore(); download.mockRestore(); }
+});
+
+test('müşteri bağlantısı değişince açık dosya ve eski talep ayrıntıları temizlenir', async () => {
+  const Gecis = () => {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate('/evrak-talep/other-group-token')}>Başka bağlantıya geç</button>;
+  };
+  svc.publicListe.mockImplementation(async (token) => token === 'group-token' ? index : { firmaAdi: 'Firma B', takipId: 'TT-2', talepler: [] });
+  render(<MemoryRouter initialEntries={['/evrak-talep/group-token']}><Gecis /><Routes><Route path="/evrak-talep/:token" element={<Public />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  fireEvent.click(within(await screen.findByRole('region', { name: 'Talep 1 ekleri' })).getByRole('button', { name: 'Önizle', exact: true }));
+  await screen.findByRole('dialog', { name: 'Dosya önizleme' });
+  fireEvent.click(screen.getByRole('button', { name: 'Başka bağlantıya geç' }));
+  await screen.findByRole('heading', { name: 'Firma B' });
+  expect(screen.queryByRole('dialog', { name: 'Dosya önizleme' })).not.toBeInTheDocument();
+  expect(onizlemeDosyasi()).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Talep 1 ekleri' })).not.toBeInTheDocument();
+  expect(eskiSvc.publicMailEkiIndir).not.toHaveBeenCalled();
+  expect(svc.publicListe).toHaveBeenLastCalledWith('other-group-token', { signal: expect.any(AbortSignal) });
 });
