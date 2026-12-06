@@ -45,6 +45,38 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
 });
 
+test('detay yalnız istenen evrakları ardışık numaralar; düzenleme bütün satırları ve seçimlerini korur', async () => {
+  const satirlar = [
+    { _id: 'gizli', ad: 'İstenmeyen belge', aciklama: 'Gizli açıklama', zorunlu: false, ornekDosyalar: [{ dosyaAdi: 'gizli-ornek.pdf', filePath: 'gizli.pdf' }] },
+    { _id: 'secili', ad: 'Seçilen belge', aciklama: 'Seçilen açıklama', zorunlu: true, ornekDosyalar: [{ dosyaAdi: 'secili-ornek.pdf', filePath: 'secili.pdf' }] },
+    { _id: 'varsayilan', ad: 'Varsayılan belge', aciklama: 'Varsayılan açıklama', ornekDosyalar: [{ dosyaAdi: 'varsayilan-ornek.pdf', filePath: 'varsayilan.pdf' }] }
+  ];
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [{ ...talep, istenenEvraklar: satirlar }] });
+  useAuth.mockReturnValue({ user: { rol: 'readonly' } });
+  const { rerender } = render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  expect(screen.getByText('1. Seçilen belge', { exact: true })).toBeInTheDocument();
+  expect(screen.getByText('2. Varsayılan belge', { exact: true })).toBeInTheDocument();
+  expect(screen.getByText('Seçilen açıklama')).toBeInTheDocument(); expect(screen.getByText('Varsayılan açıklama')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'secili-ornek.pdf' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'varsayilan-ornek.pdf' })).toBeInTheDocument();
+  expect(screen.queryByText(/İstenmeyen belge|Gizli açıklama|Bu talepte istenmiyor/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'gizli-ornek.pdf' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
+
+  useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
+  rerender(<Panel dosyaTakipId="dosya1" />); fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  const pencere = within(screen.getByRole('dialog'));
+  satirlar.forEach((satir, i) => {
+    expect(pencere.getByLabelText(`${i + 1}. Evrak adı`)).toHaveValue(satir.ad);
+    expect(pencere.getByLabelText(`${i + 1}. Açıklama`)).toHaveValue(satir.aciklama);
+    expect(pencere.getByText(satir.ornekDosyalar[0].dosyaAdi)).toBeInTheDocument();
+  });
+  const secimler = pencere.getAllByRole('checkbox', { name: 'Talepte iste' });
+  expect(secimler).toHaveLength(3); expect(secimler[0]).not.toBeChecked(); expect(secimler[1]).toBeChecked(); expect(secimler[2]).toBeChecked();
+  expect(svc.talepKaydet).not.toHaveBeenCalled(); expect(svc.talepYayinla).not.toHaveBeenCalled();
+});
+
 test('ek yükleme yanıtı kaydedilmemiş metni veya evrak satırını ezmez', async () => {
   svc.dosya.mockResolvedValue({ ...dosya, talepler: [talep] });
   svc.ekYukle.mockResolvedValue({ ...talep, ekler: [{ _id: 'ek1', dosyaAdi: 'ornek.pdf', aciklama: 'Ek açıklaması' }] });

@@ -203,8 +203,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Button disabled={kilitli} color="error" startIcon={<DeleteOutlineIcon />} onClick={() => talepSil(talep)}>Talebi Kaldır</Button>
           </Stack>}
           <Typography variant="subtitle2" fontWeight={700}>İstenen Evraklar</Typography>
-          {(talep.istenenEvraklar || []).map((e, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
-            <Typography variant="body2" fontWeight={600}>{i + 1}. {e.ad}{e.zorunlu === false ? ' (Bu talepte istenmiyor)' : ''}</Typography>
+          {(talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
+            <Typography variant="body2" fontWeight={600}>{i + 1}. {e.ad}</Typography>
             {e.aciklama && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{e.aciklama}</Typography>}
             {ornekDosyalari(e).map((o, j) => <Button key={`${o.dosyaAdi}-${j}`} size="small" disabled={kilitli} onClick={() => islem(async () => {
               dosyayiGoster(await eskiSvc.dosyaIndir(talep._id, e._id, undefined, j), o);
