@@ -25,7 +25,7 @@ import FormatIndentDecreaseIcon from '@mui/icons-material/FormatIndentDecrease';
 import FormatIndentIncreaseIcon from '@mui/icons-material/FormatIndentIncrease';
 import FormatClearIcon from '@mui/icons-material/FormatClear';
 import FormatSizeIcon from '@mui/icons-material/FormatSize';
-import { editoreHazirla, htmlTemizle, metniHtmleCevir } from '../../utils/mailHtml';
+import { editoreHazirla, htmlMi, htmlTemizle, metniHtmleCevir } from '../../utils/mailHtml';
 
 const YAZI_TIPLERI = [
   { ad: 'Sans Serif', deger: 'Arial, Helvetica, sans-serif' },
@@ -36,12 +36,23 @@ const BOYUTLAR = [{ ad: 'Küçük', deger: '2' }, { ad: 'Normal', deger: '3' }, 
 const RENKLER = ['#000000', '#434343', '#666666', '#c00000', '#e69138', '#f1c232', '#38761d', '#1155cc', '#674ea7', '#a61c00'];
 const BEKLEME_MS = 200;
 
+// Etiketsiz innerHTML de HTML'dir: "A&nbsp;B" kayıt yeniden açıldığında düz metin
+// sanılmamalı. DOM'a dokunmadan, yalnız dışarı iletilen değeri belirginleştirir.
+const editorHtml = (html) => html && !htmlMi(html) ? `<div>${html}</div>` : html;
+
+const yapistirmaMetni = (metin) => metin.replace(/\t/g, '    ').split(/\r\n|\r|\n/).map((satir) =>
+  satir.replace(/ +/g, (bosluklar, konum) => {
+    const kenarda = konum === 0 || konum + bosluklar.length === satir.length;
+    return '\u00a0'.repeat(bosluklar.length - (kenarda ? 0 : 1)) + (kenarda ? '' : ' ');
+  })).join('\n');
+
 export default function ZenginMetinEditoru({ value, onChange, onDuzenleme, disabled = false, etiket = 'İçerik', minYukseklik = 260, yardim }) {
   const kutuRef = useRef(null);
   const sonGonderilenRef = useRef(null);
   const sonIcerikRef = useRef(null);
   const sonOkunanRef = useRef(null);
   const zamanlayiciRef = useRef(null);
+  const secimRef = useRef(null);
   const [renkMenusu, setRenkMenusu] = useState(null);
   const [boyutMenusu, setBoyutMenusu] = useState(null);
   const [yaziTipi, setYaziTipi] = useState(YAZI_TIPLERI[0].deger);
@@ -54,6 +65,7 @@ export default function ZenginMetinEditoru({ value, onChange, onDuzenleme, disab
     kutuRef.current.innerHTML = editoreHazirla(value || '');
     sonOkunanRef.current = sonIcerikRef.current = kutuRef.current.innerHTML;
     sonGonderilenRef.current = value;
+    secimRef.current = null;
   }, [value]);
 
   const ilet = useCallback((hemen = false) => {
@@ -62,13 +74,18 @@ export default function ZenginMetinEditoru({ value, onChange, onDuzenleme, disab
     const anlik = kutuRef.current.innerHTML;
     if (anlik !== sonOkunanRef.current) {
       sonOkunanRef.current = anlik;
-      onDuzenleme?.(anlik);
+      const html = editorHtml(anlik);
+      // Üst bileşen değeri aynı tuş vuruşunda geri gönderebilir. Önce işaretle;
+      // kendi değişikliğimizi dış şablon sanıp DOM'u ve imleci yeniden kurmayalım.
+      sonGonderilenRef.current = html;
+      onDuzenleme?.(html);
     }
     if (anlik === sonIcerikRef.current) return;
     const gonder = () => {
       if (!kutuRef.current) return;
-      const html = kutuRef.current.innerHTML;
-      sonIcerikRef.current = sonGonderilenRef.current = html;
+      sonIcerikRef.current = kutuRef.current.innerHTML;
+      const html = editorHtml(sonIcerikRef.current);
+      sonGonderilenRef.current = html;
       onChange(html);
     };
     if (hemen) gonder(); else zamanlayiciRef.current = setTimeout(gonder, BEKLEME_MS);
@@ -76,7 +93,6 @@ export default function ZenginMetinEditoru({ value, onChange, onDuzenleme, disab
   useEffect(() => () => clearTimeout(zamanlayiciRef.current), []);
 
   // Seçim saklanır: yazı tipi/renk menüsü açılınca odak editörden çıkıyor ve tarayıcı seçimi unutuyor
-  const secimRef = useRef(null);
   const secimiSakla = () => {
     const sec = window.getSelection();
     if (sec && sec.rangeCount && kutuRef.current?.contains(sec.anchorNode)) secimRef.current = sec.getRangeAt(0).cloneRange();
@@ -101,7 +117,7 @@ export default function ZenginMetinEditoru({ value, onChange, onDuzenleme, disab
     const duz = e.clipboardData?.getData('text/plain');
     if (!html && !duz) return; // dosya/görsel — tarayıcıya bırak (eklenmez)
     e.preventDefault();
-    document.execCommand('insertHTML', false, html ? htmlTemizle(html) : metniHtmleCevir(duz));
+    document.execCommand('insertHTML', false, html ? htmlTemizle(html) : metniHtmleCevir(yapistirmaMetni(duz)));
     ilet(true);
   };
 
