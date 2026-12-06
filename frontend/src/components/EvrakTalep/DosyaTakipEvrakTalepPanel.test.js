@@ -13,6 +13,7 @@ const talep = { _id: 'talep1', talepNo: 1, talepTarihi: '2026-12-05T12:00:00Z', 
 const dosya = { dosyaTakip: { _id: 'dosya1', firmaAdi: 'Firma A' }, link: { url: 'https://gmplansis.com/evrak-talep/key', aktif: true }, talepler: [] };
 beforeEach(() => {
   jest.clearAllMocks(); useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn().mockResolvedValue() } });
   svc.dosya.mockResolvedValue(dosya); svc.metinler.mockResolvedValue([{ _id: 'm1', ad: 'Matbu', metin: '<p>Seçilen metin</p>' }]);
   svc.listeler.mockResolvedValue([{ _id: 'grup1', ad: 'Yeni Belge', istenenEvraklar: [{ _id: 'ornek-id', ad: 'Vergi Levhası', zorunlu: true }] }]);
 });
@@ -41,6 +42,7 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Yeni Evrak Talebi' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Talebi Kaldır' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
 });
 
 test('ek yükleme yanıtı kaydedilmemiş metni veya evrak satırını ezmez', async () => {
@@ -60,6 +62,7 @@ test('ek yükleme yanıtı kaydedilmemiş metni veya evrak satırını ezmez', a
   await waitFor(() => expect(pencere.getByRole('button', { name: 'Taslak Kaydet' })).toBeEnabled());
   fireEvent.click(pencere.getByRole('button', { name: 'Taslak Kaydet' }));
   await waitFor(() => expect(svc.talepKaydet).toHaveBeenCalledWith('talep1', expect.objectContaining({ metin: '<p>Henüz kaydedilmeyen metin</p>', istenenEvraklar: [expect.objectContaining({ ad: 'Düzeltilmiş belge' })] })));
+  await pencere.findByText('Talep taslağı kaydedildi. Müşteriye görünmesi için paylaşın.');
 });
 
 test('yayınlama başarısız olduğunda oluşturulan taslak kimliği korunur, tekrar ikinci talep oluşturmaz', async () => {
@@ -67,8 +70,121 @@ test('yayınlama başarısız olduğunda oluşturulan taslak kimliği korunur, t
   svc.talepKaydet.mockResolvedValue(talep);
   render(<Panel dosyaTakipId="dosya1" />); await yeniAc(); sec('Metin Seçimi', 'Matbu'); sec('Evrak Listesi Seçimi', 'Yeni Belge');
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
-  await within(screen.getByRole('dialog')).findByText('Yayınlanamadı.');
+  await within(screen.getByRole('dialog')).findByText(/Yayınlanamadı\./);
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(svc.talepOlustur).toHaveBeenCalledTimes(1); expect(svc.talepKaydet).toHaveBeenCalledWith('talep1', expect.anything());
+});
+
+test('bağlantı kopyalamadan önce sunucu yenilenir; son paylaşım taslaksa bağlantı oluşturulmaz ve taslak incelemeye açılır', async () => {
+  svc.dosya.mockResolvedValueOnce({ ...dosya, talepler: [{ ...talep, yayinda: true }] })
+    .mockResolvedValue({ ...dosya, talepler: [talep] });
+  render(<Panel dosyaTakipId="dosya1" />);
+  await screen.findByText('Paylaşılan: 1 · Taslak: 0');
+  fireEvent.click(screen.getByRole('button', { name: 'Müşteri Linkini Kopyala' }));
+  await screen.findByText(/Henüz paylaşılmış talep yok; bağlantı kopyalanmadı/);
+  expect(screen.getByText('Paylaşılan: 0 · Taslak: 1')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Talep No: 1/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  expect(svc.link).not.toHaveBeenCalled(); expect(svc.talepYayinla).not.toHaveBeenCalled();
+});
+
+test('hiç talep yokken bağlantı kopyalanmaz veya oluşturulmaz; yeni talep paylaşmaya yönlendirir', async () => {
+  render(<Panel dosyaTakipId="dosya1" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Müşteri Linkini Kopyala' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Müşteri Linkini Kopyala' }));
+  await screen.findByText(/Önce yeni bir evrak talebi oluşturup müşteriye paylaşın/);
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  expect(svc.link).not.toHaveBeenCalled(); expect(svc.talepYayinla).not.toHaveBeenCalled();
+});
+
+test('yalnız seçilen taslak doğrudan paylaşılır; içerik yeniden kaydedilmez ve diğer taslak korunur', async () => {
+  const ikinci = { ...talep, _id: 'talep2', talepNo: 2 };
+  let guncel = { ...dosya, talepler: [talep, ikinci] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepYayinla.mockImplementation(async (id) => {
+    guncel = { ...guncel, talepler: [talep, { ...ikinci, yayinda: true }] };
+    return guncel.talepler.find((t) => t._id === id);
+  });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 2/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Müşteriye Paylaş', exact: true }));
+  await screen.findByText('Talep 2 müşteri bağlantısında paylaşıldı.');
+  expect(svc.talepYayinla).toHaveBeenCalledTimes(1); expect(svc.talepYayinla).toHaveBeenCalledWith('talep2');
+  expect(svc.talepKaydet).not.toHaveBeenCalled(); expect(svc.talepOlustur).not.toHaveBeenCalled();
+  expect(svc.link).not.toHaveBeenCalled();
+  expect(screen.getByText('Paylaşılan: 1 · Taslak: 1')).toBeInTheDocument();
+  expect(screen.getByLabelText('Müşteri bağlantısı')).toHaveValue(dosya.link.url);
+});
+
+test('başka taslak olsa da paylaşılan talep varsa aynı müşteri bağlantısı kopyalanır, taslak paylaşılmaz', async () => {
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [{ ...talep, yayinda: true }, { ...talep, _id: 'talep2', talepNo: 2 }] });
+  render(<Panel dosyaTakipId="dosya1" />);
+  await screen.findByText('Paylaşılan: 1 · Taslak: 1');
+  fireEvent.click(screen.getByRole('button', { name: 'Müşteri Linkini Kopyala' }));
+  await screen.findByText('Müşteri bağlantısı kopyalandı.');
+  expect(navigator.clipboard.writeText).toHaveBeenCalledWith(dosya.link.url);
+  expect(svc.talepYayinla).not.toHaveBeenCalled(); expect(svc.link).not.toHaveBeenCalled();
+  expect(screen.getByText(/1 taslak müşteri bağlantısında görünmüyor/)).toBeInTheDocument();
+});
+
+test('paylaşım hatasında başarılı taslak kaydı dış listeye yansır ve müşteriye görünmediği açıklanır', async () => {
+  let guncel = { ...dosya, talepler: [{ ...talep, yayinda: true }] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepKaydet.mockImplementation(async () => { guncel = { ...dosya, talepler: [talep] }; return talep; });
+  svc.talepYayinla.mockRejectedValue({ response: { data: { message: 'Paylaşım reddedildi.' } } });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
+  await within(screen.getByRole('dialog')).findByText(/Talep taslak olarak kaydedildi ve müşteri bağlantısında görünmüyor.*Paylaşım reddedildi/);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Kapat', exact: true }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByText('Paylaşılan: 0 · Taslak: 1')).toBeInTheDocument();
+  expect(screen.queryByText('Paylaşıldı', { exact: true })).not.toBeInTheDocument();
+});
+
+test.each(['açıklama', 'silme'])('paylaşılan talebin ek %s işlemi kalıcı taslak ve yeniden paylaşım uyarısı gösterir', async (islem) => {
+  const ek = { _id: 'ek1', dosyaAdi: 'ornek.pdf', aciklama: 'İlk açıklama' };
+  const paylasilan = { ...talep, yayinda: true, ekler: [ek] };
+  let guncel = { ...dosya, talepler: [paylasilan] };
+  svc.dosya.mockImplementation(async () => guncel);
+  const sonuc = async () => { const taslak = { ...talep, ekler: islem === 'silme' ? [] : [{ ...ek, aciklama: 'Yeni açıklama' }] }; guncel = { ...dosya, talepler: [taslak] }; return taslak; };
+  svc.ekKaydet.mockImplementation(sonuc); svc.ekSil.mockImplementation(sonuc);
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ })); fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  const pencere = within(screen.getByRole('dialog'));
+  if (islem === 'açıklama') {
+    fireEvent.change(pencere.getByLabelText('ornek.pdf açıklaması'), { target: { value: 'Yeni açıklama' } });
+    fireEvent.click(pencere.getByRole('button', { name: 'Kaydet', exact: true }));
+  } else fireEvent.click(pencere.getByRole('button', { name: 'ornek.pdf ekini kaldır' }));
+  await pencere.findByText(/Ek değişikliği kaydedildi. Talep taslak durumunda/);
+  expect(pencere.getByText(/Bu talep taslak durumunda ve müşteri bağlantısında görünmüyor/)).toBeInTheDocument();
+  expect(svc.talepYayinla).not.toHaveBeenCalled();
+});
+
+test('hiç evrak seçilmemişse yalnız taslak kaydı yapılır; personel bir evrakı açıkça seçtikten sonra paylaşabilir', async () => {
+  const secimsiz = { ...talep, istenenEvraklar: [{ ...talep.istenenEvraklar[0], zorunlu: false }] };
+  let guncel = { ...dosya, talepler: [secimsiz] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepKaydet.mockImplementation(async (_, body) => { const kayit = { ...secimsiz, ...body }; guncel = { ...dosya, talepler: [kayit] }; return kayit; });
+  svc.talepYayinla.mockResolvedValue({ ...talep, yayinda: true });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  expect(screen.getByRole('button', { name: 'Müşteriye Paylaş', exact: true })).toBeDisabled();
+  expect(screen.getByText(/Müşteriye paylaşmak için en az bir evrakta Talepte iste seçin/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  const pencere = within(screen.getByRole('dialog'));
+  expect(pencere.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' })).toBeDisabled();
+  expect(pencere.getByRole('button', { name: 'Taslak Kaydet' })).toBeEnabled();
+  fireEvent.click(pencere.getByRole('button', { name: 'Taslak Kaydet' }));
+  await pencere.findByText('Talep taslağı kaydedildi. Müşteriye görünmesi için paylaşın.');
+  expect(svc.talepKaydet).toHaveBeenCalledWith('talep1', expect.objectContaining({ istenenEvraklar: [expect.objectContaining({ zorunlu: false })] }));
+  expect(svc.talepYayinla).not.toHaveBeenCalled();
+  fireEvent.click(pencere.getByRole('checkbox', { name: 'Talepte iste' }));
+  expect(pencere.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' })).toBeEnabled();
+  fireEvent.click(pencere.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
+  await waitFor(() => expect(svc.talepYayinla).toHaveBeenCalledWith('talep1'));
+  expect(svc.talepKaydet).toHaveBeenLastCalledWith('talep1', expect.objectContaining({ istenenEvraklar: [expect.objectContaining({ zorunlu: true })] }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

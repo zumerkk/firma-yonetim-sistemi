@@ -24,6 +24,8 @@ const kimlik = (v) => String(v?._id || v || '');
 const tarih = (d) => d ? new Date(d).toLocaleString('tr-TR') : 'Henüz açılmadı';
 const liste = (v) => Array.isArray(v) ? v : v?.data || v?.rows || [];
 const bos = () => ({ metin: '', istenenEvraklar: [], islemTuruId: '', varyantKod: '' });
+const istenenVar = (talep) => (talep.istenenEvraklar || []).some((e) => e.zorunlu !== false);
+const secimUyarisi = 'Müşteriye paylaşmak için en az bir evrakta Talepte iste seçin.';
 
 export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj }) {
   const { user } = useAuth();
@@ -33,6 +35,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   const [listeler, setListeler] = useState([]);
   const [hata, setHata] = useState('');
   const [mesaj, setMesaj] = useState('');
+  const [mesajSeviyesi, setMesajSeviyesi] = useState('success');
   const [busy, setBusy] = useState(false);
   const [ornekBusy, setOrnekBusy] = useState(false);
   const [pencere, setPencere] = useState(false);
@@ -45,7 +48,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   const kapsamSurumu = useRef(0);
   const govde = useRef('');
   const mesajRef = useRef(onMesaj); mesajRef.current = onMesaj;
-  const bildir = (metin, severity = 'success') => { setMesaj(metin); mesajRef.current?.(metin, severity); };
+  const bildir = (metin, severity = 'success') => { setMesaj(metin); setMesajSeviyesi(severity); mesajRef.current?.(metin, severity); };
   const yukle = useCallback(async (signal) => {
     const sonuc = await svc.dosya(dosyaTakipId, { signal });
     if (!signal?.aborted && kapsam.current === dosyaTakipId) setVeri(sonuc);
@@ -79,18 +82,47 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     if (!aktifMi()) return;
     govde.current = kayit.metin ?? body.metin;
     setForm((f) => ({ ...f, ...kayit, islemTuruId: kimlik(kayit.islemTuru) || f.islemTuruId }));
-    if (yayinla) kayit = await svc.talepYayinla(kayit._id);
+    await yukle();
+    if (!aktifMi()) return;
+    if (yayinla) {
+      try { kayit = await svc.talepYayinla(kayit._id); }
+      catch (error) {
+        const detay = await hataMesaji(error, 'Paylaşım tamamlanamadı.');
+        if (aktifMi()) setHata(`Talep taslak olarak kaydedildi ve müşteri bağlantısında görünmüyor. Yeniden paylaşın. ${detay}`);
+        return;
+      }
+    }
     if (!aktifMi()) return;
     setForm((f) => ({ ...f, ...kayit, islemTuruId: kimlik(kayit.islemTuru) || f.islemTuruId }));
-    await yukle(); bildir(yayinla ? 'Talep müşteri bağlantısında paylaşıldı.' : 'Talep taslağı kaydedildi. Müşteriye görünmesi için paylaşın.');
+    if (yayinla) await yukle();
+    bildir(yayinla ? 'Talep müşteri bağlantısında paylaşıldı.' : 'Talep taslağı kaydedildi. Müşteriye görünmesi için paylaşın.', yayinla ? 'success' : 'warning');
     if (yayinla) setPencere(false);
   });
   const talepSil = (talep) => {
     if (!window.confirm(`Talep ${talep.talepNo} kaldırılsın mı? Müşteri bağlantısında artık görünmez.`)) return;
     islem(async () => { await svc.talepSil(talep._id); await yukle(); bildir('Talep kaldırıldı.'); });
   };
+  const talepPaylas = (talep) => istenenVar(talep) && islem(async (aktifMi) => {
+    await svc.talepYayinla(talep._id);
+    if (!aktifMi()) return;
+    await yukle();
+    if (aktifMi()) bildir(`Talep ${talep.talepNo} müşteri bağlantısında paylaşıldı.`);
+  });
   const linkKopyala = () => islem(async (aktifMi) => {
-    const link = veri?.link?.aktif && veri.link.url ? veri.link : duzenlenebilir ? await svc.link(dosyaTakipId) : null;
+    const guncel = await yukle();
+    if (!aktifMi()) return;
+    const paylasilanlar = (guncel.talepler || []).filter((t) => t.yayinda);
+    if (!paylasilanlar.length) {
+      const taslaklar = guncel.talepler || [];
+      if (taslaklar.length) setAcik(taslaklar[0]._id);
+      bildir(taslaklar.length
+        ? duzenlenebilir
+          ? 'Henüz paylaşılmış talep yok; bağlantı kopyalanmadı. İlgili taslağı inceleyin. Düzenle ile en az bir evrakta Talepte iste seçili olduğundan emin olun, ardından o talebin Müşteriye Paylaş düğmesini kullanın.'
+          : 'Henüz paylaşılmış talep yok; bağlantı kopyalanmadı. Yetkili personelin ilgili taslağı müşteriye paylaşması gerekiyor.'
+        : 'Henüz paylaşılmış talep yok; bağlantı kopyalanmadı. Önce yeni bir evrak talebi oluşturup müşteriye paylaşın.', 'warning');
+      return;
+    }
+    const link = guncel.link?.aktif && guncel.link.url ? guncel.link : duzenlenebilir ? await svc.link(dosyaTakipId) : null;
     if (!aktifMi()) return;
     if (!link?.url) throw new Error('Müşteri bağlantısı henüz oluşturulmamış.');
     await navigator.clipboard.writeText(link.url); await yukle(); bildir('Müşteri bağlantısı kopyalandı.');
@@ -101,7 +133,13 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     if (!aktifMi()) return;
     setForm((f) => ({ ...f, ekler: kayit.ekler || [], yayinda: kayit.yayinda })); setEkDosyalar([]); setEkAciklama(''); await yukle(); bildir('Ek yüklendi. Müşteriye görünmesi için talebi yeniden paylaşın.');
   });
-  const ekIslemi = (fn) => islem(async (aktifMi) => { const kayit = await fn(); if (aktifMi()) { setForm((f) => ({ ...f, ekler: kayit.ekler || [], yayinda: kayit.yayinda })); await yukle(); } });
+  const ekIslemi = (fn) => islem(async (aktifMi) => {
+    const kayit = await fn();
+    if (aktifMi()) {
+      setForm((f) => ({ ...f, ekler: kayit.ekler || [], yayinda: kayit.yayinda })); await yukle();
+      if (aktifMi()) bildir('Ek değişikliği kaydedildi. Talep taslak durumunda; müşteriye görünmesi için yeniden paylaşın.', 'warning');
+    }
+  });
   const dosyaIndir = (talep, dosya, ek, onizle) => {
     const pencere = onizle ? window.open('', '_blank') : null;
     if (pencere) { pencere.opener = null; pencere.document.title = 'Evrak açılıyor'; }
@@ -121,6 +159,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     islem(async () => { dosyayiGoster(await eskiSvc.dosyaIndir(form._id, evrak._id, undefined, sira), ornek); });
   };
   const kilitli = busy || ornekBusy;
+  const paylasilanSayisi = (veri?.talepler || []).filter((t) => t.yayinda).length;
+  const taslakSayisi = (veri?.talepler || []).length - paylasilanSayisi;
   const seciliGrup = listeler.find((l) => l._id === form.islemTuruId);
   const gecerli = !!(form.islemTuruId || form._id) && !!htmlMetin(form.metin).trim()
     && (!seciliGrup?.varyantlar?.length || !!form.varyantKod)
@@ -133,10 +173,12 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
       {(duzenlenebilir || veri?.link?.aktif) && <Button disabled={kilitli || !veri} startIcon={<ContentCopyIcon />} onClick={linkKopyala}>Müşteri Linkini Kopyala</Button>}
       {duzenlenebilir && <Button variant="contained" startIcon={<AddIcon />} disabled={kilitli || !veri} onClick={() => duzenle()}>Yeni Evrak Talebi</Button>}
     </Stack>
-    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Bu talebin bütün evrak istekleri aynı müşteri bağlantısında gösterilir.</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Bu dosyanın yalnız paylaşılan evrak talepleri aynı müşteri bağlantısında gösterilir.</Typography>
+    {veri && <Typography variant="body2" fontWeight={600} sx={{ mb: 2 }}>Paylaşılan: {paylasilanSayisi} · Taslak: {taslakSayisi}</Typography>}
+    {taslakSayisi > 0 && <Alert severity="warning" sx={{ mb: 2 }}>{taslakSayisi} taslak müşteri bağlantısında görünmüyor. {duzenlenebilir ? 'İlgili talebi açıp inceleyin ve Müşteriye Paylaş düğmesini kullanın.' : 'Yetkili personelin ilgili taslağı müşteriye paylaşması gerekiyor.'}</Alert>}
     {veri?.link?.aktif && veri.link.url && <TextField size="small" fullWidth label="Müşteri bağlantısı" value={veri.link.url} InputProps={{ readOnly: true }} sx={{ mb: 2 }} />}
     {hata && <Alert severity="error" sx={{ mb: 2 }}>{hata}</Alert>}
-    {mesaj && <Alert severity="success" sx={{ mb: 2 }}>{mesaj}</Alert>}
+    {mesaj && <Alert severity={mesajSeviyesi} sx={{ mb: 2 }}>{mesaj}</Alert>}
     {!veri && !hata && <CircularProgress size={24} />}
     {veri && !veri.talepler?.length && <Typography color="text.secondary">Henüz evrak talebi oluşturulmadı.</Typography>}
     {(veri?.talepler || []).map((talep) => {
@@ -154,7 +196,9 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
         <AccordionDetails>
           <Typography variant="body2" sx={{ mb: 2 }}>İlk açılış: {tarih(erisim.ilkTarih)} · Son açılış: {tarih(erisim.sonTarih)} · Açılma sayısı: {erisim.sayac || 0}{erisim.sonIp ? ` · Son IP: ${erisim.sonIp}` : ''}</Typography>
           <Box sx={{ overflowWrap: 'anywhere', mb: 2 }} dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(talep.metin || '')) }} />
+          {!talep.yayinda && !istenenVar(talep) && <Alert severity="warning" sx={{ mb: 2 }}>{secimUyarisi}{duzenlenebilir && ' Düzenle düğmesinden evrakları seçebilirsiniz.'}</Alert>}
           {duzenlenebilir && <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+            {!talep.yayinda && <Button variant="contained" disabled={kilitli || !istenenVar(talep)} onClick={() => talepPaylas(talep)}>Müşteriye Paylaş</Button>}
             <Button disabled={kilitli} startIcon={<EditIcon />} onClick={() => duzenle(talep)}>Düzenle</Button>
             <Button disabled={kilitli} color="error" startIcon={<DeleteOutlineIcon />} onClick={() => talepSil(talep)}>Talebi Kaldır</Button>
           </Stack>}
@@ -196,8 +240,12 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     <Dialog open={pencere} onClose={() => !kilitli && setPencere(false)} fullWidth maxWidth="lg">
       <DialogTitle>{form._id ? `Talep ${form.talepNo || ''} Düzenle` : 'Yeni Evrak Talebi'}</DialogTitle>
       <DialogContent dividers>
+        {form._id && <Alert severity={form.yayinda ? 'info' : 'warning'} sx={{ mb: 2 }}>{form.yayinda
+          ? 'Bu talep paylaşılmış durumda. Taslak kaydetmek veya ekleri değiştirmek talebi müşteri bağlantısından gizler; ardından yeniden paylaşın.'
+          : 'Bu talep taslak durumunda ve müşteri bağlantısında görünmüyor. Değişiklikleri tamamlayıp Kaydet ve Müşteriye Paylaş düğmesini kullanın.'}</Alert>}
+        {!istenenVar(form) && <Alert severity="warning" sx={{ mb: 2 }}>{secimUyarisi}</Alert>}
         {hata && <Alert severity="error" sx={{ mb: 2 }}>{hata}</Alert>}
-        {mesaj && <Alert severity="success" sx={{ mb: 2 }}>{mesaj}</Alert>}
+        {mesaj && <Alert severity={mesajSeviyesi} sx={{ mb: 2 }}>{mesaj}</Alert>}
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
           <TextField select fullWidth label="Metin Seçimi" value="" disabled={kilitli} onChange={(e) => {
             const metin = metinler.find((m) => m._id === e.target.value)?.metin || '';
@@ -245,7 +293,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
       <DialogActions>
         <Button disabled={kilitli} onClick={() => setPencere(false)}>Kapat</Button>
         <Button disabled={kilitli || !gecerli} onClick={() => kaydet(false)}>Taslak Kaydet</Button>
-        <Button variant="contained" disabled={kilitli || !gecerli} onClick={() => kaydet(true)}>Kaydet ve Müşteriye Paylaş</Button>
+        <Button variant="contained" disabled={kilitli || !gecerli || !istenenVar(form)} onClick={() => kaydet(true)}>Kaydet ve Müşteriye Paylaş</Button>
       </DialogActions>
     </Dialog>
   </Box>;
