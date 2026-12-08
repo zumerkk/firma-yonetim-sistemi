@@ -24,12 +24,14 @@ export default function EvrakTalepPublic() {
   const [hata, setHata] = useState('');
   const [onizleme, setOnizleme] = useState(null);
   const [yuklemeDurumlari, setYuklemeDurumlari] = useState({});
+  const [taslakDurumlari, setTaslakDurumlari] = useState({});
+  const gonderimHazirliklari = useRef({});
   const istek = useRef(null);
   const satirlar = useRef({});
   const kaydirilan = useRef(null);
 
   useEffect(() => {
-    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy(''); setOnizleme(null); setYuklemeDurumlari({}); kaydirilan.current = null;
+    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy(''); setOnizleme(null); setYuklemeDurumlari({}); setTaslakDurumlari({}); gonderimHazirliklari.current = {}; kaydirilan.current = null;
     svc.publicListe(token, { signal: controller.signal })
       .then((r) => { if (!controller.signal.aborted) setVeri(r); })
       .catch((e) => { if (!controller.signal.aborted) setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya kapatılmış.'); });
@@ -64,6 +66,7 @@ export default function EvrakTalepPublic() {
   const durumGuncelle = (talepId, bilgi) => {
     const guncel = {
       ...(bilgi.tamamlanma ? { tamamlanma: bilgi.tamamlanma } : {}),
+      ...(typeof bilgi.gonderimeHazir === 'boolean' ? { gonderimeHazir: bilgi.gonderimeHazir } : {}),
       ...(typeof bilgi.gonderildi === 'boolean' ? { gonderildi: bilgi.gonderildi, gonderimTarihi: bilgi.gonderimTarihi || null } : {})
     };
     setDetaylar((d) => d[talepId] ? { ...d, [talepId]: { ...d[talepId], ...guncel } } : d);
@@ -72,15 +75,23 @@ export default function EvrakTalepPublic() {
 
   const gonder = async (talepId) => {
     if (busy || yuklemeDurumlari[talepId]) return;
+    const hazirlik = gonderimHazirliklari.current[talepId];
+    if (hazirlik && !hazirlik.taslakHazir) return;
     const controller = new AbortController(); istek.current = controller; setBusy(talepId); setHata('');
     try {
+      if (hazirlik?.kaydet) {
+        const guncel = await hazirlik.kaydet();
+        if (controller.signal.aborted) return;
+        durumGuncelle(talepId, guncel);
+        if (guncel.gonderimeHazir !== true) throw new Error('İstenen evrakları yükleyin veya yükleyemediklerinizin yanına açıklama yazın.');
+      }
       const sonuc = await svc.publicGonder(token, talepId, { signal: controller.signal });
       if (!controller.signal.aborted) durumGuncelle(talepId, sonuc);
     } catch (e) {
       if (!controller.signal.aborted) {
         const eksikler = e?.response?.data?.eksikEvraklar;
-        setHata(eksikler?.length ? `Eksik evraklar: ${eksikler.join(', ')}. Göndermeden önce bu evrakları yükleyin.`
-          : e?.response?.data?.message || 'Evraklar gönderilemedi. Lütfen yeniden deneyin.');
+        setHata(eksikler?.length ? `Eksik evraklar: ${eksikler.join(', ')}. Bu evrakları yükleyin veya yanlarına açıklama yazın.`
+          : e?.response?.data?.message || e?.message || 'Evraklar gönderilemedi. Lütfen yeniden deneyin.');
       }
     } finally {
       if (!controller.signal.aborted) setBusy('');
@@ -119,9 +130,9 @@ export default function EvrakTalepPublic() {
       {veri?.talepler?.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>İçeriği ve evrak yükleme alanlarını açmak için ilgili talebi seçin.</Typography>}
       {(veri?.talepler || []).map((t) => {
         const talepId = kimlik(t); const detay = detaylar[talepId];
-        const tamamlanma = detay?.tamamlanma || t.tamamlanma;
-        const gonderildi = detay?.gonderildi === true;
-        const hazir = tamamlanma?.istenen > 0 && tamamlanma.gelen >= tamamlanma.istenen;
+        const taslak = taslakDurumlari[talepId];
+        const gonderildi = detay?.gonderildi === true && !taslak?.degisiklikVar;
+        const hazir = taslak ? taslak.taslakHazir : detay?.gonderimeHazir === true;
         return <Accordion key={talepId} expanded={acik === talepId} disabled={!!busy && busy !== talepId}
           ref={(el) => { satirlar.current[talepId] = el; }} onChange={(_, expanded) => talebiAc(talepId, expanded)} disableGutters sx={{ mb: 1, scrollMarginTop: 16 }}>
           <AccordionSummary expandIcon={busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}>
@@ -148,9 +159,14 @@ export default function EvrakTalepPublic() {
                 {!(detay.ekler || detay.mailEkleri || []).length && <Typography variant="body2" color="text.secondary">Bu talebe ek konulmamış.</Typography>}
               </Box>
               <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu
-                onBilgi={(bilgi) => durumGuncelle(talepId, bilgi)} onIslemDurumu={(suruyor) => setYuklemeDurumlari((d) => ({ ...d, [talepId]: suruyor }))} />
+                gonderimSuruyor={busy === talepId}
+                onBilgi={(bilgi) => durumGuncelle(talepId, bilgi)} onIslemDurumu={(suruyor) => setYuklemeDurumlari((d) => ({ ...d, [talepId]: suruyor }))}
+                onGonderimHazirligi={(durum) => {
+                  gonderimHazirliklari.current[talepId] = durum;
+                  setTaslakDurumlari((d) => ({ ...d, [talepId]: durum ? { taslakHazir: durum.taslakHazir, degisiklikVar: durum.degisiklikVar } : null }));
+                }} />
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap', mt: 2 }}>
-                {!gonderildi && !hazir && <Typography variant="body2" color="text.secondary">Göndermek için istenen evrakların tamamını yükleyin.</Typography>}
+                <Typography variant="body2" color="text.secondary">İstenen evrakların tamamını yükleyin. Yükleyemediğiniz evrakların yanına açıklama yazınız.</Typography>
                 {gonderildi && <Typography role="status" variant="body2" color="text.secondary">Evraklarınız gönderildi{detay.gonderimTarihi ? `: ${tarih(detay.gonderimTarihi)}` : '.'}</Typography>}
                 <Button variant="contained" color="error" onClick={() => gonder(talepId)} disabled={gonderildi || !hazir || !!busy || !!yuklemeDurumlari[talepId]}
                   sx={{ width: '4cm', minHeight: '1.5cm', maxWidth: '100%', fontWeight: 700, fontSize: 16 }}>

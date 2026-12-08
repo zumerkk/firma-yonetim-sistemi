@@ -24,7 +24,24 @@ import usePanoDosyaYapistir from '../../hooks/usePanoDosyaYapistir';
 import svc from '../../services/islemEvrakService';
 import { editoreHazirla, htmlTemizle } from '../../utils/mailHtml';
 
-const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu = false, onBilgi, onIslemDurumu }) => {
+const aciklamaDurumu = (bilgi, nedenler) => {
+  const evraklar = bilgi?.istenenEvraklar || [];
+  const satirlar = evraklar.map((e) => {
+    const taslakVar = Object.prototype.hasOwnProperty.call(nedenler, e.id);
+    const kayitli = e.yuklenememeNedeni || '';
+    const metin = taslakVar ? nedenler[e.id] : kayitli;
+    const degisti = taslakVar && (metin !== kayitli || e.aciklamaGecerli !== true) && (!!metin.trim() || e.dosyaGeldi !== true);
+    return { id: e.id, neden: metin, degisti,
+      hazir: e.dosyaGeldi === true || (taslakVar ? !!metin.trim() : e.aciklamaGecerli === true) };
+  });
+  return {
+    taslakHazir: satirlar.length > 0 && satirlar.every((s) => s.hazir),
+    degisiklikVar: satirlar.some((s) => s.degisti),
+    kaydedilecek: satirlar.filter((s) => s.degisti && s.neden.trim()).map(({ id, neden }) => ({ id, neden }))
+  };
+};
+
+const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu = false, onBilgi, onIslemDurumu, onGonderimHazirligi, gonderimSuruyor = false }) => {
   const params = useParams();
   const token = verilenToken || params.token;
   const [bilgi, setBilgi] = useState(null);
@@ -45,17 +62,23 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
   const [onizleme, setOnizleme] = useState(null);
   const bilgiBildirimRef = useRef(onBilgi); bilgiBildirimRef.current = onBilgi;
   const islemBildirimRef = useRef(onIslemDurumu); islemBildirimRef.current = onIslemDurumu;
+  const hazirlikBildirimRef = useRef(onGonderimHazirligi); hazirlikBildirimRef.current = onGonderimHazirligi;
+  const gonderimKaydetRef = useRef(null);
+  const notKayitRef = useRef(false);
+  const bilgiRef = useRef(bilgi); bilgiRef.current = bilgi;
+  const nedenlerRef = useRef(nedenler); nedenlerRef.current = nedenler;
   const tokenRef = useRef(token); tokenRef.current = token;
   const yasiyorRef = useRef(true);
   const onizlemeEtkin = gomulu && bilgiNotu;
+  const kilitli = yukleniyor || gonderimSuruyor;
 
   useEffect(() => {
     yasiyorRef.current = true;
-    return () => { yasiyorRef.current = false; islemBildirimRef.current?.(false); };
+    return () => { yasiyorRef.current = false; islemBildirimRef.current?.(false); hazirlikBildirimRef.current?.(null); };
   }, []);
   useEffect(() => { islemBildirimRef.current?.(loading || yukleniyor); }, [loading, yukleniyor]);
 
-  const yukle = useCallback(async (sessiz = false) => {
+  const yukle = useCallback(async (sessiz = false, hatayiIlet = false) => {
     if (!sessiz) setLoading(true);
     try {
       const veri = await svc.publicBilgi(token);
@@ -63,8 +86,10 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
       setBilgi(veri);
       bilgiBildirimRef.current?.(veri);
       setHata('');
+      return veri;
     } catch (e) {
       if (yasiyorRef.current && tokenRef.current === token) setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya süresi dolmuş.');
+      if (hatayiIlet) throw e;
     } finally { if (yasiyorRef.current && tokenRef.current === token) setLoading(false); }
   }, [token]);
 
@@ -72,6 +97,9 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
     setBilgi(null); setOnizleme(null); setSeciliEvrak(''); setNedenler({}); setNedenAcik({}); setYukleyenAdi('');
     yukle();
   }, [yukle]);
+  useEffect(() => {
+    if (onizlemeEtkin) hazirlikBildirimRef.current?.({ ...aciklamaDurumu(bilgi, nedenler), kaydet: () => gonderimKaydetRef.current() });
+  }, [bilgi, nedenler, onizlemeEtkin]);
 
   // Dosya seçimi ve panodan yapıştırma aynı yükleme yolunu kullanır
   const dosyalariYukle = async (files, evrakId = seciliEvrak) => {
@@ -161,17 +189,48 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
   };
 
   const nedenKaydet = async (evrakId) => {
+    if (gonderimSuruyor || notKayitRef.current) return;
+    notKayitRef.current = true;
     setYukleniyor(true); setHata(''); setSonuc('');
     try {
       const neden = nedenler[evrakId] ?? bilgi?.istenenEvraklar?.find((e) => e.id === evrakId)?.yuklenememeNedeni ?? '';
       const r = await svc.publicNedenKaydet(token, { istenenEvrakId: evrakId, neden });
+      if (!yasiyorRef.current || tokenRef.current !== token) return;
       setSonuc(r.message);
-      await yukle(true);
+      await yukle(true, onizlemeEtkin);
+      if (!yasiyorRef.current || tokenRef.current !== token) return;
+      if (onizlemeEtkin) setNedenler((onceki) => { const yeni = { ...onceki }; if (yeni[evrakId] === neden) delete yeni[evrakId]; return yeni; });
       setNedenAcik(prev => ({ ...prev, [evrakId]: false }));
     } catch (err) {
-      setHata(err?.response?.data?.message || 'Neden kaydedilemedi.');
-    } finally { setYukleniyor(false); }
+      if (yasiyorRef.current && tokenRef.current === token) setHata(err?.response?.data?.message || 'Neden kaydedilemedi.');
+    } finally { notKayitRef.current = false; if (yasiyorRef.current && tokenRef.current === token) setYukleniyor(false); }
   };
+
+  const gonderimIcinKaydet = async () => {
+    if (notKayitRef.current) throw new Error('Açıklama kaydı sürüyor. Lütfen tamamlanmasını bekleyin.');
+    const durum = aciklamaDurumu(bilgiRef.current, nedenlerRef.current);
+    if (!durum.taslakHazir) throw new Error('İstenen evrakları yükleyin veya yükleyemediklerinizin yanına açıklama yazın.');
+    notKayitRef.current = true; setYukleniyor(true); setHata(''); setSonuc('');
+    try {
+      for (const kayit of durum.kaydedilecek) {
+        await svc.publicNedenKaydet(token, { istenenEvrakId: kayit.id, neden: kayit.neden });
+        if (!yasiyorRef.current || tokenRef.current !== token) throw new DOMException('Talep kapatıldı.', 'AbortError');
+      }
+      const guncel = await yukle(true, true);
+      if (!yasiyorRef.current || tokenRef.current !== token || !guncel) throw new DOMException('Talep kapatıldı.', 'AbortError');
+      if (guncel.gonderimeHazir !== true) throw new Error('İstenen evrakları yükleyin veya yükleyemediklerinizin yanına açıklama yazın.');
+      setNedenler((onceki) => {
+        const yeni = { ...onceki };
+        durum.kaydedilecek.forEach((kayit) => { if (yeni[kayit.id] === kayit.neden) delete yeni[kayit.id]; });
+        return yeni;
+      });
+      return guncel;
+    } catch (e) {
+      if (yasiyorRef.current && tokenRef.current === token) setHata(e?.response?.data?.message || e?.message || 'Açıklamalar kaydedilemedi. Lütfen yeniden deneyin.');
+      throw e;
+    } finally { notKayitRef.current = false; if (yasiyorRef.current && tokenRef.current === token) setYukleniyor(false); }
+  };
+  gonderimKaydetRef.current = gonderimIcinKaydet;
 
   const ekBelgeKaydet = async () => {
     setYukleniyor(true); setHata(''); setSonuc('');
@@ -186,7 +245,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
   };
 
   // 📋 Panodan yapıştırma (müşteri: kopyalanan görseli direkt yapıştırma)
-  usePanoDosyaYapistir(dosyalariYukle, { aktif: !yukleniyor && !onizleme && !!seciliEvrak });
+  usePanoDosyaYapistir(dosyalariYukle, { aktif: !kilitli && !onizleme && !!seciliEvrak });
 
   if (loading) {
     return <Box sx={{ p: 6, display: 'flex', justifyContent: 'center' }}><CircularProgress /></Box>;
@@ -243,6 +302,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
       )}
 
       <Paper sx={{ p: 3, mb: 2 }}>
+        {onizlemeEtkin && <Typography sx={{ color: 'error.main', fontWeight: 800, fontSize: { xs: 18, sm: 22 }, lineHeight: 1.5, mb: 2 }}>YÜKLEDİĞİNİZ EVRAKLAR KAPATILDIĞINDA KAYITLI KALIR, DAHA SONRA DEVAM EDEBİLİRSİNİZ.</Typography>}
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>İstenen Evraklar</Typography>
         <Stack spacing={1}>
           {(bilgi.istenenEvraklar || []).map((e) => (
@@ -264,10 +324,10 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                 </Box>
                 {e.tekrarIstendi && <Chip label="Tekrar yükleyin" size="small" color="error" />}
                 {e.geldiMi && <Chip label={e.yuklenememeNedeni ? (bilgiNotu ? 'Bilgi notu eklendi' : 'Neden bildirildi') : 'Yüklendi'} size="small" color="success" />}
-                <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={yukleniyor}
+                <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={kilitli}
                   onClick={() => setSeciliEvrak(e.id)}>
                   Dosya yükle
-                  <input hidden type="file" multiple aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
+                  <input hidden type="file" multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
                 </Button>
                 {!bilgiNotu && <Button size="small" disabled={yukleniyor} onClick={() => {
                   setNedenAcik(prev => ({ ...prev, [e.id]: !prev[e.id] }));
@@ -281,17 +341,17 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                 {(Array.isArray(e.ornekDosyalar) ? e.ornekDosyalar
                   : (e.ornekDosyaVar ? [{ indeks: 0, dosyaAdi: e.ornekDosyaAdi }] : [])).map((ornek, i) => onizlemeEtkin
                   ? <Stack key={ornek.indeks ?? i} direction="row" spacing={0.5} alignItems="center" useFlexGap flexWrap="wrap">
-                    <Button size="small" startIcon={<VisibilityIcon />} disabled={yukleniyor} sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekOnizle(e, ornek)}>{ornek.dosyaAdi || 'Örnek önizle'}</Button>
-                    <Button size="small" startIcon={<DownloadIcon />} disabled={yukleniyor} aria-label={`${ornek.dosyaAdi || 'Örnek'} indir`} onClick={() => ornekIndir(e, ornek)}>İndir</Button>
+                    <Button size="small" startIcon={<VisibilityIcon />} disabled={kilitli} sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekOnizle(e, ornek)}>{ornek.dosyaAdi || 'Örnek önizle'}</Button>
+                    <Button size="small" startIcon={<DownloadIcon />} disabled={kilitli} aria-label={`${ornek.dosyaAdi || 'Örnek'} indir`} onClick={() => ornekIndir(e, ornek)}>İndir</Button>
                   </Stack>
                   : <Button key={ornek.indeks ?? i} size="small" startIcon={<DownloadIcon />} disabled={yukleniyor}
                     sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekIndir(e, ornek)}>{ornek.dosyaAdi || 'Örnek indir'}</Button>)}
               </Stack>
               {bilgiNotu && <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
                 <TextField size="small" label="Bilgi notu ekle" value={nedenler[e.id] ?? e.yuklenememeNedeni ?? ''}
-                  sx={{ width: { xs: '100%', sm: '5cm' } }} inputProps={{ maxLength: 2000, 'aria-label': `${e.ad} bilgi notu` }} disabled={yukleniyor}
+                  sx={{ width: { xs: '100%', sm: '5cm' } }} inputProps={{ maxLength: 2000, 'aria-label': `${e.ad} bilgi notu` }} disabled={kilitli}
                   onChange={(event) => { const value = event.target.value; setNedenler(prev => ({ ...prev, [e.id]: value })); }} />
-                <Button size="small" variant="outlined" disabled={yukleniyor || !(nedenler[e.id] ?? e.yuklenememeNedeni)?.trim()}
+                <Button size="small" variant="outlined" disabled={kilitli || !(nedenler[e.id] ?? e.yuklenememeNedeni)?.trim()}
                   onClick={() => nedenKaydet(e.id)}>Notu Kaydet</Button>
               </Stack>}
               {!bilgiNotu && nedenAcik[e.id] && <Stack spacing={1} sx={{ mt: 1 }}>
@@ -320,15 +380,15 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                 : <RadioButtonUncheckedIcon sx={{ color: '#cbd5e1', fontSize: 20 }} />}
               <Typography variant="body2" sx={{ flex: 1, fontWeight: 600, overflowWrap: 'anywhere' }}>{e.ad}</Typography>
               {e.geldiMi && <Chip label="Yüklendi" size="small" color="success" />}
-              <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={yukleniyor}
+              <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={kilitli}
                 onClick={() => setSeciliEvrak(e.id)}>
                 Dosya yükle
-                <input hidden type="file" multiple aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
+                <input hidden type="file" multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
               </Button>
               {/* Müşteri (23.10.2026): "Burada eklediklerimizi silemiyoruz" */}
               <Tooltip title="Listeden kaldır">
                 <span>
-                  <IconButton size="small" color="error" aria-label={`${e.ad} kaldır`} disabled={yukleniyor} onClick={() => ekBelgeSil(e)}>
+                  <IconButton size="small" color="error" aria-label={`${e.ad} kaldır`} disabled={kilitli} onClick={() => ekBelgeSil(e)}>
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
                 </span>
@@ -337,15 +397,15 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
           ))}
           {ekFormAcik ? (
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-              <TextField size="small" fullWidth autoFocus label="Belge adı" placeholder="ör. Kira sözleşmesi"
+              <TextField size="small" fullWidth autoFocus disabled={kilitli} label="Belge adı" placeholder="ör. Kira sözleşmesi"
                 value={ekAd} onChange={(e) => setEkAd(e.target.value)} inputProps={{ maxLength: 200 }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && ekAd.trim().length >= 2) ekBelgeKaydet(); }} />
-              <Button variant="contained" disabled={yukleniyor || ekAd.trim().length < 2} onClick={ekBelgeKaydet}>Kaydet</Button>
-              <Button disabled={yukleniyor} onClick={() => { setEkFormAcik(false); setEkAd(''); }}>Vazgeç</Button>
+              <Button variant="contained" disabled={kilitli || ekAd.trim().length < 2} onClick={ekBelgeKaydet}>Kaydet</Button>
+              <Button disabled={kilitli} onClick={() => { setEkFormAcik(false); setEkAd(''); }}>Vazgeç</Button>
             </Stack>
           ) : (
             <Box>
-              <Button size="small" startIcon={<AddIcon />} disabled={yukleniyor || (bilgi.ekBelgeler || []).length >= (bilgi.ekBelgeSiniri || 20)}
+              <Button size="small" startIcon={<AddIcon />} disabled={kilitli || (bilgi.ekBelgeler || []).length >= (bilgi.ekBelgeSiniri || 20)}
                 onClick={() => setEkFormAcik(true)}>
                 Ek belge ekle
               </Button>
@@ -356,7 +416,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
 
       <Paper sx={{ p: 3 }}>
         <Stack spacing={2}>
-          <TextField size="small" label="Adınız (opsiyonel)" value={yukleyenAdi}
+          <TextField size="small" disabled={kilitli} label="Adınız (opsiyonel)" value={yukleyenAdi}
             onChange={(e) => setYukleyenAdi(e.target.value)} />
           <UploadProgress active={yukleniyor} {...(yukleme || {})} />
           {sonuc && <Alert severity="success">{sonuc}</Alert>}

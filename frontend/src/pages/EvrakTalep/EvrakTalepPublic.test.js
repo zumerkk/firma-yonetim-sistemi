@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import Public from './EvrakTalepPublic';
 import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
@@ -15,8 +15,22 @@ const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
   { _id: 't2', talepNo: 2, talepTarihi: '2026-12-05T13:00:00Z', yeni: true }
 ] };
 const detay = { uploadToken: 'child-1', metin: '<p>Sayın <b>Yetkili</b></p><script>kotu()</script>', ekler: [{ id: 'ek1', dosyaAdi: 'talimat.pdf', aciklama: 'İmzalı gönderin.', mimeType: 'application/pdf' }],
-  firmaAdi: 'Firma A', istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası' }], maxUploadMB: 100, tamamlanma: { gelen: 0, istenen: 1, oran: 0 }, gonderildi: false };
+  firmaAdi: 'Firma A', istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası', dosyaGeldi: false, aciklamaGecerli: false }], maxUploadMB: 100, tamamlanma: { gelen: 0, istenen: 1, oran: 0 }, gonderildi: false, gonderimeHazir: false };
 const ac = () => render(<MemoryRouter initialEntries={['/evrak-talep/group-token']}><Routes><Route path="/evrak-talep/:token" element={<Public />} /></Routes></MemoryRouter>);
+const aciklamaSunucusu = ({ dosya = false, tumDosyalar = false, not = '', notGecerli = false, gonderildi = false } = {}) => {
+  let satirlar = [
+    { id: 'e1', ad: 'Vergi Levhası', dosyaGeldi: dosya || tumDosyalar, aciklamaGecerli: notGecerli, yuklenememeNedeni: not },
+    { id: 'e2', ad: 'İmza Sirküleri', dosyaGeldi: tumDosyalar, aciklamaGecerli: notGecerli, yuklenememeNedeni: not }
+  ];
+  let iletildi = gonderildi;
+  const oku = () => ({ ...detay, istenenEvraklar: satirlar, tamamlanma: { gelen: satirlar.filter((s) => s.dosyaGeldi).length, istenen: 2 },
+    gonderimeHazir: satirlar.every((s) => s.dosyaGeldi || s.aciklamaGecerli), gonderildi: iletildi });
+  const kaydet = ({ istenenEvrakId, neden }) => { satirlar = satirlar.map((s) => s.id === istenenEvrakId ? { ...s, yuklenememeNedeni: neden, aciklamaGecerli: true } : s); iletildi = false; };
+  svc.publicAc.mockImplementation(async () => oku()); eskiSvc.publicBilgi.mockImplementation(async () => oku());
+  eskiSvc.publicNedenKaydet.mockImplementation(async (_token, body) => { kaydet(body); return { message: 'Not kaydedildi.' }; });
+  svc.publicGonder.mockImplementation(async () => { iletildi = true; return oku(); });
+  return { oku, kaydet };
+};
 const onizlemeDosyasi = () => DosyaOnizlemeDialog.mock.calls[DosyaOnizlemeDialog.mock.calls.length - 1][0].dosya;
 beforeEach(() => {
   jest.clearAllMocks(); svc.publicListe.mockResolvedValue(index); svc.publicAc.mockResolvedValue(detay); eskiSvc.publicBilgi.mockResolvedValue(detay);
@@ -61,7 +75,8 @@ test('yeni görünüm bilgi notunu tek satırda ve dosyayı açılan talebin ana
 });
 
 test('dosyalar tam olsa bile gönderim kendiliğinden yapılmaz; açık GÖNDER sonrası Gönderildi kalıcı gösterilir', async () => {
-  let guncel = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: false };
+  let guncel = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: false, gonderimeHazir: true,
+    istenenEvraklar: [{ ...detay.istenenEvraklar[0], dosyaGeldi: true }] };
   svc.publicAc.mockImplementation(async () => guncel); eskiSvc.publicBilgi.mockImplementation(async () => guncel);
   svc.publicGonder.mockImplementation(async () => {
     guncel = { ...guncel, gonderildi: true, gonderimTarihi: '2026-12-08T10:00:00Z' }; return guncel;
@@ -78,7 +93,8 @@ test('dosyalar tam olsa bile gönderim kendiliğinden yapılmaz; açık GÖNDER 
 });
 
 test('sonradan eklenen dosya gönderim durumunu yeniler; yükleme bitmeden yeniden GÖNDER yapılamaz', async () => {
-  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: true, gonderimTarihi: '2026-12-08T10:00:00Z' };
+  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: true, gonderimeHazir: true, gonderimTarihi: '2026-12-08T10:00:00Z',
+    istenenEvraklar: [{ ...detay.istenenEvraklar[0], dosyaGeldi: true }] };
   svc.publicAc.mockResolvedValue(tamam); eskiSvc.publicBilgi.mockResolvedValueOnce(tamam).mockResolvedValue({ ...tamam, gonderildi: false, gonderimTarihi: null });
   let bitir; eskiSvc.publicYukle.mockImplementation(() => new Promise((resolve) => { bitir = resolve; }));
   ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
@@ -92,7 +108,8 @@ test('sonradan eklenen dosya gönderim durumunu yeniler; yükleme bitmeden yenid
 });
 
 test('sunucunun gönderim sırasında bulduğu eksik evrakların adları gösterilir ve Gönderildi yazılmaz', async () => {
-  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 } };
+  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderimeHazir: true,
+    istenenEvraklar: [{ ...detay.istenenEvraklar[0], dosyaGeldi: true }] };
   svc.publicAc.mockResolvedValue(tamam); eskiSvc.publicBilgi.mockResolvedValue(tamam);
   svc.publicGonder.mockRejectedValue({ response: { data: { message: 'Eksik evrak var.', eksikEvraklar: ['Vergi Levhası', 'İmza Sirküleri'] } } });
   ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
@@ -100,6 +117,112 @@ test('sunucunun gönderim sırasında bulduğu eksik evrakların adları göster
   fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Eksik evraklar: Vergi Levhası, İmza Sirküleri');
   expect(screen.queryByRole('button', { name: 'Gönderildi', exact: true })).not.toBeInTheDocument();
+});
+
+test.each([true, false])('açıklama yazmak butonu açar; GÖNDER tüm taslakları kaydettikten sonra gerçek dosya sayısıyla gönderir (ilk dosya:%s)', async (dosya) => {
+  const sunucu = aciklamaSunucusu({ dosya });
+  const bitir = [];
+  eskiSvc.publicNedenKaydet.mockImplementation((_token, body) => new Promise((resolve) => { bitir.push(() => { sunucu.kaydet(body); resolve({ message: 'Not kaydedildi.' }); }); }));
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  const ikinciNot = await screen.findByLabelText('İmza Sirküleri bilgi notu');
+  expect(screen.getByText('YÜKLEDİĞİNİZ EVRAKLAR KAPATILDIĞINDA KAYITLI KALIR, DAHA SONRA DEVAM EDEBİLİRSİNİZ.')).toBeVisible();
+  expect(screen.getByText('İstenen evrakların tamamını yükleyin. Yükleyemediğiniz evrakların yanına açıklama yazınız.')).toBeVisible();
+  if (!dosya) fireEvent.change(screen.getByLabelText('Vergi Levhası bilgi notu'), { target: { value: 'Vergi belgesi hazırlanıyor.' } });
+  fireEvent.change(ikinciNot, { target: { value: 'İmza belgesi yarın gönderilecek.' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  expect(eskiSvc.publicNedenKaydet).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  await waitFor(() => expect(eskiSvc.publicNedenKaydet).toHaveBeenCalledTimes(1));
+  expect(ikinciNot).toBeDisabled(); expect(svc.publicGonder).not.toHaveBeenCalled();
+  const kayitSayisi = dosya ? 1 : 2;
+  for (let i = 0; i < kayitSayisi; i += 1) {
+    await waitFor(() => expect(eskiSvc.publicNedenKaydet).toHaveBeenCalledTimes(i + 1));
+    expect(svc.publicGonder).not.toHaveBeenCalled();
+    await act(async () => { bitir[i](); });
+  }
+  expect(await screen.findByRole('button', { name: 'Gönderildi', exact: true })).toBeDisabled();
+  expect(svc.publicGonder).toHaveBeenCalledTimes(1); expect(sunucu.oku().tamamlanma.gelen).toBe(dosya ? 1 : 0);
+});
+
+test('açıklama kaydı başarısız olursa taslak korunur ve GÖNDER POST yapılmaz; aynı metinle yeniden denenir', async () => {
+  aciklamaSunucusu({ dosya: true });
+  eskiSvc.publicNedenKaydet.mockRejectedValueOnce({ response: { data: { message: 'Açıklama kaydı başarısız.' } } });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  fireEvent.change(await screen.findByLabelText('İmza Sirküleri bilgi notu'), { target: { value: 'İmza yenileniyor.' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  await screen.findAllByText('Açıklama kaydı başarısız.');
+  expect(screen.getByLabelText('İmza Sirküleri bilgi notu')).toHaveValue('İmza yenileniyor.');
+  expect(svc.publicGonder).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  await screen.findByRole('button', { name: 'Gönderildi', exact: true });
+  expect(svc.publicGonder).toHaveBeenCalledTimes(1);
+});
+
+test('Notu Kaydet başarılı olup sonraki yenileme hata verirse yeni açıklama ekranda korunur', async () => {
+  aciklamaSunucusu({ dosya: true });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  const not = await screen.findByLabelText('İmza Sirküleri bilgi notu');
+  fireEvent.change(not, { target: { value: 'Yenileme başarısız olsa da bu açıklama korunmalı.' } });
+  eskiSvc.publicBilgi.mockRejectedValueOnce({ response: { data: { message: 'Not sonrası yenileme başarısız.' } } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Notu Kaydet', exact: true })[1]);
+  await screen.findByText('Not sonrası yenileme başarısız.');
+  expect(not).toHaveValue('Yenileme başarısız olsa da bu açıklama korunmalı.'); expect(svc.publicGonder).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Notu Kaydet', exact: true })[1]).toBeEnabled());
+  fireEvent.click(screen.getAllByRole('button', { name: 'Notu Kaydet', exact: true })[1]);
+  await waitFor(() => expect(screen.queryByText('Not sonrası yenileme başarısız.')).not.toBeInTheDocument());
+  expect(not).toHaveValue('Yenileme başarısız olsa da bu açıklama korunmalı.');
+  expect(eskiSvc.publicNedenKaydet).toHaveBeenCalledTimes(2);
+});
+
+test('eski geçersiz not hazır sayılmaz; açık Notu Kaydet ile yenilenen açıklama tekrar açıldığında kalır', async () => {
+  aciklamaSunucusu({ dosya: true, not: 'Eski not', notGecerli: false });
+  const { unmount } = ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  const not = await screen.findByLabelText('İmza Sirküleri bilgi notu');
+  expect(not).toHaveValue('Eski not'); expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeDisabled();
+  fireEvent.change(not, { target: { value: '   ' } });
+  expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeDisabled();
+  fireEvent.change(not, { target: { value: 'Güncel açıklama' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Notu Kaydet', exact: true })[1]);
+  await screen.findByText('Not kaydedildi.');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  unmount(); ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  expect(await screen.findByLabelText('İmza Sirküleri bilgi notu')).toHaveValue('Güncel açıklama');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  expect(svc.publicGonder).not.toHaveBeenCalled();
+});
+
+test('kaydedilmiş geçerli açıklamayı boşaltmak eksik dosyayı hazır göstermez', async () => {
+  aciklamaSunucusu({ not: 'Kaydedilmiş açıklama', notGecerli: true });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('İmza Sirküleri bilgi notu'), { target: { value: ' \t ' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeDisabled());
+  expect(svc.publicGonder).not.toHaveBeenCalled();
+});
+
+test('gönderilmiş talepte açıklama düzenlenince GÖNDER döner, başarılı kayıt ve gönderim sonrası Gönderildi olur', async () => {
+  const sunucu = aciklamaSunucusu({ dosya: true, not: 'Önceki açıklama', notGecerli: true, gonderildi: true });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  await screen.findByRole('button', { name: 'Gönderildi', exact: true });
+  fireEvent.change(await screen.findByLabelText('İmza Sirküleri bilgi notu'), { target: { value: 'Yeni açıklama' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  expect(sunucu.oku().gonderildi).toBe(true); expect(eskiSvc.publicNedenKaydet).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  await screen.findByRole('button', { name: 'Gönderildi', exact: true });
+  expect(eskiSvc.publicNedenKaydet).toHaveBeenCalledWith('child-1', { istenenEvrakId: 'e2', neden: 'Yeni açıklama' });
+  expect(svc.publicGonder).toHaveBeenCalledTimes(1);
+});
+
+test('dosyası zaten gelen satırdaki boş açıklama taslağı gönderilmiş talebi sonsuz GÖNDER durumuna düşürmez', async () => {
+  aciklamaSunucusu({ tumDosyalar: true, not: 'Önceki not', notGecerli: true, gonderildi: true });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  await screen.findByRole('button', { name: 'Gönderildi', exact: true });
+  fireEvent.change(await screen.findByLabelText('Vergi Levhası bilgi notu'), { target: { value: '  ' } });
+  expect(screen.getByRole('button', { name: 'Gönderildi', exact: true })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'GÖNDER', exact: true })).not.toBeInTheDocument();
+  expect(eskiSvc.publicNedenKaydet).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
 });
 
 test('açılmayan veya yetkisi kapanan talepte metin ve dosya alanları açılmaz', async () => {

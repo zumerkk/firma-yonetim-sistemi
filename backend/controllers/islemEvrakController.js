@@ -605,6 +605,8 @@ exports.publicBilgi = async (req, res) => {
     if (!sonuc) return res.status(404).json({ success: false, message: 'Bağlantı bulunamadı veya geçersiz.' });
     if (sonuc.expired) return res.status(410).json({ success: false, message: 'Bağlantının süresi dolmuş. Lütfen yetkiliyle iletişime geçin.' });
     const { talep } = sonuc;
+    const yanitDurumlari = talep.evrakTalepSistemi ? new Map(require('../utils/evrakTalepDurumu').evrakTalepYanitlari(talep)
+      .map(({ evrak, dosyaGeldi, aciklamaGecerli }) => [String(evrak._id), { dosyaGeldi, aciklamaGecerli }])) : null;
     // Eski kayıttaki mailGovdesi gönderimden sonra değişmiş bir taslak olabilir.
     // Yalnız SMTP tarafından kabul edilen gönderimin ayrı kopyası paylaşılır.
     const gonderilenMail = !talep.evrakTalepSistemi && talep.sonGonderilenMail?.tarih ? talep.sonGonderilenMail : null;
@@ -631,6 +633,7 @@ exports.publicBilgi = async (req, res) => {
         // hiç bahsedilmeyen bir belgeyi portalde görüp kafası karışıyordu.
         istenenEvraklar: (talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e) => ({
           id: e._id, ad: e.ad, aciklama: e.aciklama, zorunlu: e.zorunlu, geldiMi: e.geldiMi, yuklenememeNedeni: e.yuklenememeNedeni || '',
+          ...(yanitDurumlari && yanitDurumlari.get(String(e._id))),
           // Personel "eksik / hatalı" dediyse firma bunu ve notunu görür; yeni dosya gelene kadar bekler
           tekrarIstendi: !!e.tekrarIstemeTarihi && !e.geldiMi,
           tekrarIstemeNotu: e.tekrarIstemeTarihi ? (e.tekrarIstemeNotu || '') : '',

@@ -211,7 +211,7 @@ test.each([BASE, '/api/islem-evrak'])('%s kaldırma talebi listeden ve public ba
  expect((await admin('delete', `${base}/talepler/${record._id}`)).status).toBe(404);
 });
 
-test('ilerleme seçilen farklı dosya yuvalarını sayar; bilgi notu ve fazladan dosya tamamlanma değildir', async () => {
+test('ilerleme farklı dosya yuvalarını sayar; kayıtlı bilgi notu gönderime izin verir ama dosya sayılmaz', async () => {
  const record = await create({ istenenEvraklar: [{ ad: 'Fatura' }, { ad: 'Yevmiye' }, { ad: 'İstenmeyen', zorunlu: false }] });
  await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
  await dosyaEkle(record._id, record.istenenEvraklar[0]._id);
@@ -221,10 +221,13 @@ test('ilerleme seçilen farklı dosya yuvalarını sayar; bilgi notu ve fazladan
  await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[1]._id, neden: 'Sonra gönderilecek' });
  const publicData = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
  expect(publicData.tamamlanma).toEqual({ gelen: 1, istenen: 2, oran: 50 }); expect(publicData.gonderildi).toBe(false);
- const rejected = await gonder(t, record._id); expect(rejected.status).toBe(400);
- expect(rejected.body.eksikEvraklar).toEqual(['Yevmiye']); expect(rejected.body.message).toContain('Yevmiye');
+ expect(publicData.gonderimeHazir).toBe(true);
+ expect(publicData.istenenEvraklar[0]).toMatchObject({ dosyaGeldi: true, aciklamaGecerli: false });
+ expect(publicData.istenenEvraklar[1]).toMatchObject({ dosyaGeldi: false, aciklamaGecerli: true });
+ const mixed = await gonder(t, record._id); expect(mixed.status).toBe(200);
+ expect(mixed.body.data).toMatchObject({ gonderimeHazir: true, gonderildi: true, tamamlanma: { gelen: 1, istenen: 2, oran: 50 } });
  const row = (await request(app).get(`${BASE}/public/${t}`)).body.data.talepler[0];
- expect(row.tamamlanma).toEqual(publicData.tamamlanma); expect(row.istenenEvraklar).toBeUndefined();
+ expect(row.tamamlanma).toEqual(publicData.tamamlanma); expect(row.gonderildi).toBe(true); expect(row.gonderimeHazir).toBe(true); expect(row.istenenEvraklar).toBeUndefined();
  await dosyaEkle(record._id, record.istenenEvraklar[1]._id);
  const before = await IslemTalebi.findById(record._id); expect(before.durum).not.toBe('tamamlandi');
  const submitted = await gonder(t, record._id); expect(submitted.status).toBe(200);
@@ -384,4 +387,76 @@ test('gönderimden önce başlamış gecikmiş public yükleme tamamlanmayı yen
  const saved = await IslemTalebi.findById(record._id);
  expect(saved.evrakTalepGonderimTarihi).toBeUndefined(); expect(saved.durum).toBe('kismi_geldi');
  expect((await svc.dosyaVerisi(caseId)).talepler[0].gonderildi).toBe(false);
+});
+
+test('yalnız kaydedilmiş açıklamalarla gönderim yapılır; public/staff/Dashboard gerçek dosya sayısını korur', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ await DosyaTakip.updateOne({ _id: caseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', 'muraacatOncesi.muraacatHazirlayanPersonel': user._id } });
+ for (const e of record.istenenEvraklar) {
+  const note = await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: e._id, neden: 'Belge temin edilemediği için açıklama sunulmuştur.' });
+  expect(note.status).toBe(200);
+ }
+ const before = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(before).toMatchObject({ gonderimeHazir: true, gonderildi: false, tamamlanma: { gelen: 0, istenen: 2, oran: 0 } });
+ expect(before.istenenEvraklar.every(e => e.aciklamaGecerli && !e.dosyaGeldi)).toBe(true);
+ const submitted = await gonder(t, record._id); expect(submitted.status).toBe(200);
+ expect(submitted.body.data).toMatchObject({ gonderimeHazir: true, gonderildi: true, tamamlanma: { gelen: 0, istenen: 2, oran: 0 } });
+ expect((await gonder(t, record._id)).body.data.gonderimTarihi).toBe(submitted.body.data.gonderimTarihi);
+ const indexRow = (await request(app).get(`${BASE}/public/${t}`)).body.data.talepler[0];
+ const staffRow = (await svc.dosyaVerisi(caseId)).talepler[0];
+ const dashboardRow = (await admin('get', `${BASE}/dashboard`)).body.data.evrakBeklenenler[0];
+ for (const row of [indexRow, staffRow, dashboardRow]) expect(row).toMatchObject({ gonderimeHazir: true, gonderildi: true, tamamlanma: { gelen: 0, istenen: 2, oran: 0 } });
+ expect(indexRow.istenenEvraklar).toBeUndefined(); expect(indexRow.yuklenenEvraklar).toBeUndefined();
+ expect((await IslemTalebi.findById(record._id)).durum).toBe('tamamlandi');
+});
+
+test('boş veya gönderim gövdesindeki kaydedilmemiş açıklama eksik evrağı karşılamaz', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'İlk evrakın açıklaması.' });
+ const blank = await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[1]._id, neden: '  \n\t ' });
+ expect(blank.status).toBe(400);
+ const result = await gonder(t, record._id).send({ neden: 'Ekranda yazılmış fakat kaydedilmemiş.', istenenEvraklar: [{ id: record.istenenEvraklar[1]._id, yuklenememeNedeni: 'Kaydedilmemiş açıklama' }] });
+ expect(result.status).toBe(400); expect(result.body.eksikEvraklar).toEqual([record.istenenEvraklar[1].ad]);
+ expect(result.body.message).toMatch(/dosya yükleyin veya açıklama yazıp kaydedin/);
+ const view = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(view.gonderimeHazir).toBe(false); expect(view.gonderildi).toBe(false);
+ expect(view.istenenEvraklar[1]).toMatchObject({ dosyaGeldi: false, aciklamaGecerli: false, yuklenememeNedeni: '' });
+});
+
+test('yeniden istenmiş evrakta eski not ve dosya geçersizdir; yeni kaydedilen açıklama gönderime açar', async () => {
+ const record = await create({ istenenEvraklar: [{ ad: 'Yeniden istenen evrak' }] }); await publish(record._id);
+ const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ const saved = await IslemTalebi.findById(record._id);
+ saved.istenenEvraklar[0].yuklenememeNedeni = 'Önceki açıklama'; saved.istenenEvraklar[0].nedenBildirimTarihi = new Date('2026-01-01');
+ saved.istenenEvraklar[0].tekrarIstemeTarihi = new Date('2026-01-02');
+ saved.yuklenenEvraklar.push({ istenenEvrakId: record.istenenEvraklar[0]._id, dosyaAdi: 'eski.txt', yuklemeTarihi: new Date('2026-01-01') });
+ saved.durumTazele(); await saved.save();
+ const oldView = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(oldView).toMatchObject({ gonderimeHazir: false, tamamlanma: { gelen: 0, istenen: 1, oran: 0 } });
+ expect(oldView.istenenEvraklar[0]).toMatchObject({ dosyaGeldi: false, aciklamaGecerli: false, yuklenememeNedeni: 'Önceki açıklama' });
+ expect((await gonder(t, record._id)).status).toBe(400);
+ const note = await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Güncel açıklama kaydedildi.' });
+ expect(note.status).toBe(200);
+ const newView = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(newView).toMatchObject({ gonderimeHazir: true, tamamlanma: { gelen: 0, istenen: 1, oran: 0 } });
+ expect(newView.istenenEvraklar[0]).toMatchObject({ dosyaGeldi: false, aciklamaGecerli: true });
+ expect((await gonder(t, record._id)).body.data.gonderildi).toBe(true);
+});
+
+test('açıklamalı gönderimle yarışan yeni not, sürümü değiştirerek eski gönderim kararını engeller', async () => {
+ const record = await create({ istenenEvraklar: [{ ad: 'Açıklanacak evrak' }] }); await publish(record._id);
+ const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'İlk açıklama' });
+ const update = IslemTalebi.findOneAndUpdate.bind(IslemTalebi); let basladi, devam;
+ const baslangic = new Promise(resolve => { basladi = resolve; }); const durak = new Promise(resolve => { devam = resolve; });
+ jest.spyOn(IslemTalebi, 'findOneAndUpdate').mockImplementation((filter, change, ...args) => {
+  if (change.$set?.evrakTalepGonderimTarihi) { basladi(); return durak.then(() => update(filter, change, ...args)); }
+  return update(filter, change, ...args);
+ });
+ const pending = svc.publicGonder(t, record._id).then(value => ({ value }), error => ({ error }));
+ await baslangic;
+ expect((await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Yeni açıklama' })).status).toBe(200);
+ devam(); expect((await pending).error.status).toBe(409);
+ const view = (await svc.dosyaVerisi(caseId)).talepler[0]; expect(view.gonderimeHazir).toBe(true); expect(view.gonderildi).toBe(false);
+ expect(view.istenenEvraklar[0].yuklenememeNedeni).toBe('Yeni açıklama'); expect(view.tamamlanma.gelen).toBe(0);
 });

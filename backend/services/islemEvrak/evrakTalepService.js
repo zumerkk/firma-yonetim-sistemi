@@ -211,9 +211,9 @@ async function publicGonder(token, talepId) {
   const durum = evrakTalepDurumu(talep);
   const sonuc = (t) => ({ _id: t._id, talepNo: t.evrakTalepNo, ...evrakTalepOzeti(t) });
   if (durum.gonderildi) return sonuc(talep);
-  if (!durum.tamamlanma.istenen || durum.eksikEvraklar.length) {
+  if (!durum.gonderimeHazir) {
     throw Object.assign(hata(400, durum.eksikEvraklar.length
-      ? `Eksik evraklar: ${durum.eksikEvraklar.join(', ')}. Göndermek için dosyaları yükleyin.`
+      ? `Eksik evraklar: ${durum.eksikEvraklar.join(', ')}. Göndermek için dosya yükleyin veya açıklama yazıp kaydedin.`
       : 'Gönderilecek evrak seçilmemiş.'), { eksikEvraklar: durum.eksikEvraklar });
   }
   const ozet = baglantiOzeti(token);
