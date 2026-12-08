@@ -12,7 +12,7 @@ jest.mock('../../middleware/auth', () => ({
   authenticate: (req, res, next) => {
     const role = req.headers['x-role'];
     if (!role) return res.status(401).json({ success: false });
-    req.user = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', rol: role, adSoyad: 'Test Danışman' }; next();
+    req.user = { _id: req.headers['x-user-id'] || 'aaaaaaaaaaaaaaaaaaaaaaaa', rol: role, adSoyad: 'Test Danışman' }; next();
   },
   authorize: (...roles) => (req, res, next) => roles.includes(req.user?.rol) ? next() : res.status(403).json({ success: false })
 }));
@@ -23,6 +23,7 @@ const IslemTalebi = require('../../models/IslemTalebi');
 const Notification = require('../../models/Notification');
 const EvrakTalepMetni = require('../../models/EvrakTalepMetni');
 const EvrakTalepOrnegi = require('../../models/EvrakTalepOrnegi');
+const DashboardGizleme = require('../../models/EvrakTalepDashboardGizleme');
 const svc = require('../../services/islemEvrak/evrakTalepService');
 const eski = require('../../services/islemEvrak/islemEvrakService');
 const storage = require('../../services/tesvikMakine/storageService');
@@ -45,7 +46,7 @@ beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); fs.rmSync(testDir, { recursive: true, force: true }); });
 afterEach(() => jest.restoreAllMocks());
 beforeEach(async () => {
- await Promise.all([DosyaTakip.deleteMany({}), Firma.deleteMany({}), IslemTuru.deleteMany({}), IslemTalebi.deleteMany({}), Notification.deleteMany({}), EvrakTalepMetni.deleteMany({}), EvrakTalepOrnegi.deleteMany({})]);
+ await Promise.all([DosyaTakip.deleteMany({}), Firma.deleteMany({}), IslemTuru.deleteMany({}), IslemTalebi.deleteMany({}), Notification.deleteMany({}), EvrakTalepMetni.deleteMany({}), EvrakTalepOrnegi.deleteMany({}), DashboardGizleme.deleteMany({})]);
  const f1 = new mongoose.Types.ObjectId(), f2 = new mongoose.Types.ObjectId(); caseId = new mongoose.Types.ObjectId(); otherCaseId = new mongoose.Types.ObjectId();
  await Firma.collection.insertMany([{_id:f1,tamUnvan:'Birinci Firma',vergiNoTC:'1111111111'}, {_id:f2,tamUnvan:'İkinci Firma',vergiNoTC:'2222222222'}]);
  await DosyaTakip.collection.insertMany([{ _id:caseId,firma:f1,firmaUnvan:'Birinci Firma',takipId:'DT-1',aktif:true,olusturanKullanici:user._id }, { _id:otherCaseId,firma:f2,firmaUnvan:'İkinci Firma',takipId:'DT-2',aktif:true,olusturanKullanici:user._id }]);
@@ -177,4 +178,210 @@ test('var olan talep başka kayıtlı listeye ve varyanta geçirilebilir; örnek
  await IslemTuru.updateOne({_id:next._id},{$set:{aktif:false}});
  const same=await admin('patch',`${BASE}/talepler/${record._id}`).send({islemTuruId:String(next._id),varyantKod:'sirket',metin:'Şablon pasif olsa da düzeltilebilir'});
  expect(same.status).toBe(200);expect(same.body.data.istenenEvraklar[0].ornekDosyalar[0].filePath).toBe(ornek.filePath);
+});
+
+const dosyaEkle = async (id, evrakId, extra = {}) => {
+ const talep = await IslemTalebi.findById(id);
+ talep.yuklenenEvraklar.push({ istenenEvrakId: evrakId, dosyaAdi: 'evrak.txt', yuklemeTarihi: new Date(), ...extra });
+ talep.durumTazele(); await talep.save(); return talep;
+};
+const gonder = (t, id) => request(app).post(`${BASE}/public/${t}/talepler/${id}/gonder`);
+
+test.each([BASE, '/api/islem-evrak'])('%s kaldırma talebi listeden ve public bağlantıdan çıkarır; dosyalar ve diğer talepler korunur', async (base) => {
+ const record = await create(); const other = await create(); await publish(record._id); await publish(other._id);
+ const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ const otherChild = (await open(t, other._id)).body.data.uploadToken;
+ const stored = await storage.saveBuffer({ folderRel: 'test-retained', originalName: 'korunacak.txt', buffer: Buffer.from('customer-document') });
+ await dosyaEkle(record._id, record.istenenEvraklar[0]._id, { filePath: stored.relPath });
+ const stale = (await eski.resolveByToken(child)).talep;
+ expect((await request(app).delete(`${base}/talepler/${record._id}`)).status).toBe(401);
+ expect((await request(app).delete(`${base}/talepler/${record._id}`).set('x-role', 'readonly')).status).toBe(403);
+ expect((await request(app).delete(`${base}/talepler/${record._id}`).set('x-role', 'kullanici')).status).toBe(200);
+ const removed = await IslemTalebi.findById(record._id).select('+evrakTalepBaglantiOzeti');
+ expect(removed).toMatchObject({ aktif: false, evrakTalepYayinda: false, durum: 'iptal' });
+ expect(removed.uploadToken).toBeUndefined(); expect(removed.evrakTalepBaglantiOzeti).toBeUndefined();
+ expect(removed.yuklenenEvraklar).toHaveLength(1); expect(fs.existsSync(path.join(testDir, stored.relPath))).toBe(true);
+ expect((await admin('get', `${BASE}/dosyalar/${caseId}`)).body.data.talepler.map(r => r._id)).toEqual([other._id]);
+ expect((await request(app).get(`${BASE}/public/${t}`)).body.data.talepler.map(r => r._id)).toEqual([other._id]);
+ expect((await open(t, record._id)).status).toBe(404);
+ expect((await request(app).get(`/api/islem-evrak/public/${child}`)).status).toBe(404);
+ expect((await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Gecikmiş yanıt' })).status).toBe(404);
+ stale.firmaEkBelgeleri.push({ ad: 'Gecikmiş belge' }); await expect(stale.save()).rejects.toThrow(/geçerli değil/);
+ expect(await eski.resolveByToken(otherChild)).toBeTruthy(); expect(await token()).toBe(t);
+ expect((await admin('delete', `${base}/talepler/${record._id}`)).status).toBe(404);
+});
+
+test('ilerleme seçilen farklı dosya yuvalarını sayar; bilgi notu ve fazladan dosya tamamlanma değildir', async () => {
+ const record = await create({ istenenEvraklar: [{ ad: 'Fatura' }, { ad: 'Yevmiye' }, { ad: 'İstenmeyen', zorunlu: false }] });
+ await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ await dosyaEkle(record._id, record.istenenEvraklar[0]._id);
+ await dosyaEkle(record._id, record.istenenEvraklar[0]._id);
+ await dosyaEkle(record._id, record.istenenEvraklar[2]._id);
+ await dosyaEkle(record._id, null);
+ await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[1]._id, neden: 'Sonra gönderilecek' });
+ const publicData = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(publicData.tamamlanma).toEqual({ gelen: 1, istenen: 2, oran: 50 }); expect(publicData.gonderildi).toBe(false);
+ const rejected = await gonder(t, record._id); expect(rejected.status).toBe(400);
+ expect(rejected.body.eksikEvraklar).toEqual(['Yevmiye']); expect(rejected.body.message).toContain('Yevmiye');
+ const row = (await request(app).get(`${BASE}/public/${t}`)).body.data.talepler[0];
+ expect(row.tamamlanma).toEqual(publicData.tamamlanma); expect(row.istenenEvraklar).toBeUndefined();
+ await dosyaEkle(record._id, record.istenenEvraklar[1]._id);
+ const before = await IslemTalebi.findById(record._id); expect(before.durum).not.toBe('tamamlandi');
+ const submitted = await gonder(t, record._id); expect(submitted.status).toBe(200);
+ expect(submitted.body.data).toMatchObject({ gonderildi: true, tamamlanma: { gelen: 2, istenen: 2, oran: 100 } });
+ expect((await gonder(t, record._id)).body.data.gonderimTarihi).toBe(submitted.body.data.gonderimTarihi);
+ expect((await IslemTalebi.findById(record._id)).durum).toBe('tamamlandi');
+ expect((await DosyaTakip.findById(caseId)).anaAsama).toBe('MURACAAT_ONCESI');
+ const staff = (await admin('get', `${BASE}/dosyalar/${caseId}`)).body.data.talepler[0];
+ expect(staff.gonderildi).toBe(true); expect(staff.gonderimTarihi).toBe(submitted.body.data.gonderimTarihi);
+});
+
+test('gönderim talep/vaka kapsamında kalır; eşzamanlı tekrar gönderim aynı tarihi korur ve değişiklikte geri açılır', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); await open(t, record._id);
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ const other = await create({}, otherCaseId); await publish(other._id); const otherToken = await token(otherCaseId);
+ expect((await gonder(otherToken, record._id)).status).toBe(404); expect((await gonder('bad-token', record._id)).status).toBe(404);
+ const results = await Promise.all(Array.from({ length: 3 }, () => gonder(t, record._id)));
+ expect(results.map(r => r.status)).toEqual([200, 200, 200]);
+ expect(new Set(results.map(r => r.body.data.gonderimTarihi)).size).toBe(1);
+ await dosyaEkle(record._id, record.istenenEvraklar[0]._id);
+ expect((await svc.dosyaVerisi(caseId)).talepler[0].gonderildi).toBe(false);
+ expect((await gonder(t, record._id)).status).toBe(200);
+ await admin('patch', `${BASE}/talepler/${record._id}`).send({ metin: 'Personel güncelledi' });
+ expect((await svc.dosyaVerisi(caseId)).talepler[0].gonderildi).toBe(false);
+ expect((await gonder(t, record._id)).status).toBe(404);
+ await publish(record._id); await open(t, record._id); expect((await gonder(t, record._id)).status).toBe(200);
+ const talep = await IslemTalebi.findById(record._id);
+ talep.istenenEvraklar[0].tekrarIstemeTarihi = new Date(Date.now() + 1000); talep.durumTazele(); await talep.save();
+ const summary = (await svc.dosyaVerisi(caseId)).talepler[0];
+ expect(summary.gonderildi).toBe(false); expect(summary.tamamlanma).toEqual({ gelen: 1, istenen: 2, oran: 50 });
+ expect((await gonder(t, record._id)).status).toBe(400);
+});
+
+test('gönderim sırasında belgeler değişirse eski tamamlanma kararı kaydolmaz', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); await open(t, record._id);
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ const update = IslemTalebi.findOneAndUpdate.bind(IslemTalebi); let basladi, devam;
+ const baslangic = new Promise(resolve => { basladi = resolve; }); const durak = new Promise(resolve => { devam = resolve; });
+ jest.spyOn(IslemTalebi, 'findOneAndUpdate').mockImplementation((filter, change, ...args) => {
+  if (change.$set?.evrakTalepGonderimTarihi) { basladi(); return durak.then(() => update(filter, change, ...args)); }
+  return update(filter, change, ...args);
+ });
+ const pending = svc.publicGonder(t, record._id).then(value => ({ value }), error => ({ error }));
+ await baslangic; await dosyaEkle(record._id, record.istenenEvraklar[0]._id); devam();
+ expect((await pending).error.status).toBe(409);
+ const current = (await svc.dosyaVerisi(caseId)).talepler[0]; expect(current.gonderildi).toBe(false); expect(current.yuklenenEvraklar).toHaveLength(3);
+});
+
+test('Dashboard yalnız hazırlayan/takip eden kişinin aşama1/2/3 kayıtlarını ve her evrak talebini ayrı gösterir', async () => {
+ const baskasi = new mongoose.Types.ObjectId();
+ await DosyaTakip.updateOne({ _id: caseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', durum: '2.1.4_MURACAAT_HAZIRLANIYOR', 'muraacatOncesi.muraacatHazirlayanPersonel': user._id } });
+ await DosyaTakip.updateOne({ _id: otherCaseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', 'muraacatOncesi.muraacatHazirlayanPersonel': baskasi } });
+ const f = (await DosyaTakip.findById(caseId)).firma;
+ await Firma.updateOne({ _id: f }, { $set: { firmaIl: 'Ankara', firmaIlce: 'Çankaya' } });
+ const ekDosya = async (no, stage, assignments, extra = {}) => {
+  const id = new mongoose.Types.ObjectId(); await DosyaTakip.collection.insertOne({ _id: id, firma: f, firmaUnvan: `Firma ${no}`, takipId: `DT-${no}`,
+   aktif: true, anaAsama: stage, durum: stage === 'KURUM_EKSIK' ? '2.2.3_KURUM_EKSIK' : '2.2.1_KURUM_DEGERLENDIRME',
+   talepTuru: 'Belge Başvuru Talebi', ...assignments, ...extra }); return id;
+ };
+ const second = await ekDosya(3, 'KURUM_DEGERLENDIRME', { muraacatSonrasi: { takibiYapanPersonel: user._id } }, { etuysTakip: { isaretli: true }, ytbNo: '12345' });
+ const third = await ekDosya(4, 'KURUM_EKSIK', { muraacatSonrasi: { takibiYapanPersonel: baskasi, ekTakipEdenler: [user._id] } });
+ await ekDosya(5, 'KURUM_SONUCLANMA', { muraacatSonrasi: { takibiYapanPersonel: user._id } });
+ await ekDosya(6, 'MURACAAT_ONCESI', { olusturanKullanici: user._id });
+ const closure = await ekDosya(7, 'MURACAAT_ONCESI', { muraacatOncesi: { muraacatHazirlayanPersonel: user._id } }, { talepTuru: 'Belge Kapatma Revize Talebi' });
+ const a = await create(); const b = await create(); await publish(b._id); const thirdRequest = await create({}, third); await create({}, second); await create({}, otherCaseId);
+ const t = await token(); await open(t, b._id);
+ const result = await admin('get', `${BASE}/dashboard`); expect(result.status).toBe(200); const data = result.body.data;
+ expect(data.muracaatOncesi.map(r => r._id)).toEqual([String(caseId)]);
+ expect(data.kurumDegerlendirme.map(r => r._id)).toEqual([String(second)]); expect(data.kurumDegerlendirme[0]).toMatchObject({ etuysTakip: { isaretli: true }, ytbNo: '12345' });
+ expect(data.kurumEksik.map(r => r._id)).toEqual([String(third)]);
+ expect(data.evrakBeklenenler.map(r => r._id)).toEqual([b._id, a._id, thirdRequest._id]);
+ expect(data.evrakBeklenenler[0]).toMatchObject({ dosyaTakipId: String(caseId), talepNo: 2, yayinda: true, gonderildi: false,
+  tamamlanma: { gelen: 0, istenen: 2, oran: 0 }, firmaIl: 'ANKARA', firmaIlce: 'ÇANKAYA', anaAsamaEtiketi: '1. Müracaat Öncesi' });
+ expect(data.evrakBeklenenler[1].yayinda).toBe(false); expect(data.evrakBeklenenler[0].sonGirisTarihi).toBeTruthy();
+ const closures = (await admin('get', `${BASE}/dashboard?kapama=1`)).body.data;
+ expect(closures.muracaatOncesi.map(r => r._id)).toEqual([String(closure)]); expect(closures.evrakBeklenenler).toEqual([]);
+ expect((await request(app).get(`${BASE}/dashboard`)).status).toBe(401);
+});
+
+test('Dashboard gizleme kişiye/tabloda tek satıra özgüdür; gizlileri gösterme ve geri alma talebi değiştirmez', async () => {
+ const digerKullanici = new mongoose.Types.ObjectId();
+ await DosyaTakip.updateOne({ _id: caseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', 'muraacatOncesi.muraacatHazirlayanPersonel': user._id,
+  'muraacatSonrasi.takibiYapanPersonel': digerKullanici } });
+ const record = await create(); const other = await create(); await publish(record._id); const t = await token();
+ const before = await DosyaTakip.findById(caseId).lean();
+ expect((await admin('patch', `${BASE}/dashboard/evrak/${record._id}/gizle`).send({ gizli: true })).status).toBe(200);
+ let data = (await admin('get', `${BASE}/dashboard`)).body.data;
+ expect(data.evrakBeklenenler.map(r => r._id)).toEqual([other._id]); expect(data.muracaatOncesi).toHaveLength(1);
+ data = (await admin('get', `${BASE}/dashboard?gizlileriGoster=1`)).body.data;
+ expect(data.evrakBeklenenler.find(r => r._id === record._id).gizli).toBe(true);
+ const diger = await request(app).get(`${BASE}/dashboard`).set('x-role', 'kullanici').set('x-user-id', String(digerKullanici));
+ expect(diger.body.data.evrakBeklenenler).toHaveLength(2); expect(diger.body.data.evrakBeklenenler.every(r => !r.gizli)).toBe(true);
+ expect((await DosyaTakip.findById(caseId).lean()).updatedAt).toEqual(before.updatedAt);
+ expect((await admin('get', `${BASE}/dosyalar/${caseId}`)).body.data.talepler).toHaveLength(2);
+ expect((await request(app).get(`${BASE}/public/${t}`)).body.data.talepler).toHaveLength(1);
+ expect((await admin('patch', `${BASE}/dashboard/evrak/${record._id}/gizle`).send({ gizli: false })).status).toBe(200);
+ expect((await admin('get', `${BASE}/dashboard`)).body.data.evrakBeklenenler).toHaveLength(2);
+ expect((await admin('patch', `${BASE}/dashboard/talep/${caseId}/gizle`).send({ gizli: true })).status).toBe(200);
+ expect((await admin('get', `${BASE}/dashboard`)).body.data.muracaatOncesi).toEqual([]);
+ expect((await admin('get', `${BASE}/dashboard`)).body.data.evrakBeklenenler).toHaveLength(2);
+ expect((await admin('patch', `${BASE}/dashboard/talep/${otherCaseId}/gizle`).send({ gizli: true })).status).toBe(404);
+ expect((await admin('patch', `${BASE}/dashboard/talep/${caseId}/gizle`).send({ gizli: 'true' })).status).toBe(400);
+ await admin('delete', `${BASE}/talepler/${record._id}`);
+ expect((await admin('get', `${BASE}/dashboard?gizlileriGoster=1`)).body.data.evrakBeklenenler.map(r => r._id)).toEqual([other._id]);
+});
+
+test('gerçek public yükleme ve bilgi notu gönderimden sonra talebi tekrar beklemeye alır', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ await DosyaTakip.updateOne({ _id: caseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', 'muraacatOncesi.muraacatHazirlayanPersonel': user._id } });
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ expect((await gonder(t, record._id)).body.data.gonderildi).toBe(true);
+ let ready = (await admin('get', `${BASE}/dashboard`)).body.data.evrakBeklenenler[0];
+ expect(ready).toMatchObject({ _id: record._id, gonderildi: true, tamamlanma: { gelen: 2, istenen: 2, oran: 100 } });
+ const upload = await request(app).post(`/api/islem-evrak/public/${child}`).field('istenenEvrakId', record.istenenEvraklar[0]._id)
+  .attach('dosyalar', Buffer.from('new-document'), { filename: 'guncel.txt', contentType: 'text/plain' });
+ expect(upload.status).toBe(200);
+ let view = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(view.gonderildi).toBe(false); expect(view.tamamlanma).toEqual({ gelen: 2, istenen: 2, oran: 100 });
+ ready = (await admin('get', `${BASE}/dashboard`)).body.data.evrakBeklenenler[0];
+ expect(ready.gonderildi).toBe(false); expect(ready.tamamlanma.oran).toBe(100);
+ expect((await gonder(t, record._id)).body.data.gonderildi).toBe(true);
+ const note = await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Güncel bilgi notu' });
+ expect(note.status).toBe(200);
+ view = (await request(app).get(`/api/islem-evrak/public/${child}`)).body.data;
+ expect(view.gonderildi).toBe(false); expect(view.gonderimTarihi).toBeNull();
+});
+
+test('gönderim sırasında bağlantı kapanırsa tamamlanma geri alınır', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); await open(t, record._id);
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ const update = IslemTalebi.findOneAndUpdate.bind(IslemTalebi); let basladi, devam;
+ const baslangic = new Promise(resolve => { basladi = resolve; }); const durak = new Promise(resolve => { devam = resolve; });
+ jest.spyOn(IslemTalebi, 'findOneAndUpdate').mockImplementation(async (filter, change, ...args) => {
+  const value = await update(filter, change, ...args);
+  if (change.$set?.evrakTalepGonderimTarihi) { basladi(); await durak; }
+  return value;
+ });
+ const pending = svc.publicGonder(t, record._id).then(value => ({ value }), error => ({ error }));
+ await baslangic; await svc.linkKapat(caseId); devam();
+ expect((await pending).error.status).toBe(404);
+ const saved = await IslemTalebi.findById(record._id);
+ expect(saved.evrakTalepGonderimTarihi).toBeUndefined(); expect(saved.durum).toBe('kismi_geldi');
+});
+
+test('gönderimden önce başlamış gecikmiş public yükleme tamamlanmayı yeniden açar', async () => {
+ const record = await create(); await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ const kaydet = eski.dosyaKaydet; let basladi, devam;
+ const baslangic = new Promise(resolve => { basladi = resolve; }); const durak = new Promise(resolve => { devam = resolve; });
+ jest.spyOn(eski, 'dosyaKaydet').mockImplementation(async (...args) => {
+  const file = await kaydet(...args); basladi(); await durak; return file;
+ });
+ const pending = request(app).post(`/api/islem-evrak/public/${child}`).field('istenenEvrakId', record.istenenEvraklar[0]._id)
+  .attach('dosyalar', Buffer.from('late-document'), { filename: 'gecikmis.txt', contentType: 'text/plain' }).then(r => r);
+ await baslangic; expect((await gonder(t, record._id)).body.data.gonderildi).toBe(true); devam();
+ expect((await pending).status).toBe(200);
+ const saved = await IslemTalebi.findById(record._id);
+ expect(saved.evrakTalepGonderimTarihi).toBeUndefined(); expect(saved.durum).toBe('kismi_geldi');
+ expect((await svc.dosyaVerisi(caseId)).talepler[0].gonderildi).toBe(false);
 });

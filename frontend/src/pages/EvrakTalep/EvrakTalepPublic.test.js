@@ -7,7 +7,7 @@ import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
 
-jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn() }));
+jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn(), publicGonder: jest.fn() }));
 jest.mock('../../services/islemEvrakService', () => ({ publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicMailEkiIndir: jest.fn(), publicOrnekIndir: jest.fn(), publicEkBelgeEkle: jest.fn(), publicEkBelgeSil: jest.fn() }));
 jest.mock('../../components/common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
@@ -15,7 +15,7 @@ const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
   { _id: 't2', talepNo: 2, talepTarihi: '2026-12-05T13:00:00Z', yeni: true }
 ] };
 const detay = { uploadToken: 'child-1', metin: '<p>Sayın <b>Yetkili</b></p><script>kotu()</script>', ekler: [{ id: 'ek1', dosyaAdi: 'talimat.pdf', aciklama: 'İmzalı gönderin.', mimeType: 'application/pdf' }],
-  firmaAdi: 'Firma A', istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası' }], maxUploadMB: 100 };
+  firmaAdi: 'Firma A', istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası' }], maxUploadMB: 100, tamamlanma: { gelen: 0, istenen: 1, oran: 0 }, gonderildi: false };
 const ac = () => render(<MemoryRouter initialEntries={['/evrak-talep/group-token']}><Routes><Route path="/evrak-talep/:token" element={<Public />} /></Routes></MemoryRouter>);
 const onizlemeDosyasi = () => DosyaOnizlemeDialog.mock.calls[DosyaOnizlemeDialog.mock.calls.length - 1][0].dosya;
 beforeEach(() => {
@@ -53,10 +53,53 @@ test('yeni görünüm bilgi notunu tek satırda ve dosyayı açılan talebin ana
   fireEvent.change(not, { target: { value: 'Belge yarın eklenecek.' } }); fireEvent.click(screen.getByRole('button', { name: 'Notu Kaydet' }));
   await waitFor(() => expect(eskiSvc.publicNedenKaydet).toHaveBeenCalledWith('child-1', { istenenEvrakId: 'e1', neden: 'Belge yarın eklenecek.' }));
   await screen.findByText('Not kaydedildi.');
+  expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Vergi Levhası yükle'), { target: { files: [new File(['pdf'], 'vergi.pdf')] } });
   await waitFor(() => expect(eskiSvc.publicYukle).toHaveBeenCalled());
   expect(eskiSvc.publicYukle.mock.calls[0][0]).toBe('child-1');
   expect(eskiSvc.publicYukle.mock.calls[0][1].get('istenenEvrakId')).toBe('e1');
+});
+
+test('dosyalar tam olsa bile gönderim kendiliğinden yapılmaz; açık GÖNDER sonrası Gönderildi kalıcı gösterilir', async () => {
+  let guncel = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: false };
+  svc.publicAc.mockImplementation(async () => guncel); eskiSvc.publicBilgi.mockImplementation(async () => guncel);
+  svc.publicGonder.mockImplementation(async () => {
+    guncel = { ...guncel, gonderildi: true, gonderimTarihi: '2026-12-08T10:00:00Z' }; return guncel;
+  });
+  ac(); const baslik = await screen.findByRole('button', { name: /Talep No: 1/ }); fireEvent.click(baslik);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  expect(svc.publicGonder).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  expect(await screen.findByRole('button', { name: 'Gönderildi', exact: true })).toBeDisabled();
+  expect(svc.publicGonder).toHaveBeenCalledWith('group-token', 't1', { signal: expect.any(AbortSignal) });
+  fireEvent.click(baslik); fireEvent.click(baslik);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Gönderildi', exact: true })).toBeDisabled());
+  expect(svc.publicGonder).toHaveBeenCalledTimes(1);
+});
+
+test('sonradan eklenen dosya gönderim durumunu yeniler; yükleme bitmeden yeniden GÖNDER yapılamaz', async () => {
+  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 }, gonderildi: true, gonderimTarihi: '2026-12-08T10:00:00Z' };
+  svc.publicAc.mockResolvedValue(tamam); eskiSvc.publicBilgi.mockResolvedValueOnce(tamam).mockResolvedValue({ ...tamam, gonderildi: false, gonderimTarihi: null });
+  let bitir; eskiSvc.publicYukle.mockImplementation(() => new Promise((resolve) => { bitir = resolve; }));
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  await screen.findByRole('button', { name: 'Gönderildi', exact: true });
+  fireEvent.change(await screen.findByLabelText('Vergi Levhası yükle'), { target: { files: [new File(['pdf'], 'guncel-vergi.pdf')] } });
+  await waitFor(() => expect(eskiSvc.publicYukle).toHaveBeenCalled());
+  expect(screen.getByRole('button', { name: 'Gönderildi', exact: true })).toBeDisabled();
+  expect(svc.publicGonder).not.toHaveBeenCalled();
+  bitir({ message: 'Güncel dosya yüklendi.' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+});
+
+test('sunucunun gönderim sırasında bulduğu eksik evrakların adları gösterilir ve Gönderildi yazılmaz', async () => {
+  const tamam = { ...detay, tamamlanma: { gelen: 1, istenen: 1, oran: 100 } };
+  svc.publicAc.mockResolvedValue(tamam); eskiSvc.publicBilgi.mockResolvedValue(tamam);
+  svc.publicGonder.mockRejectedValue({ response: { data: { message: 'Eksik evrak var.', eksikEvraklar: ['Vergi Levhası', 'İmza Sirküleri'] } } });
+  ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER', exact: true })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'GÖNDER', exact: true }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Eksik evraklar: Vergi Levhası, İmza Sirküleri');
+  expect(screen.queryByRole('button', { name: 'Gönderildi', exact: true })).not.toBeInTheDocument();
 });
 
 test('açılmayan veya yetkisi kapanan talepte metin ve dosya alanları açılmaz', async () => {

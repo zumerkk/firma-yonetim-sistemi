@@ -1,13 +1,18 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import Upload from './IslemEvrakPublicUpload';
 import svc from '../../services/islemEvrakService';
+import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 jest.mock('../../services/islemEvrakService', () => ({ __esModule: true, default: { publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicOrnekIndir: jest.fn(), publicMailEkiIndir: jest.fn(), publicEkBelgeSil: jest.fn(), publicEkBelgeEkle: jest.fn() } }));
+jest.mock('../../components/common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Örnek önizlemesi"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 const bilgi = { firmaAdi: 'Test Firma', islemAdi: 'Yeni Belge', maxUploadMB: 100, istenenEvraklar: [{ id: 'a', ad: 'Vergi Levhası' }, { id: 'b', ad: 'İmza Sirküleri' }] };
-const ac = () => render(<MemoryRouter initialEntries={['/evrak/token1']}><Routes><Route path="/evrak/:token" element={<Upload />} /></Routes></MemoryRouter>);
-beforeEach(() => { jest.clearAllMocks(); svc.publicBilgi.mockResolvedValue(bilgi); });
+const ac = (props = {}) => render(<MemoryRouter initialEntries={['/evrak/token1']}><Routes><Route path="/evrak/:token" element={<Upload {...props} />} /></Routes></MemoryRouter>);
+beforeEach(() => {
+  jest.clearAllMocks(); svc.publicBilgi.mockResolvedValue(bilgi);
+  DosyaOnizlemeDialog.mockImplementation(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Örnek önizlemesi"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null);
+});
 test('satırdaki dosya doğrudan o evrakla gönderilir', async () => {
   svc.publicYukle.mockResolvedValue({ message: 'Dosyanız yüklendi.' });
   ac();
@@ -52,7 +57,10 @@ test('gönderilen mailin konusu ve biçimi görünür; etkin HTML ve tehlikeli b
   const bolum = await screen.findByRole('region', { name: 'Gönderilen mail' });
   expect(bolum).toHaveTextContent('Revize evrak talebi');
   expect(bolum).toContainHTML('<b>Yetkili</b>');
+  // Güvenlik kontrolü, çalıştırılabilir HTML düğüm ve özniteliklerinin yokluğunu sınar.
+  // eslint-disable-next-line testing-library/no-node-access
   expect(bolum.querySelector('script, img, iframe, [onclick], [onerror]')).toBeNull();
+  // eslint-disable-next-line testing-library/no-node-access
   expect(bolum.querySelector('a')).not.toHaveAttribute('href');
 });
 
@@ -94,6 +102,7 @@ test('gönderilen mailler: en yeni açık, öncekiler kapalı; ekler kendi maili
     await waitFor(() => expect(eski).toHaveAttribute('aria-expanded', 'true'));
     fireEvent.click(screen.getByRole('button', { name: 'Vekaletname.pdf' }));
     await waitFor(() => expect(svc.publicMailEkiIndir).toHaveBeenCalledWith('token1', 'e1'));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
 });
 
@@ -108,4 +117,130 @@ test('firmanın eklediği belge onayla listeden kaldırılır', async () => {
     expect(onay.mock.calls[0][0]).toContain('danışmanınızda kalır');
     await screen.findByText('Belge listeden kaldırıldı.');
   } finally { onay.mockRestore(); }
+});
+
+test('müşteri talebindeki örnek adı aynı sayfa önizlemesini açar ve iptal sinyali yetkili yükleyiciye gider', async () => {
+  svc.publicBilgi.mockResolvedValue({ ...bilgi, istenenEvraklar: [{ id: 'a', ad: 'Taahhütname', ornekDosyalar: [
+    { indeks: 0, dosyaAdi: 'Şahıs.docx' }, { indeks: 1, dosyaAdi: 'Şirket.xlsx' }
+  ] }] });
+  svc.publicOrnekIndir.mockResolvedValue({ data: new Blob(['ornek']) });
+  const popup = jest.spyOn(window, 'open').mockImplementation(() => null);
+  try {
+    ac({ gomulu: true, bilgiNotu: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Şirket.xlsx', exact: true }));
+    expect(screen.getByRole('dialog', { name: 'Örnek önizlemesi' })).toHaveTextContent('Şirket.xlsx');
+    expect(svc.publicOrnekIndir).not.toHaveBeenCalled();
+    const secili = DosyaOnizlemeDialog.mock.calls.at(-1)[0].dosya;
+    const controller = new AbortController();
+    await secili.yukle(controller.signal);
+    expect(svc.publicOrnekIndir).toHaveBeenCalledWith('token1', 'a', 1, { signal: controller.signal });
+    expect(popup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Önizlemeyi kapat' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Şirket.xlsx indir', exact: true })).toBeInTheDocument();
+  } finally { popup.mockRestore(); }
+});
+
+test('müşteri örneğinin açık İndir işlemi orijinal adı ve sunucudan gelen byte içeriğini korur', async () => {
+  svc.publicBilgi.mockResolvedValue({ ...bilgi, istenenEvraklar: [{ id: 'a', ad: 'Taahhütname', ornekDosyalar: [{ indeks: 2, dosyaAdi: 'Özgün Örnek.docx' }] }] });
+  const icerik = new Blob(['orijinal-byte-verisi']);
+  svc.publicOrnekIndir.mockResolvedValue({ data: icerik });
+  const create = URL.createObjectURL; const revoke = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:ornek'); URL.revokeObjectURL = jest.fn();
+  let indirilenAd;
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () { indirilenAd = this.download; });
+  try {
+    ac({ gomulu: true, bilgiNotu: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Özgün Örnek.docx indir', exact: true }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(svc.publicOrnekIndir).toHaveBeenCalledWith('token1', 'a', 2);
+    expect(indirilenAd).toBe('Özgün Örnek.docx');
+    expect(URL.createObjectURL.mock.calls[0][0].size).toBe(icerik.size);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:ornek');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
+});
+
+test('üst bileşene ilk bilgi ve tüm başarılı değişikliklerden sonraki güncel bilgi bildirilir', async () => {
+  const onBilgi = jest.fn(); const onIslemDurumu = jest.fn();
+  svc.publicYukle.mockResolvedValue({ message: 'Dosyanız yüklendi.' });
+  svc.publicNedenKaydet.mockResolvedValue({ message: 'Not kaydedildi.' });
+  svc.publicEkBelgeEkle.mockResolvedValue({ message: 'Ek belge kaydedildi.' });
+  ac({ gomulu: true, bilgiNotu: true, onBilgi, onIslemDurumu });
+  const input = await screen.findByLabelText('Vergi Levhası yükle');
+  expect(onBilgi).toHaveBeenCalledWith(bilgi);
+  await waitFor(() => expect(onIslemDurumu).toHaveBeenLastCalledWith(false));
+  fireEvent.change(input, { target: { files: [new File(['pdf'], 'test.pdf', { type: 'application/pdf' })] } });
+  await waitFor(() => expect(onBilgi).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByLabelText('Vergi Levhası bilgi notu'), { target: { value: 'Hazırlanıyor' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Notu Kaydet', exact: true })[0]);
+  await waitFor(() => expect(onBilgi).toHaveBeenCalledTimes(3));
+  fireEvent.click(screen.getByRole('button', { name: 'Ek belge ekle', exact: true }));
+  fireEvent.change(screen.getByLabelText('Belge adı', { exact: true }), { target: { value: 'Yeni ek belge' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet', exact: true }));
+  await waitFor(() => expect(onBilgi).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(onIslemDurumu).toHaveBeenLastCalledWith(false));
+});
+
+test('inline üst bileşen callback değişiklikleri bilgiyi yeniden yüklemez', async () => {
+  const first = jest.fn(); const second = jest.fn();
+  const { rerender } = render(<MemoryRouter><Upload token="token1" gomulu bilgiNotu onBilgi={(data) => first(data)} onIslemDurumu={() => {}} /></MemoryRouter>);
+  await screen.findByLabelText('Vergi Levhası yükle');
+  rerender(<MemoryRouter><Upload token="token1" gomulu bilgiNotu onBilgi={(data) => second(data)} onIslemDurumu={() => {}} /></MemoryRouter>);
+  expect(svc.publicBilgi).toHaveBeenCalledTimes(1);
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).not.toHaveBeenCalled();
+});
+
+test('üst bileşen yükleme bitip güncel bilgi alınana kadar işlem sürüyor bilgisini alır', async () => {
+  let bitir;
+  svc.publicYukle.mockImplementation(() => new Promise((resolve) => { bitir = resolve; }));
+  const onIslemDurumu = jest.fn();
+  ac({ gomulu: true, bilgiNotu: true, onIslemDurumu });
+  const input = await screen.findByLabelText('Vergi Levhası yükle');
+  await waitFor(() => expect(onIslemDurumu).toHaveBeenLastCalledWith(false));
+  fireEvent.change(input, { target: { files: [new File(['pdf'], 'test.pdf', { type: 'application/pdf' })] } });
+  await waitFor(() => expect(onIslemDurumu).toHaveBeenLastCalledWith(true));
+  expect(svc.publicBilgi).toHaveBeenCalledTimes(1);
+  await act(async () => { bitir({ message: 'Yüklendi.' }); });
+  await waitFor(() => expect(svc.publicBilgi).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(onIslemDurumu).toHaveBeenLastCalledWith(false));
+});
+
+test('önizleme açıkken panodan dosya yapıştırma eski seçili evraka yükleme başlatmaz', async () => {
+  svc.publicBilgi.mockResolvedValue({ ...bilgi, istenenEvraklar: [{ id: 'a', ad: 'Taahhütname', ornekDosyalar: [{ indeks: 0, dosyaAdi: 'Örnek.pdf' }] }] });
+  svc.publicYukle.mockResolvedValue({ message: 'Dosyanız yüklendi.' });
+  ac({ gomulu: true, bilgiNotu: true });
+  fireEvent.change(await screen.findByLabelText('Taahhütname yükle'), { target: { files: [new File(['ilk'], 'ilk.pdf', { type: 'application/pdf' })] } });
+  await screen.findByText('Dosyanız yüklendi.');
+  fireEvent.click(screen.getByRole('button', { name: 'Örnek.pdf', exact: true }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  fireEvent.paste(document, { clipboardData: { files: [new File(['pano'], 'image.png', { type: 'image/png' })] } });
+  expect(svc.publicYukle).toHaveBeenCalledTimes(1);
+});
+
+test('geç dönen eski token bilgisi yeni müşteri görünümünü veya callback sonucunu değiştirmez', async () => {
+  let eskiyiBitir;
+  const yeni = { ...bilgi, istenenEvraklar: [{ id: 'yeni', ad: 'Yeni müşteri evrakı' }] };
+  svc.publicBilgi.mockImplementation((token) => token === 'eski' ? new Promise((resolve) => { eskiyiBitir = resolve; }) : Promise.resolve(yeni));
+  const onBilgi = jest.fn();
+  const { rerender } = render(<MemoryRouter><Upload token="eski" gomulu bilgiNotu onBilgi={onBilgi} /></MemoryRouter>);
+  rerender(<MemoryRouter><Upload token="yeni" gomulu bilgiNotu onBilgi={onBilgi} /></MemoryRouter>);
+  await screen.findByLabelText('Yeni müşteri evrakı yükle');
+  await act(async () => { eskiyiBitir(bilgi); });
+  expect(screen.queryByLabelText('Vergi Levhası yükle')).not.toBeInTheDocument();
+  expect(onBilgi).toHaveBeenCalledTimes(1);
+  expect(onBilgi).toHaveBeenCalledWith(yeni);
+});
+
+test('sayfadan çıkınca işlem kilidi bırakılır ve geç gelen bilgi üst bileşene gönderilmez', async () => {
+  let bitir;
+  svc.publicBilgi.mockImplementation(() => new Promise((resolve) => { bitir = resolve; }));
+  const onBilgi = jest.fn(); const onIslemDurumu = jest.fn();
+  const { unmount } = ac({ gomulu: true, bilgiNotu: true, onBilgi, onIslemDurumu });
+  expect(onIslemDurumu).toHaveBeenLastCalledWith(true);
+  unmount();
+  expect(onIslemDurumu).toHaveBeenLastCalledWith(false);
+  await act(async () => { bitir(bilgi); });
+  expect(onBilgi).not.toHaveBeenCalled();
 });

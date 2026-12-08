@@ -4,11 +4,13 @@ const IslemTuru = require('../models/IslemTuru');
 const legacy = require('./islemEvrakController');
 const ortak = require('../services/islemEvrak/islemEvrakService');
 const storage = require('../services/tesvikMakine/storageService');
+const dashboard = require('../services/islemEvrak/evrakTalepDashboard');
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((error) => {
   const status = error.status || (['ValidationError', 'CastError'].includes(error.name) ? 400 : 500);
   if (status >= 500) console.error('Evrak Talep:', error.message);
-  if (!res.headersSent) res.status(status).json({ success: false, message: status >= 500 ? 'İşlem tamamlanamadı. Lütfen tekrar deneyin.' : error.message });
+  if (!res.headersSent) res.status(status).json({ success: false, message: status >= 500 ? 'İşlem tamamlanamadı. Lütfen tekrar deneyin.' : error.message,
+    ...(status === 400 && error.eksikEvraklar && { eksikEvraklar: error.eksikEvraklar }) });
 });
 const cevap = (res, data, status = 200) => res.status(status).json({ success: true, data });
 
@@ -48,15 +50,14 @@ exports.dosyaVerisi = wrap(async (req, res) => cevap(res, await svc.dosyaVerisi(
 exports.talepOlustur = wrap(async (req, res) => cevap(res, await svc.talepOlustur(req.params.id, req.body || {}, req.user), 201));
 exports.talepGuncelle = wrap(async (req, res) => cevap(res, await svc.talepGuncelle(req.params.id, req.body || {}, req.user)));
 exports.yayinla = wrap(async (req, res) => cevap(res, await svc.yayinla(req.params.id)));
-exports.talepSil = wrap(async (req, res) => {
-  const talep = await svc.talepBul(req.params.id);
-  talep.aktif = false; talep.evrakTalepYayinda = false; await talep.save();
-  cevap(res, { silindi: true });
-});
+exports.talepSil = wrap(async (req, res) => cevap(res, await svc.talepKaldir(req.params.id, req.user)));
 exports.linkUret = wrap(async (req, res) => cevap(res, await svc.linkUret(req.params.id, req.body?.yenile === true)));
 exports.linkKapat = wrap(async (req, res) => cevap(res, await svc.linkKapat(req.params.id)));
 exports.erisimler = wrap(async (req, res) => cevap(res, await svc.erisimler(req.query.limit)));
+exports.dashboard = wrap(async (req, res) => cevap(res, await dashboard.dashboard(req.user._id, req.query)));
+exports.dashboardGizle = wrap(async (req, res) => cevap(res, await dashboard.gizle(req.user._id, req.params.kaynak, req.params.id, req.body?.gizli)));
 exports.publicListe = wrap(async (req, res) => cevap(res, await svc.publicListe(req.params.token, { ip: req.ip })));
+exports.publicGonder = wrap(async (req, res) => cevap(res, await svc.publicGonder(req.params.token, req.params.id)));
 exports.publicAc = wrap(async (req, res) => {
   const talep = await svc.publicAc(req.params.token, req.params.id, { ip: req.ip, kullaniciAraci: req.get('user-agent') });
   const veri = await new Promise((resolve, reject) => {

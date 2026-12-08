@@ -1,414 +1,120 @@
-// 🏢 ANA PANEL — ETUYS diline geçirildi (madde 6 / Faz 3)
-//
-// Önce: 4 gradyanlı kart (üstte 3px gradyan şerit + 36px avatar + hover'da
-// zıplama), gradyanlı kritik uyarı kartı, avatarlı listeler, başlıklarda emoji.
-// etuys/README.md "Olmayanlar": gradyan, gölge, yuvarlak köşeli kart, emoji.
-//
-// ⚠️ KALDIRILAN UYDURMA VERİ: kutularda `change: '+5.2%'`, `'+2.1%'`,
-// `'-12.5%'`, `'+3'` sabit dizgileri vardı ve `label={stat.change}` ile
-// GERÇEK TREND GÖSTERGESİ gibi, yeşil/amber renklendirmeyle basılıyordu.
-// Hiçbiri veriden gelmiyordu; hiç değişmemişti. ETUYS'te trend rozeti de yok.
-// Gerçek trend istenirse backend'de tarihsel toplama gerekir — ayrı iş.
-
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Grid, Button, IconButton, LinearProgress } from '@mui/material';
-import {
-  Business as BusinessIcon,
-  CheckCircle as CheckCircleIcon,
-  Warning as WarningIcon,
-  LocationOn as LocationIcon,
-  Add as AddIcon,
-  ViewList as ViewListIcon,
-  Assessment as AssessmentIcon,
-  Refresh as RefreshIcon,
-  Autorenew as AutorenewIcon,
-  History as HistoryIcon
-} from '@mui/icons-material';
-import { useAuth } from '../../contexts/AuthContext';
-import activityService from '../../services/activityService';
-import api from '../../utils/axios';
+import React, { useEffect, useState } from 'react';
+import { Alert, Box, Button, FormControlLabel, LinearProgress, Switch, Typography } from '@mui/material';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import Header from '../../components/Layout/Header';
 import Sidebar from '../../components/Layout/Sidebar';
-import SmartUpload from '../../components/Dashboard/SmartUpload';
-import BenimIslerim from '../../components/Dashboard/BenimIslerim';
-import EvrakTalepErisimleri from '../../components/Dashboard/EvrakTalepErisimleri';
-import {
-  renk, yazi, aralik,
-  Panel, SayiKutusu, VeriTablosu, DurumRozeti
-} from '../../tasarim';
+import TakipDashboardTablosu from '../../components/Dashboard/TakipDashboardTablosu';
+import { useAuth } from '../../contexts/AuthContext';
+import api from '../../utils/axios';
 
-// Son işlem hücresi: değişiklik yapıldığı ve ne zaman yapıldığı (içerik yok). Satırın EN SON işlemi kalın.
-const IslemHucresi = ({ zamanDegeri, ust, son, sayi }) => {
-  if (!zamanDegeri) return <Box component="span" sx={{ color: renk.sessiz }}>{ust || '—'}</Box>;
-  const enSon = son && new Date(zamanDegeri).getTime() === new Date(son).getTime();
-  return (
-    <Box title={new Date(zamanDegeri).toLocaleString('tr-TR')}>
-      {ust && <Box sx={{ fontSize: `${yazi.kucuk}px`, lineHeight: 1.3 }}>{ust}</Box>}
-      <Box component="span" sx={{ fontSize: `${yazi.kucuk}px`, fontWeight: enSon ? 700 : 400, color: enSon ? renk.murekkep : renk.sessiz }}>
-        {activityService.formatDate(zamanDegeri, 'relative')}{sayi ? ` · ${sayi}` : ''}
-      </Box>
-    </Box>
-  );
-};
+const BOS = { evrakBeklenenler: [], muracaatOncesi: [], kurumDegerlendirme: [], kurumEksik: [] };
+const hataMesaji = (e) => e.kullaniciMesaji || e.response?.data?.message || 'Dashboard yüklenemedi. Yeniden deneyin.';
 
-const Dashboard = () => {
-  const navigate = useNavigate();
-  // Karşılama metninde ad sabit "Sistem" yazıyordu; gerçek kullanıcıdan geliyor.
+export default function Dashboard() {
   const { user } = useAuth();
-  const [refreshing, setRefreshing] = useState(false);
-  const [recentActivities, setRecentActivities] = useState([]);
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [ozetHatasi, setOzetHatasi] = useState('');
-  const [kisiselYenileme, setKisiselYenileme] = useState(0);
-  const ozetIstegi = useRef(0);
-  
-  // 📊 Sidebar Management
-  const [sidebarOpen, setSidebarOpen] = useState(false); // yalnız mobil çekmece
+  const kullaniciId = user?._id || user?.id || '';
+  const [kapama, setKapama] = useState(false);
+  const [gizlileriGoster, setGizlileriGoster] = useState(false);
+  const [yenileme, setYenileme] = useState(0);
+  const [yanit, setYanit] = useState(null);
+  const [hata, setHata] = useState('');
+  const [islemHatasi, setIslemHatasi] = useState('');
+  const [yukleniyor, setYukleniyor] = useState(true);
+  const [gizlenenId, setGizlenenId] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+  const anahtar = `${kullaniciId}:${kapama}:${gizlileriGoster}`;
+  const veri = yanit?.anahtar === anahtar ? yanit.veri : BOS;
+  const vurgu = kapama ? '#8A2626' : '#2E0BC1';
+  const sonEk = kapama ? ' (KAPATMA)' : '';
 
-  // 🕒 Belge Takip son işlemleri — müşteri (14.10.2026): "sağ alttaki son işlemleri vs kaldırıp onların yerine
-  // Belge Takipdeki bütün belgelerin son işlemlerini gösterebilir miyiz? 'Firma ismi - Talep türü - Durum -
-  // Notlar - Dosyalar' şeklinde … sadece değişiklik yapıldığı bilgisi ve ne zaman … Herkeste görünsün."
-  const loadRecentActivities = useCallback(async () => {
-    try {
-      const res = await api.get('/dosya-takip/son-islemler', { params: { limit: 40 } });
-      if (res.data?.success) setRecentActivities(res.data.data || []);
-    } catch (error) {
-      console.error('Belge Takip son işlemleri alınamadı:', error);
-    }
-  }, []);
-
-  const loadFirmaOzeti = useCallback(async () => {
-    const istek = ++ozetIstegi.current;
-    setLoading(true);
-    setOzetHatasi('');
-    try {
-      const res = await api.get('/firma/dashboard');
-      if (!res.data?.success || !res.data.data) throw new Error('Firma özeti yüklenemedi.');
-      if (istek === ozetIstegi.current) setStats(res.data.data);
-    } catch (error) {
-      if (istek === ozetIstegi.current) {
-        setOzetHatasi(error.kullaniciMesaji || error.response?.data?.message || 'Firma özeti yüklenemedi.');
-      }
-    } finally {
-      if (istek === ozetIstegi.current) setLoading(false);
-    }
-  }, []);
-
-  const criticalAlerts = (stats?.yetkiUyarilari || []).filter(({ sayi }) => sayi > 0)
-    .map(({ yetkiTuru, yetkiDurumu, sayi, firmalar }) => {
-      const tur = yetkiTuru === 'etuys' ? 'ETUYS' : 'DYS';
-      const suresiGecmis = yetkiDurumu === 'expired';
-      return {
-        type: suresiGecmis ? 'error' : 'warning',
-        title: `${tur} Yetki Süresi ${suresiGecmis ? 'Geçmiş' : 'Yaklaşıyor'}`,
-        count: sayi,
-        message: `${sayi} firmanın ${tur} yetki süresi ${suresiGecmis ? 'geçmiş' : '30 gün içinde bitiyor'}`,
-        firms: firmalar,
-        action: () => navigate(`/firmalar?aktif=true&yetkiDurumu=${yetkiDurumu}&yetkiTuru=${yetkiTuru}`)
-      };
-    });
-
-  // 📱 Responsive Handling
   useEffect(() => {
-    const handleResize = () => {
-      const mobile = window.innerWidth < 1024;
-      setIsMobile(mobile);
-      if (mobile) setSidebarOpen(false);
-      else setSidebarOpen(true);
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const boyut = () => setIsMobile(window.innerWidth < 1024);
+    window.addEventListener('resize', boyut);
+    return () => window.removeEventListener('resize', boyut);
   }, []);
 
   useEffect(() => {
-    loadFirmaOzeti();
-    loadRecentActivities();
-    return () => { ozetIstegi.current += 1; };
-  }, [loadFirmaOzeti, loadRecentActivities]);
+    const controller = new AbortController();
+    let gecerli = true;
+    setYukleniyor(true);
+    setHata('');
+    api.get('/evrak-talep/dashboard', {
+      params: { kapama: kapama ? '1' : '0', gizlileriGoster: gizlileriGoster ? '1' : '0' },
+      signal: controller.signal
+    }).then((r) => {
+      if (!r.data?.success || !r.data.data) throw new Error('Dashboard yüklenemedi.');
+      if (gecerli) setYanit({ anahtar, veri: { ...BOS, ...r.data.data } });
+    }).catch((e) => {
+      if (gecerli && !controller.signal.aborted) setHata(hataMesaji(e));
+    }).finally(() => { if (gecerli) setYukleniyor(false); });
+    return () => { gecerli = false; controller.abort(); };
+  }, [anahtar, kapama, gizlileriGoster, yenileme]);
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    setKisiselYenileme((onceki) => onceki + 1);
+  // Müşterinin gönderimi açık dashboarda da yansır. Gizli sekmede sorgu yapılmaz.
+  useEffect(() => {
+    const tazele = () => { if (!document.hidden) setYenileme((n) => n + 1); };
+    const zamanlayici = window.setInterval(tazele, 30000);
+    window.addEventListener('focus', tazele);
+    return () => { window.clearInterval(zamanlayici); window.removeEventListener('focus', tazele); };
+  }, []);
+
+  const gizle = async (satir) => {
+    if (gizlenenId) return;
+    setGizlenenId(satir._id);
+    setIslemHatasi('');
     try {
-      await Promise.all([loadFirmaOzeti(), loadRecentActivities()]);
-    } finally {
-      setRefreshing(false);
+      await api.patch(`/evrak-talep/dashboard/evrak/${encodeURIComponent(satir._id)}/gizle`, { gizli: !satir.gizli });
+      setYenileme((n) => n + 1);
+    } catch (e) { setIslemHatasi(e.kullaniciMesaji || e.response?.data?.message || 'Liste görünümü değiştirilemedi.'); }
+    finally { setGizlenenId(''); }
+  };
+
+  const etuysDegistir = async (id, isaretli) => {
+    setIslemHatasi('');
+    try {
+      await api.patch(`/dosya-takip/${encodeURIComponent(id)}/etuys-takip`, { isaretli });
+      setYenileme((n) => n + 1);
+    } catch (e) {
+      setIslemHatasi(e.kullaniciMesaji || e.response?.data?.message || 'E-TUYS takip bilgisi kaydedilemedi.');
+      throw e;
     }
   };
 
-  const recentCompanies = stats?.sonEklenenler || [];
-
-  // 📊 Özet kutuları — hepsi tıklanabilir
-  // Not: burada eskiden `change`/`changeType` alanları vardı ve sabit yüzdeler
-  // gerçek trend gibi gösteriliyordu. Kaldırıldı (dosya başındaki nota bakın).
-  const dashboardStats = [
-    {
-      title: 'Toplam Firma',
-      value: stats?.toplamFirma ?? '—',
-      icon: <BusinessIcon />,
-      action: () => navigate('/firmalar?aktif=all')
-    },
-    {
-      title: 'Aktif Firmalar',
-      value: stats?.aktifFirma ?? '—',
-      icon: <CheckCircleIcon />,
-      vurgu: 'onay',
-      action: () => navigate('/firmalar?aktif=true')
-    },
-    {
-      title: 'Yetki Süresi Yaklaşan',
-      value: stats?.yaklasanYetki ?? '—',
-      icon: <WarningIcon />,
-      vurgu: 'bekle',
-      action: () => navigate('/firmalar?aktif=true&yetkiDurumu=expiring30')
-    },
-    {
-      title: 'Süresi Geçmiş',
-      value: stats?.suresiGecmisFirmaSayisi ?? '—',
-      icon: <LocationIcon />,
-      vurgu: 'red',
-      action: () => navigate('/firmalar?aktif=true&yetkiDurumu=expired')
-    }
-  ];
-
-  // 🚀 Quick Actions - Compact
-  const quickActions = [
-    {
-      title: 'Yeni Firma Ekle',
-      description: 'Yeni firma kaydı',
-      icon: <AddIcon />,
-      color: '#059669',
-      action: () => navigate('/firmalar/yeni')
-    },
-    {
-      title: 'Firma Listesi',
-      description: 'Tüm firmaları görüntüle',
-      icon: <ViewListIcon />,
-      color: '#1e40af',
-      action: () => navigate('/firmalar?aktif=all')
-    }
-  ];
-
   return (
-    <Box sx={{ 
-      display: 'grid',
-      gridTemplateRows: 'auto 1fr',
-      gridTemplateColumns: {
-        xs: '1fr',
-        lg: '1fr'
-      },
-      gridTemplateAreas: {
-        xs: '"header" "content"',
-        lg: '"header" "content"'
-      },
-      height: '100vh',
-      backgroundColor: '#f8fafc'
-    }}>
-      {/* Header */}
-      <Box sx={{ gridArea: 'header', zIndex: 1201 }}>
-        <Header onSidebarToggle={() => setSidebarOpen(!sidebarOpen)} />
-      </Box>
-
-      {/* Menü masaüstünde Header'ın içinde (üst menü); mobilde çekmece */}
-
-      {isMobile && (
-        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} variant="temporary" />
-      )}
-
-      {/* Main Content */}
-      <Box component="main" sx={{ 
-        gridArea: 'content',
-        overflow: 'auto',
-        p: { xs: 2, sm: 2.5, md: 3 },
-        display: 'flex',
-        flexDirection: 'column'
-      }}>
-      {/* Karşılama */}
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, flexWrap: 'wrap', mb: `${aralik.grup}px` }}>
-        <Box>
-          <Box sx={{ fontSize: `${yazi.buyuk}px`, fontWeight: yazi.cokKalin, color: renk.murekkep }}>
-            Hoş geldiniz{user?.adSoyad ? `, ${user.adSoyad}` : ''}
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', bgcolor: '#f8fafc' }}>
+      <Header onSidebarToggle={() => setSidebarOpen((v) => !v)} />
+      {isMobile && <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} variant="temporary" />}
+      <Box component="main" sx={{ flex: 1, minWidth: 0, overflow: 'auto', p: { xs: 2, md: 3 } }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+          <Box>
+            <Typography component="h1" sx={{ fontSize: 18, fontWeight: 700, color: vurgu }}>Dashboard</Typography>
+            <Typography sx={{ fontSize: '10pt', color: '#5A6B7B' }}>
+              {user?.adSoyad ? `${user.adSoyad} — ` : ''}Müracaatını hazırladığınız veya takibini yaptığınız talepler
+            </Typography>
           </Box>
-          <Box sx={{ fontSize: `${yazi.etiket}px`, color: renk.sessiz, mt: 0.2 }}>
-            GM Planlama Danışmanlık — Ana kontrol paneli
-          </Box>
+          <Button startIcon={<RefreshIcon />} variant="outlined" disabled={yukleniyor} onClick={() => setYenileme((n) => n + 1)}>Yenile</Button>
         </Box>
-        <Box sx={{ display: 'flex', gap: 0.8, alignItems: 'center' }}>
-          <Button variant="outlined" size="small" disabled={refreshing} onClick={handleRefresh}
-            startIcon={refreshing ? <AutorenewIcon className="rotating" /> : <RefreshIcon />}
-            sx={{ '& .rotating': { animation: 'spin 1s linear infinite' }, '@keyframes spin': { '0%': { transform: 'rotate(0deg)' }, '100%': { transform: 'rotate(360deg)' } } }}>
-            Yenile
-          </Button>
-          <Button variant="contained" size="small" startIcon={<AssessmentIcon />}
-            onClick={() => navigate('/istatistikler')}>
-            İstatistikler
-          </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 2, mb: 2 }}>
+          <Button variant={kapama ? 'outlined' : 'contained'} aria-pressed={!kapama} onClick={() => { setKapama(false); setIslemHatasi(''); }}
+            sx={{ color: kapama ? '#2E0BC1' : '#fff', bgcolor: kapama ? undefined : '#2E0BC1', fontWeight: 700 }}>GENEL TALEPLER</Button>
+          <Button variant={kapama ? 'contained' : 'outlined'} aria-pressed={kapama} onClick={() => { setKapama(true); setIslemHatasi(''); }}
+            sx={{ color: kapama ? '#fff' : '#8A2626', bgcolor: kapama ? '#8A2626' : undefined, fontWeight: 700 }}>KAPAMA TALEPLERİ</Button>
+          <FormControlLabel control={<Switch checked={gizlileriGoster} onChange={(e) => setGizlileriGoster(e.target.checked)} size="small" />}
+            label={<Typography sx={{ fontSize: '10pt' }}>Listeden kaldırdıklarımı göster</Typography>} />
         </Box>
-      </Box>
-
-      {loading && <LinearProgress sx={{ mb: 1, height: 2 }} />}
-      {ozetHatasi && <Alert severity="error" sx={{ mb: 1 }}>{ozetHatasi}</Alert>}
-
-      <SmartUpload />
-
-      {/* 🏠 Kişisel özet — müşteri (29.09.2026): "dashboarda/ana sayfaya girince, mevcut kendi açtığı
-          talepler, belgelerden mail geldiyse mailler vs tarzı bir arayüz düşünüyoruz."
-          "Ekran görüntüsünden belge oluştur kısmını da sol taraftaki akıllı excel yüklemenin içine
-          alabiliriz zaten bir tek ben kullanıyorum" → o modül /import sayfasına taşındı. */}
-      <BenimIslerim yenileme={kisiselYenileme} />
-      <EvrakTalepErisimleri yenileme={kisiselYenileme} />
-
-      {/* Kritik durumlar — gradyanlı kart yerine kırmızı kenarlı panel */}
-      {criticalAlerts.length > 0 && (
-        <Panel
-          baslik="Kritik Durumlar"
-          ikon={<WarningIcon sx={{ fontSize: 14 }} />}
-          sagUnsur={<DurumRozeti durum="red" metin={`${criticalAlerts.length} Uyarı`} />}
-          sx={{ '& > div:first-of-type': { borderLeftColor: renk.red, color: renk.red } }}
-        >
-          <Grid container spacing={1.2}>
-            {criticalAlerts.map((uyari, i) => (
-              <Grid item xs={12} md={6} key={i}>
-                <Box
-                  onClick={uyari.action}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); uyari.action(); } }}
-                  aria-label={`${uyari.title}: ${uyari.count} — listeyi aç`}
-                  sx={{
-                    border: `1px solid ${uyari.type === 'error' ? renk.red : renk.bekle}`,
-                    borderLeft: `3px solid ${uyari.type === 'error' ? renk.red : renk.bekle}`,
-                    backgroundColor: uyari.type === 'error' ? renk.redHafif : renk.bekleHafif,
-                    p: 1, cursor: 'pointer', height: '100%',
-                    '&:focus-visible': { outline: `2px solid ${renk.ana}`, outlineOffset: '-2px' }
-                  }}
-                >
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 0.4 }}>
-                    <Box sx={{ fontSize: `${yazi.baslik}px`, fontWeight: yazi.cokKalin, color: uyari.type === 'error' ? renk.red : renk.bekle }}>
-                      {uyari.title}
-                    </Box>
-                    <Box sx={{ fontSize: `${yazi.govde}px`, fontWeight: yazi.cokKalin, fontVariantNumeric: 'tabular-nums' }}>
-                      {uyari.count}
-                    </Box>
-                  </Box>
-                  <Box sx={{ fontSize: `${yazi.etiket}px`, color: renk.murekkep, mb: 0.4 }}>
-                    {uyari.message}
-                  </Box>
-                  {uyari.firms?.length > 0 && (
-                    <Box sx={{ fontSize: `${yazi.kucuk}px`, color: renk.sessiz }}>
-                      {uyari.firms.map((f, fi) => (
-                        <Box key={fi}>• {f.tamUnvan} ({f.firmaId})</Box>
-                      ))}
-                      {uyari.count > 3 && <Box sx={{ fontStyle: 'italic' }}>… ve {uyari.count - 3} firma daha</Box>}
-                    </Box>
-                  )}
-                </Box>
-              </Grid>
-            ))}
-          </Grid>
-        </Panel>
-      )}
-
-      {/* Özet kutuları */}
-      <Grid container spacing={1.2} sx={{ mb: `${aralik.grup}px` }}>
-        {dashboardStats.map((kutu) => (
-          <Grid item xs={12} sm={6} md={3} key={kutu.title}>
-            <SayiKutusu
-              etiket={kutu.title}
-              deger={kutu.value}
-              ikon={kutu.icon}
-              vurgu={kutu.vurgu}
-              yukleniyor={loading && !stats}
-              onTik={kutu.action}
-              ariaEtiket={`${kutu.title}: ${kutu.value} — listeyi aç`}
-            />
-          </Grid>
-        ))}
-      </Grid>
-
-      <Grid container spacing={1.2}>
-        {/* Sol: Hızlı İşlemler + Son Eklenen Firmalar alt alta; sağ: Belge Takip son işlemleri (5 sütun, geniş) */}
-        <Grid item xs={12} lg={4} sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
-          <Panel baslik="Hızlı İşlemler" ikon={<BusinessIcon sx={{ fontSize: 14 }} />}>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.8 }}>
-              {quickActions.map((eylem, i) => (
-                <Button key={i} onClick={eylem.action} variant="outlined" startIcon={eylem.icon}
-                  sx={{ justifyContent: 'flex-start', textAlign: 'left' }}>
-                  <Box sx={{ flex: 1 }}>
-                    <Box sx={{ fontSize: `${yazi.govde}px`, fontWeight: yazi.kalin }}>{eylem.title}</Box>
-                    <Box sx={{ fontSize: `${yazi.kucuk}px`, color: renk.sessiz, textTransform: 'none' }}>
-                      {eylem.description}
-                    </Box>
-                  </Box>
-                </Button>
-              ))}
-            </Box>
-          </Panel>
-          <Panel
-            baslik="Son Eklenen Firmalar"
-            ikon={<CheckCircleIcon sx={{ fontSize: 14 }} />}
-            bosluksuz
-            sagUnsur={
-              <IconButton size="small" onClick={() => navigate('/firmalar?aktif=all')}
-                aria-label="Firma listesini aç" sx={{ p: 0.15, color: renk.sessiz }}>
-                <ViewListIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            }
-          >
-            <VeriTablosu
-              sutunlar={[
-                { anahtar: 'firmaId', baslik: 'Firma No', genislik: 90 },
-                { anahtar: 'tamUnvan', baslik: 'Unvan' },
-                { anahtar: 'firmaIl', baslik: 'İl', genislik: 100,
-                  bicim: (v) => v || 'Belirtilmemiş' }
-              ]}
-              satirlar={recentCompanies}
-              onSatirTik={(satir) => navigate(`/firmalar/${satir._id}`)}
-              bosMetin={loading ? "Firmalar yükleniyor…" : ozetHatasi ? "Firma listesi yüklenemedi" : "Henüz firma eklenmemiş"}
-            />
-          </Panel>
-        </Grid>
-
-        <Grid item xs={12} lg={8}>
-          <Panel
-            baslik="Talep Takip — Son İşlemler"
-            ikon={<HistoryIcon sx={{ fontSize: 14 }} />}
-            bosluksuz
-            sagUnsur={
-              <IconButton size="small" onClick={() => navigate('/dosya-takip/liste')}
-                aria-label="Talep Takip listesini aç" sx={{ p: 0.15, color: renk.sessiz }}>
-                <ViewListIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            }
-          >
-            <Box sx={{ maxHeight: 420, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-              <VeriTablosu
-                sutunlar={[
-                  { anahtar: 'firmaUnvan', baslik: 'Firma', sar: true, bicim: (v) => v || '-' },
-                  { anahtar: 'talepTuru', baslik: 'Talep Türü', genislik: 150, sar: true, bicim: (v) => v || '-' },
-                  { anahtar: 'durum', baslik: 'Durum', genislik: 150,
-                    bicim: (_v, s) => <IslemHucresi zamanDegeri={s.durumZamani} ust={s.durumEtiketi || s.durum} son={s.sonIslem} /> },
-                  { anahtar: 'notZamani', baslik: 'Notlar', genislik: 90,
-                    bicim: (v, s) => <IslemHucresi zamanDegeri={v} son={s.sonIslem} sayi={s.notSayisi} /> },
-                  { anahtar: 'dosyaZamani', baslik: 'Dosyalar', genislik: 90,
-                    bicim: (v, s) => <IslemHucresi zamanDegeri={v} son={s.sonIslem} sayi={s.dosyaSayisi} /> }
-                ]}
-                satirlar={recentActivities}
-                anahtarAl={(s) => s._id}
-                onSatirTik={(satir) => navigate(`/dosya-takip/${satir._id}`)}
-                bosMetin="Talep Takip'te henüz işlem yok"
-              />
-            </Box>
-          </Panel>
-        </Grid>
-      </Grid>
+        {yukleniyor && <LinearProgress aria-label="Dashboard yükleniyor" sx={{ mb: 1 }} />}
+        {hata && <Alert severity="error" sx={{ mb: 1 }}>{hata}</Alert>}
+        {islemHatasi && <Alert severity="error" onClose={() => setIslemHatasi('')} sx={{ mb: 1 }}>{islemHatasi}</Alert>}
+        <TakipDashboardTablosu key={`evrak:${anahtar}`} baslik={`BEKLENEN EVRAK KONTROL${sonEk}`} vurgu={vurgu}
+          satirlar={veri.evrakBeklenenler} evrak yukleniyor={yukleniyor} hata={hata} onGizle={gizle} gizlenenId={gizlenenId} />
+        <TakipDashboardTablosu key={`oncesi:${anahtar}`} baslik={`MÜRACAAT ÖNCESİ TAKİP${sonEk}`} vurgu={vurgu}
+          satirlar={veri.muracaatOncesi} yukleniyor={yukleniyor} hata={hata} />
+        <TakipDashboardTablosu key={`donem:${anahtar}`} baslik={`MÜRACAAT DÖNEMİ TAKİP${sonEk}`} vurgu={vurgu}
+          satirlar={veri.kurumDegerlendirme} yukleniyor={yukleniyor} hata={hata} onEtuysDegistir={etuysDegistir} />
+        <TakipDashboardTablosu key={`eksik:${anahtar}`} baslik={`MÜRACAAT EKSİKLİK TAKİP${sonEk}`} vurgu={vurgu}
+          satirlar={veri.kurumEksik} yukleniyor={yukleniyor} hata={hata} />
       </Box>
     </Box>
   );
-};
-
-export default Dashboard;
+}

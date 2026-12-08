@@ -23,11 +23,13 @@ export default function EvrakTalepPublic() {
   const [busy, setBusy] = useState('');
   const [hata, setHata] = useState('');
   const [onizleme, setOnizleme] = useState(null);
+  const [yuklemeDurumlari, setYuklemeDurumlari] = useState({});
   const istek = useRef(null);
   const satirlar = useRef({});
+  const kaydirilan = useRef(null);
 
   useEffect(() => {
-    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy(''); setOnizleme(null);
+    const controller = new AbortController(); istek.current?.abort(); setVeri(null); setDetaylar({}); setAcik(false); setHata(''); setBusy(''); setOnizleme(null); setYuklemeDurumlari({}); kaydirilan.current = null;
     svc.publicListe(token, { signal: controller.signal })
       .then((r) => { if (!controller.signal.aborted) setVeri(r); })
       .catch((e) => { if (!controller.signal.aborted) setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya kapatılmış.'); });
@@ -35,13 +37,16 @@ export default function EvrakTalepPublic() {
   }, [token]);
 
   useEffect(() => {
-    if (acik && detaylar[acik]) satirlar.current[acik]?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    if (!acik) kaydirilan.current = null;
+    if (acik && detaylar[acik] && kaydirilan.current !== acik) {
+      kaydirilan.current = acik; satirlar.current[acik]?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
   }, [acik, detaylar]);
 
   const talebiAc = async (talepId, expanded) => {
     if (busy) return;
     if (!expanded) { setAcik(false); return; }
-    setAcik(talepId); setHata('');
+    setAcik(talepId); setHata(''); setYuklemeDurumlari((d) => ({ ...d, [talepId]: true }));
     const controller = new AbortController(); istek.current = controller; setBusy(talepId);
     try {
       const r = await svc.publicAc(token, talepId, { signal: controller.signal });
@@ -50,6 +55,33 @@ export default function EvrakTalepPublic() {
       setVeri((v) => ({ ...v, talepler: v.talepler.map((t) => kimlik(t) === talepId ? { ...t, yeni: false } : t) }));
     } catch (e) {
       if (!controller.signal.aborted) { setHata(e?.response?.data?.message || 'Talep açılamadı.'); setAcik(false); }
+    } finally {
+      if (!controller.signal.aborted) setBusy('');
+      if (istek.current === controller) istek.current = null;
+    }
+  };
+
+  const durumGuncelle = (talepId, bilgi) => {
+    const guncel = {
+      ...(bilgi.tamamlanma ? { tamamlanma: bilgi.tamamlanma } : {}),
+      ...(typeof bilgi.gonderildi === 'boolean' ? { gonderildi: bilgi.gonderildi, gonderimTarihi: bilgi.gonderimTarihi || null } : {})
+    };
+    setDetaylar((d) => d[talepId] ? { ...d, [talepId]: { ...d[talepId], ...guncel } } : d);
+    setVeri((v) => v ? { ...v, talepler: v.talepler.map((t) => kimlik(t) === talepId ? { ...t, ...guncel } : t) } : v);
+  };
+
+  const gonder = async (talepId) => {
+    if (busy || yuklemeDurumlari[talepId]) return;
+    const controller = new AbortController(); istek.current = controller; setBusy(talepId); setHata('');
+    try {
+      const sonuc = await svc.publicGonder(token, talepId, { signal: controller.signal });
+      if (!controller.signal.aborted) durumGuncelle(talepId, sonuc);
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        const eksikler = e?.response?.data?.eksikEvraklar;
+        setHata(eksikler?.length ? `Eksik evraklar: ${eksikler.join(', ')}. Göndermeden önce bu evrakları yükleyin.`
+          : e?.response?.data?.message || 'Evraklar gönderilemedi. Lütfen yeniden deneyin.');
+      }
     } finally {
       if (!controller.signal.aborted) setBusy('');
       if (istek.current === controller) istek.current = null;
@@ -87,6 +119,9 @@ export default function EvrakTalepPublic() {
       {veri?.talepler?.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>İçeriği ve evrak yükleme alanlarını açmak için ilgili talebi seçin.</Typography>}
       {(veri?.talepler || []).map((t) => {
         const talepId = kimlik(t); const detay = detaylar[talepId];
+        const tamamlanma = detay?.tamamlanma || t.tamamlanma;
+        const gonderildi = detay?.gonderildi === true;
+        const hazir = tamamlanma?.istenen > 0 && tamamlanma.gelen >= tamamlanma.istenen;
         return <Accordion key={talepId} expanded={acik === talepId} disabled={!!busy && busy !== talepId}
           ref={(el) => { satirlar.current[talepId] = el; }} onChange={(_, expanded) => talebiAc(talepId, expanded)} disableGutters sx={{ mb: 1, scrollMarginTop: 16 }}>
           <AccordionSummary expandIcon={busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}>
@@ -112,7 +147,16 @@ export default function EvrakTalepPublic() {
                 </Stack>)}
                 {!(detay.ekler || detay.mailEkleri || []).length && <Typography variant="body2" color="text.secondary">Bu talebe ek konulmamış.</Typography>}
               </Box>
-              <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu />
+              <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu
+                onBilgi={(bilgi) => durumGuncelle(talepId, bilgi)} onIslemDurumu={(suruyor) => setYuklemeDurumlari((d) => ({ ...d, [talepId]: suruyor }))} />
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap', mt: 2 }}>
+                {!gonderildi && !hazir && <Typography variant="body2" color="text.secondary">Göndermek için istenen evrakların tamamını yükleyin.</Typography>}
+                {gonderildi && <Typography role="status" variant="body2" color="text.secondary">Evraklarınız gönderildi{detay.gonderimTarihi ? `: ${tarih(detay.gonderimTarihi)}` : '.'}</Typography>}
+                <Button variant="contained" color="error" onClick={() => gonder(talepId)} disabled={gonderildi || !hazir || !!busy || !!yuklemeDurumlari[talepId]}
+                  sx={{ width: '4cm', minHeight: '1.5cm', maxWidth: '100%', fontWeight: 700, fontSize: 16 }}>
+                  {gonderildi ? 'Gönderildi' : busy === talepId ? 'Gönderiliyor…' : 'GÖNDER'}
+                </Button>
+              </Box>
             </>}
           </AccordionDetails>
         </Accordion>;

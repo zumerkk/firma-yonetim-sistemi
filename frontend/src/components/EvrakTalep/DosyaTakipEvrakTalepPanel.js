@@ -46,6 +46,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   const [ekDuzenlemeleri, setEkDuzenlemeleri] = useState({});
   const [acik, setAcik] = useState(false);
   const [onizleme, setOnizleme] = useState(null);
+  const [silinecek, setSilinecek] = useState(null);
+  const [silmeAcik, setSilmeAcik] = useState(false);
   const kapsam = useRef(dosyaTakipId); kapsam.current = dosyaTakipId;
   const kapsamSurumu = useRef(0);
   const govde = useRef('');
@@ -58,7 +60,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   }, [dosyaTakipId]);
   useEffect(() => {
     kapsamSurumu.current += 1;
-    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false); setOnizleme(null);
+    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false); setOnizleme(null); setSilinecek(null); setSilmeAcik(false);
     Promise.all([yukle(controller.signal), svc.metinler({ signal: controller.signal }), svc.listeler({ signal: controller.signal })])
       .then(([, m, l]) => { if (!controller.signal.aborted) { setMetinler(liste(m)); setListeler(liste(l)); } })
       .catch((error) => { if (!controller.signal.aborted) setHata(error?.response?.data?.message || 'Evrak talepleri yüklenemedi.'); });
@@ -101,9 +103,22 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     if (yayinla) setPencere(false);
   });
   const talepSil = (talep) => {
-    if (!window.confirm(`Talep ${talep.talepNo} kaldırılsın mı? Müşteri bağlantısında artık görünmez.`)) return;
-    islem(async () => { await svc.talepSil(talep._id); await yukle(); bildir('Talep kaldırıldı.'); });
+    if (duzenlenebilir && !busy) {
+      const kayitli = veri?.talepler?.find((t) => t._id === talep._id);
+      setSilinecek({ ...talep, talepNo: talep.talepNo || kayitli?.talepNo });
+      setSilmeAcik(true); setHata('');
+    }
   };
+  const kaldirmayiOnayla = () => silmeAcik && silinecek && islem(async (aktifMi) => {
+    const talepId = silinecek._id;
+    await svc.talepSil(talepId);
+    if (!aktifMi()) return;
+    setVeri((v) => v ? { ...v, talepler: (v.talepler || []).filter((t) => t._id !== talepId) } : v);
+    if (form._id === talepId) { setPencere(false); setForm(bos()); govde.current = ''; }
+    setAcik((v) => v === talepId ? false : v); setOnizleme(null); setSilmeAcik(false);
+    await yukle();
+    if (aktifMi()) bildir('Talep kaldırıldı. Müşteri bağlantısında artık görünmez.');
+  });
   const talepPaylas = (talep) => istenenVar(talep) && islem(async (aktifMi) => {
     await svc.talepYayinla(talep._id);
     if (!aktifMi()) return;
@@ -193,16 +208,22 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     {(veri?.talepler || []).map((talep) => {
       const erisim = talep.erisim || {};
       const dosyalar = talep.yuklenenEvraklar || [];
-      const eksikler = istenenEvrakDurumlari(talep.istenenEvraklar, dosyalar).filter((e) => !e.dosyaGeldi);
-      return <Accordion key={talep._id} expanded={acik === talep._id} onChange={(_, expanded) => !kilitli && setAcik(expanded ? talep._id : false)} disableGutters>
+      const evrakDurumlari = istenenEvrakDurumlari(talep.istenenEvraklar, dosyalar);
+      const eksikler = evrakDurumlari.filter((e) => !e.dosyaGeldi);
+      const tamamlanma = talep.tamamlanma || { gelen: evrakDurumlari.filter((e) => e.dosyaGeldi).length, istenen: evrakDurumlari.length };
+      return <Stack key={talep._id} direction="row" alignItems="flex-start" spacing={1}>
+        <Accordion sx={{ flex: 1, minWidth: 0 }} expanded={acik === talep._id} onChange={(_, expanded) => !kilitli && setAcik(expanded ? talep._id : false)} disableGutters>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography fontWeight={700}>Talep No: {talep.talepNo}</Typography><Typography variant="body2">{tarih(talep.talepTarihi || talep.createdAt)}</Typography>
             <Chip size="small" color={talep.yayinda ? 'success' : 'default'} label={talep.yayinda ? 'Paylaşıldı' : 'Taslak'} />
+            <Chip size="small" variant="outlined" label={`${tamamlanma.gelen}/${tamamlanma.istenen} evrak`} aria-label={`Talep ${talep.talepNo}: ${tamamlanma.gelen}/${tamamlanma.istenen} evrak yüklendi`} />
+            {talep.gonderildi === true && <Chip size="small" color="error" label="TAMAMLANDI" sx={{ fontWeight: 700 }} />}
             <Typography variant="caption" color="text.secondary">{erisim.sonTarih ? `Son açılış: ${tarih(erisim.sonTarih)}` : 'Müşteri henüz açmadı'}</Typography>
           </Stack>
         </AccordionSummary>
         <AccordionDetails>
+          {talep.gonderildi === true && <Alert severity="success" sx={{ mb: 2 }}>Müşteri evrakları gönderdi{talep.gonderimTarihi ? `: ${tarih(talep.gonderimTarihi)}` : '.'}</Alert>}
           <Typography variant="body2" sx={{ mb: 2 }}>İlk açılış: {tarih(erisim.ilkTarih)} · Son açılış: {tarih(erisim.sonTarih)} · Açılma sayısı: {erisim.sayac || 0}{erisim.sonIp ? ` · Son IP: ${erisim.sonIp}` : ''}</Typography>
           <Box sx={{ overflowWrap: 'anywhere', mb: 2 }} dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(talep.metin || '')) }} />
           {!talep.yayinda && !istenenVar(talep) && <Alert severity="warning" sx={{ mb: 2 }}>{secimUyarisi}{duzenlenebilir && ' Düzenle düğmesinden evrakları seçebilirsiniz.'}</Alert>}
@@ -233,7 +254,10 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Typography variant="body2">{evrak.ad}</Typography><Chip size="small" variant="outlined" label={nedenBildirildi ? `Bilgi notu: ${evrak.yuklenememeNedeni}` : 'Boş'} />
           </Stack>)}</Box>}
         </AccordionDetails>
-      </Accordion>;
+        </Accordion>
+        {duzenlenebilir && <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} disabled={kilitli}
+          aria-label={`Talep ${talep.talepNo} talebini kaldır`} onClick={() => talepSil(talep)} sx={{ mt: 1, flexShrink: 0 }}>Kaldır</Button>}
+      </Stack>;
     })}
 
     {duzenlenebilir && veri?.link?.aktif && <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
@@ -299,9 +323,21 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
         </Paper>
       </DialogContent>
       <DialogActions>
+        {form._id && <Button color="error" disabled={kilitli} startIcon={<DeleteOutlineIcon />} onClick={() => talepSil(form)} sx={{ mr: 'auto' }}>Talebi Kaldır</Button>}
         <Button disabled={kilitli} onClick={() => setPencere(false)}>Kapat</Button>
         <Button disabled={kilitli || !gecerli} onClick={() => kaydet(false)}>Taslak Kaydet</Button>
         <Button variant="contained" disabled={kilitli || !gecerli || !istenenVar(form)} onClick={() => kaydet(true)}>Kaydet ve Müşteriye Paylaş</Button>
+      </DialogActions>
+    </Dialog>
+    <Dialog open={silmeAcik} onClose={() => !kilitli && setSilmeAcik(false)} fullWidth maxWidth="xs" aria-labelledby="evrak-talebi-kaldir-baslik">
+      <DialogTitle id="evrak-talebi-kaldir-baslik">Evrak Talebini Kaldır</DialogTitle>
+      <DialogContent>
+        <Typography>Talep {silinecek?.talepNo} personel listesinden ve müşteri bağlantısından kaldırılacak. Yüklenmiş dosyalar kayıtlarda korunur.</Typography>
+        {hata && <Alert severity="error" sx={{ mt: 2 }}>{hata}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={kilitli} onClick={() => setSilmeAcik(false)}>Vazgeç</Button>
+        <Button color="error" variant="contained" disabled={kilitli} onClick={kaldirmayiOnayla}>Talebi Kaldır</Button>
       </DialogActions>
     </Dialog>
     <DosyaOnizlemeDialog dosya={onizleme} onClose={() => setOnizleme(null)} />

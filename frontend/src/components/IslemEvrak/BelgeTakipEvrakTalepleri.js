@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box, Paper, Typography, Stack, Button, Chip, Tooltip, Dialog, DialogTitle, DialogContent,
-  IconButton, LinearProgress, useMediaQuery, useTheme
+  IconButton, LinearProgress, DialogActions, Alert, useMediaQuery, useTheme
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -27,6 +27,7 @@ import IslemEvrakTalepPaneli from './IslemEvrakTalepPaneli';
 import YeniEvrakTalebiDialog from './YeniEvrakTalebiDialog';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { talepDurumu } from './talepDurumlari';
+import { useAuth } from '../../contexts/AuthContext';
 
 const tarih = (d) => (d ? new Date(d).toLocaleDateString('tr-TR') : '');
 
@@ -36,12 +37,16 @@ const tarih = (d) => (d ? new Date(d).toLocaleDateString('tr-TR') : '');
  * @param {Function} [onMesaj]   (mesaj, severity) => void
  */
 export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj }) {
+  const { user } = useAuth();
+  const kaldirabilir = ['admin', 'kullanici'].includes(user?.rol);
   const tema = useTheme();
   const darEkran = useMediaQuery(tema.breakpoints.down('md'));
   const [talepler, setTalepler] = useState(null); // null = yükleniyor
   const [acikTalepId, setAcikTalepId] = useState(null);
   const [yeniAcik, setYeniAcik] = useState(false);
   const [islemSuruyor, setIslemSuruyor] = useState(false);
+  const [silinecek, setSilinecek] = useState(null);
+  const [silmeHatasi, setSilmeHatasi] = useState('');
   // Üst bileşen her çizimde yeni fonksiyon verebilir; bağımlılık olursa liste durmadan yeniden yüklenirdi
   const onMesajRef = useRef(onMesaj);
   onMesajRef.current = onMesaj;
@@ -64,15 +69,24 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
     await yukle();
     if (talep?._id) setAcikTalepId(talep._id);
   };
-  const talepSil = async (t) => {
-    if (!window.confirm('Bu evrak talebi listeden kaldırılacak ve yükleme bağlantısı kapanacak. Devam edilsin mi?')) return;
+  const talepSil = async () => {
+    if (!silinecek || !kaldirabilir || islemSuruyor) return;
     setIslemSuruyor(true);
-    try { await svc.talepSil(t._id); await yukle(); }
-    catch (e) { onMesajRef.current?.(e?.response?.data?.message || 'Talep silinemedi', 'error'); }
+    try {
+      await svc.talepSil(silinecek._id);
+      setTalepler((v) => (v || []).filter((t) => t._id !== silinecek._id));
+      if (acikTalepId === silinecek._id) setAcikTalepId(null);
+      setSilinecek(null); await yukle(); onMesajRef.current?.('Evrak talebi kaldırıldı.', 'success');
+    }
+    catch (e) { setSilmeHatasi(e?.response?.data?.message || 'Talep kaldırılamadı. Lütfen yeniden deneyin.'); }
     finally { setIslemSuruyor(false); }
   };
 
   const pencereyiKapat = () => { setAcikTalepId(null); yukle(); };
+  const talepKaldirildi = async (id) => {
+    setAcikTalepId(null); setTalepler((v) => (v || []).filter((t) => t._id !== id));
+    await yukle(); onMesajRef.current?.('Evrak talebi kaldırıldı.', 'success');
+  };
   const acikTalep = (talepler || []).find((t) => t._id === acikTalepId);
 
   return (
@@ -124,9 +138,9 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
               <Tooltip title={`Mailde istenen ${t.istenenSayisi} evraktan ${t.gelenSayisi} tanesi geldi`}>
                 <Chip size="small" variant="outlined" label={`${t.gelenSayisi}/${t.istenenSayisi} evrak`} />
               </Tooltip>
-              <IconButton size="small" color="error" aria-label="Talebi sil" disabled={islemSuruyor}
+              {kaldirabilir && <IconButton size="small" color="error" aria-label="Talebi sil" disabled={islemSuruyor}
                 onKeyDown={(e) => e.stopPropagation()}
-                onClick={(e) => { e.stopPropagation(); talepSil(t); }}><DeleteOutlineIcon /></IconButton>
+                onClick={(e) => { e.stopPropagation(); setSilmeHatasi(''); setSilinecek(t); }}><DeleteOutlineIcon /></IconButton>}
               <Button size="small" endIcon={<OpenInNewIcon sx={{ fontSize: 16 }} />} sx={{ textTransform: 'none' }}>Aç</Button>
             </Box>
           );
@@ -157,8 +171,19 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
           <IconButton onClick={pencereyiKapat} aria-label="Kapat"><CloseIcon /></IconButton>
         </DialogTitle>
         <DialogContent sx={{ p: { xs: 1, md: 2 }, background: '#f8fafc' }}>
-          {acikTalepId && <IslemEvrakTalepPaneli talepId={acikTalepId} gomulu />}
+          {acikTalepId && <IslemEvrakTalepPaneli talepId={acikTalepId} gomulu onKaldirildi={talepKaldirildi} />}
         </DialogContent>
+      </Dialog>
+      <Dialog open={!!silinecek} onClose={() => !islemSuruyor && setSilinecek(null)} fullWidth maxWidth="xs" aria-labelledby="bagli-evrak-talebi-kaldir-baslik">
+        <DialogTitle id="bagli-evrak-talebi-kaldir-baslik">Evrak Talebini Kaldır</DialogTitle>
+        <DialogContent>
+          <Typography>Bu evrak talebi listeden kaldırılacak ve yükleme bağlantısı kapanacak. Yüklenmiş dosyalar kayıtlarda korunur.</Typography>
+          {silmeHatasi && <Alert severity="error" sx={{ mt: 2 }}>{silmeHatasi}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={islemSuruyor} onClick={() => setSilinecek(null)}>Vazgeç</Button>
+          <Button disabled={islemSuruyor} color="error" variant="contained" onClick={talepSil}>Talebi Kaldır</Button>
+        </DialogActions>
       </Dialog>
     </Paper>
   );

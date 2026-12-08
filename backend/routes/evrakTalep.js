@@ -9,7 +9,10 @@ router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store');
 
 router.get('/public/:token', ctrl.publicListe);
 router.post('/public/:token/talepler/:id/ac', ctrl.publicAc);
+router.post('/public/:token/talepler/:id/gonder', ctrl.publicGonder);
 router.use(authenticate);
+router.get('/dashboard', ctrl.dashboard);
+router.patch('/dashboard/:kaynak/:id/gizle', ctrl.dashboardGizle);
 router.get('/erisimler', ctrl.erisimler);
 router.get('/metinler', ctrl.metinListe);
 router.post('/metinler', editor, ctrl.metinKaydet);

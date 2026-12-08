@@ -90,6 +90,10 @@ const islemTalebiSchema = new mongoose.Schema({
   evrakTalepYayinda: { type: Boolean, default: false },
   evrakTalepYayinSurumu: { type: Number, default: 0 },
   evrakTalepGorulenSurum: { type: Number, default: 0 },
+  evrakTalepYanitSurumu: { type: Number, default: 0 },
+  evrakTalepGonderimTarihi: { type: Date },
+  evrakTalepGonderilenYayinSurumu: { type: Number },
+  evrakTalepGonderilenYanitSurumu: { type: Number },
   evrakTalepBaglantiOzeti: { type: String, select: false },
   evrakTalepErisim: {
     ilkTarih: Date, sonTarih: Date,
@@ -205,6 +209,27 @@ islemTalebiSchema.index({ dosyaTakip: 1, evrakTalepNo: 1 }, {
 
 islemTalebiSchema.statics.DURUMLAR = DURUMLAR;
 
+// Evrak yüklemek tek başına gönderim değildir. Gönderilmiş talebin belgeleri
+// veya istekleri değişirse firma güncel içeriği yeniden açıkça göndermelidir.
+islemTalebiSchema.pre('save', function () {
+  if (!this.evrakTalepSistemi) return;
+  const degisti = ['istenenEvraklar', 'yuklenenEvraklar', 'firmaEkBelgeleri',
+    'evrakTalepMetni', 'evrakTalepYayinda', 'aktif'].some((alan) => this.isModified(alan));
+  if (!degisti) return;
+  this.evrakTalepGonderimTarihi = undefined;
+  this.evrakTalepGonderilenYayinSurumu = undefined;
+  this.evrakTalepGonderilenYanitSurumu = undefined;
+  // Bu belge gönderimden önce okunmuşsa alanlar o an zaten boş olabilir.
+  // Yine de sunucuda sonradan yazılan gönderim işaretini kaldırmalıyız.
+  ['evrakTalepGonderimTarihi', 'evrakTalepGonderilenYayinSurumu', 'evrakTalepGonderilenYanitSurumu'].forEach((alan) => this.markModified(alan));
+  if (!this.isNew) this.$inc('evrakTalepYanitSurumu', 1);
+  if (this.durum !== 'iptal') {
+    const { tamamlanma } = require('../utils/evrakTalepDurumu').evrakTalepOzeti(this);
+    this.durum = tamamlanma.gelen ? 'kismi_geldi' : 'taslak';
+    this.markModified('durum');
+  }
+});
+
 // Yükleme depoda beklerken bağlantı kapatılmış veya taslağa dönmüş olabilir.
 // Yeni portalın public yazımları, token çözülürken görülen yetkiyi kayıtta da korur.
 islemTalebiSchema.pre('save', async function () {
@@ -258,6 +283,12 @@ islemTalebiSchema.methods.durumTazele = function () {
   }
   // İptal edilmiş talebin durumu korunur
   if (this.durum === 'iptal') return this;
+
+  if (this.evrakTalepSistemi) {
+    const ozet = require('../utils/evrakTalepDurumu').evrakTalepOzeti(this);
+    this.durum = ozet.gonderildi ? 'tamamlandi' : ozet.tamamlanma.gelen ? 'kismi_geldi' : 'taslak';
+    return this;
+  }
 
   const zorunlular = istenen.filter((e) => e.zorunlu);
   const hedef = zorunlular.length ? zorunlular : istenen;

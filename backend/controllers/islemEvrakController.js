@@ -545,6 +545,10 @@ exports.talepMailEkiSil = wrap(async (req, res) => {
 
 exports.talepSil = wrap(async (req, res) => {
   const talep = await talepBul(req.params.id);
+  if (talep.evrakTalepSistemi) {
+    await require('../services/islemEvrak/evrakTalepService').talepKaldir(req.params.id, req.user);
+    return res.json({ success: true, message: 'Talep kaldırıldı' });
+  }
   talep.aktif = false;
   await talep.save();
   res.json({ success: true, message: 'Talep kaldırıldı' });
@@ -613,6 +617,7 @@ exports.publicBilgi = async (req, res) => {
         varyantAd: talep.varyantAd || '',
         ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
           talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
+          ...require('../utils/evrakTalepDurumu').evrakTalepOzeti(talep),
           ekler: (talep.mailEkleri || []).map((e) => ({ id: e._id, _id: e._id, dosyaAdi: e.dosyaAdi,
             aciklama: e.aciklama || '', mimeType: e.mimeType, fileSize: e.fileSize })) }),
         gonderilenMail: gonderilenMail ? {

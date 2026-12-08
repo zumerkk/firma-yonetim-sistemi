@@ -50,6 +50,7 @@ import useSabitFonksiyon from '../../hooks/useSabitFonksiyon';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { anahtarla, listeyiAnahtarla, gonderilecekSatirlar, kayitSonucunuIsle } from '../../utils/evrakListesiKayit';
 import { istenenEvrakDurumlari } from '../../utils/istenenEvrakDurumlari';
+import { useAuth } from '../../contexts/AuthContext';
 
 // 📎 Toplu örnek yükleme — dosya adını evrak adıyla eşleştirme
 // Müşteri: "mail düzenlerken bunları manuel eklememiz gerekiyor, arkadaşlara kafa
@@ -196,9 +197,11 @@ const EvrakSatiri = memo(function EvrakSatiri({
  */
 const IslemEvrakTalepPaneli = (props) => <IslemEvrakTalepIcerik key={props.talepId} {...props} />;
 
-const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
+const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri, onKaldirildi }) => {
   const id = talepId;
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const kaldirabilir = ['admin', 'kullanici'].includes(user?.rol);
 
   const [talep, setTalep] = useState(null);
   // Firmanın "yükleyemiyorum" notu bıraktığı evraklar — gelen evraklar bölümünde listelenir
@@ -226,6 +229,9 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
   const [yukleme, setYukleme] = useState(null); // örnek dosya yükleme göstergesi
   const [snack, setSnack] = useState(null);
   const [onizleme, setOnizleme] = useState(null);
+  const [silmeAcik, setSilmeAcik] = useState(false);
+  const [silmeHatasi, setSilmeHatasi] = useState('');
+  const [kaldirildi, setKaldirildi] = useState(false);
 
   // İstenen evrak listesi (yerel düzenleme — Kaydet ile gönderilir)
   const [evraklar, setEvraklar] = useState([]);
@@ -287,6 +293,19 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
 
   const notify = (message, severity = 'success') => setSnack({ message, severity });
   const errMsg = (e) => e?.response?.data?.message || e?.message || 'İşlem başarısız';
+  const talebiKaldir = async () => {
+    if (!kaldirabilir || busy || kayitSuruyorRef.current || ornekIslemiSuruyorRef.current) return;
+    setBusy('sil'); setSilmeHatasi(''); clearTimeout(otomatikZamanlayiciRef.current);
+    try {
+      await svc.talepSil(id);
+      clearTimeout(otomatikZamanlayiciRef.current);
+      setSilmeAcik(false); setOnizleme(null); setKaldirildi(true);
+      if (onKaldirildi) await onKaldirildi(id);
+      else if (onGeri) onGeri();
+      else if (!gomulu) navigate('/islem-evrak');
+    } catch (e) { setSilmeHatasi(errMsg(e)); }
+    finally { setBusy(''); }
+  };
   const onizlemeyiDurdur = () => {
     mailOnizlemeIstegi.current = null;
     setMailOnizleniyor(false);
@@ -838,6 +857,7 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
     } catch (e) { notify(errMsg(e), 'error'); }
   };
 
+  if (kaldirildi) return <Alert severity="success">Evrak talebi kaldırıldı. Yükleme bağlantısı kapatıldı.</Alert>;
   if (loading) {
     return <Box sx={{ p: 4, display: 'flex', justifyContent: 'center' }}><CircularProgress /></Box>;
   }
@@ -886,6 +906,8 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
             <Chip icon={<ContentCopyIcon />} label="Yükleme linki" onClick={linkKopyala} color="info" size="small" />
           </Tooltip>
           <Tooltip title="Yenile"><span><IconButton onClick={yukle} disabled={!!busy || otomatikKayit === 'kaydediliyor'}><RefreshIcon /></IconButton></span></Tooltip>
+          {kaldirabilir && <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} disabled={!!busy || otomatikKayit === 'kaydediliyor'}
+            onClick={() => { setSilmeHatasi(''); setSilmeAcik(true); }}>Talebi Kaldır</Button>}
         </Paper>
 
         {/* 1) İstenen evraklar — açılır/kapanır (müşteri, 21.09.2026) */}
@@ -1350,6 +1372,17 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri }) => {
         </DialogActions>
       </Dialog>
 
+      <Dialog open={silmeAcik} onClose={() => !busy && setSilmeAcik(false)} fullWidth maxWidth="xs" aria-labelledby="eski-evrak-talebi-kaldir-baslik">
+        <DialogTitle id="eski-evrak-talebi-kaldir-baslik">Evrak Talebini Kaldır</DialogTitle>
+        <DialogContent>
+          <Typography>Bu evrak talebi listeden kaldırılacak ve yükleme bağlantısı kapanacak. Yüklenmiş dosyalar kayıtlarda korunur.</Typography>
+          {silmeHatasi && <Alert severity="error" sx={{ mt: 2 }}>{silmeHatasi}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={!!busy} onClick={() => setSilmeAcik(false)}>Vazgeç</Button>
+          <Button color="error" variant="contained" disabled={!!busy} onClick={talebiKaldir}>Talebi Kaldır</Button>
+        </DialogActions>
+      </Dialog>
       <Snackbar open={!!snack} autoHideDuration={4000} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         {snack ? <Alert severity={snack.severity} onClose={() => setSnack(null)}>{snack.message}</Alert> : null}
       </Snackbar>

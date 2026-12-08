@@ -4,9 +4,12 @@ import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import Panel from './IslemEvrakTalepPaneli';
 import svc from '../../services/islemEvrakService';
+import { useAuth } from '../../contexts/AuthContext';
+
+jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
 
 jest.mock('../../services/islemEvrakService', () => ({
-  __esModule: true, default: { talepDetay: jest.fn(), turDetay: jest.fn(), talepGuncelle: jest.fn(), mailOnizle: jest.fn(), dosyaIndir: jest.fn(), ornekDosyaYukle: jest.fn(), mailGonder: jest.fn(), yuklenenSil: jest.fn() }
+  __esModule: true, default: { talepDetay: jest.fn(), turDetay: jest.fn(), talepGuncelle: jest.fn(), mailOnizle: jest.fn(), dosyaIndir: jest.fn(), ornekDosyaYukle: jest.fn(), mailGonder: jest.fn(), yuklenenSil: jest.fn(), talepSil: jest.fn() }
 }));
 
 const talep = { _id: 't1', firmaAdi: 'Firma', islemTuru: 'tur1', dosyaTakip: 'dt1',
@@ -14,10 +17,37 @@ const talep = { _id: 't1', firmaAdi: 'Firma', islemTuru: 'tur1', dosyaTakip: 'dt
 
 beforeEach(() => {
   jest.clearAllMocks();
+  useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
   svc.talepDetay.mockResolvedValue(talep);
   svc.turDetay.mockResolvedValue({});
   svc.talepGuncelle.mockImplementation(async (_id, body) => ({ ...talep, ...body }));
   svc.mailOnizle.mockResolvedValue({ to: ['firma@test.com'], cc: [], subject: 'Evrak Talebi', body: 'Taslak metni', smtpConfigured: true });
+});
+
+test('eski talep ayrıntısından da kaldırma onayı verilebilir; vazgeçme kayıt silmez', async () => {
+  svc.talepSil.mockResolvedValue({ success: true });
+  const onKaldirildi = jest.fn();
+  render(<MemoryRouter><Panel talepId="t1" gomulu onKaldirildi={onKaldirildi} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Talebi Kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Vazgeç' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(svc.talepSil).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Talebi Kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Talebi Kaldır' }));
+  await screen.findByText('Evrak talebi kaldırıldı. Yükleme bağlantısı kapatıldı.');
+  expect(svc.talepSil).toHaveBeenCalledWith('t1'); expect(onKaldirildi).toHaveBeenCalledWith('t1');
+});
+
+test('eski talepte kaldırma hatası görünür ve yeniden denenebilir; readonly işlem göremez', async () => {
+  svc.talepSil.mockRejectedValue({ response: { data: { message: 'Talep kaldırılamadı.' } } });
+  const { unmount } = render(<MemoryRouter><Panel talepId="t1" gomulu /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Talebi Kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Talebi Kaldır' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Talep kaldırılamadı.');
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Talebi Kaldır' })).toBeEnabled());
+  unmount(); useAuth.mockReturnValue({ user: { rol: 'readonly' } });
+  render(<MemoryRouter><Panel talepId="t1" gomulu /></MemoryRouter>);
+  await screen.findByText('Firma'); expect(screen.queryByRole('button', { name: 'Talebi Kaldır' })).not.toBeInTheDocument();
 });
 
 test('mailde istenen on iki evraktan gelmeyen üçü adlarıyla Boş gösterilir', async () => {

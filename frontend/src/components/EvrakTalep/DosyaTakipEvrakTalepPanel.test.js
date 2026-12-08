@@ -51,7 +51,72 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Yeni Evrak Talebi' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Talebi Kaldır' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /talebini kaldır/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
+});
+
+test.each([false, true])('taslak veya paylaşılmış talep başlıktan onayla kaldırılır (yayında:%s), diğer talepler korunur', async (yayinda) => {
+  const ikinci = { ...talep, _id: 'talep2', talepNo: 2 };
+  let guncel = { ...dosya, talepler: [{ ...talep, yayinda }, ikinci] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepSil.mockImplementation(async (id) => { guncel = { ...guncel, talepler: guncel.talepler.filter((t) => t._id !== id) }; });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Talep 1 talebini kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Vazgeç' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(svc.talepSil).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Talep 1 talebini kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Talebi Kaldır' }));
+  await screen.findByText('Talep kaldırıldı. Müşteri bağlantısında artık görünmez.');
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(svc.talepSil).toHaveBeenCalledTimes(1); expect(svc.talepSil).toHaveBeenCalledWith('talep1');
+  expect(screen.queryByRole('button', { name: /Talep No: 1/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Talep No: 2/ })).toBeInTheDocument();
+  expect(screen.getByLabelText('Müşteri bağlantısı')).toHaveValue(dosya.link.url);
+});
+
+test('eksik bırakılmış kayıtlı taslak düzenleme penceresinden de kaldırılabilir', async () => {
+  let guncel = { ...dosya, talepler: [{ ...talep, metin: '', istenenEvraklar: [] }] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepSil.mockImplementation(async () => { guncel = { ...dosya, talepler: [] }; });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ })); fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }));
+  const formPenceresi = within(screen.getByRole('dialog'));
+  expect(formPenceresi.getByRole('button', { name: 'Taslak Kaydet' })).toBeDisabled();
+  fireEvent.click(formPenceresi.getByRole('button', { name: 'Talebi Kaldır' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Talebi Kaldır' }));
+  await screen.findByText('Henüz evrak talebi oluşturulmadı.');
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument()); expect(svc.talepSil).toHaveBeenCalledWith('talep1');
+});
+
+test('kaldırma hatası talebi kaybetmez ve aynı onay penceresinden yeniden denenebilir', async () => {
+  let guncel = { ...dosya, talepler: [talep] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepSil.mockRejectedValueOnce({ response: { data: { message: 'Kaldırma başarısız.' } } })
+    .mockImplementationOnce(async () => { guncel = { ...dosya, talepler: [] }; });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Talep 1 talebini kaldır' }));
+  const onay = within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' }));
+  fireEvent.click(onay.getByRole('button', { name: 'Talebi Kaldır' }));
+  await onay.findByText('Kaldırma başarısız.');
+  await waitFor(() => expect(onay.getByRole('button', { name: 'Talebi Kaldır' })).toBeEnabled());
+  fireEvent.click(onay.getByRole('button', { name: 'Talebi Kaldır' }));
+  await screen.findByText('Henüz evrak talebi oluşturulmadı.'); expect(svc.talepSil).toHaveBeenCalledTimes(2);
+});
+
+test('başlık evrak ilerlemesini gösterir; tüm dosyalar gelse bile yalnız müşteri gönderimi TAMAMLANDI yapar', async () => {
+  let guncel = { ...dosya, talepler: [{ ...talep, tamamlanma: { gelen: 3, istenen: 6, oran: 50 }, gonderildi: false }] };
+  svc.dosya.mockImplementation(async () => guncel);
+  render(<Panel dosyaTakipId="dosya1" />); await screen.findByText('3/6 evrak');
+  expect(screen.queryByText('TAMAMLANDI')).not.toBeInTheDocument();
+  guncel = { ...dosya, talepler: [{ ...talep, tamamlanma: { gelen: 6, istenen: 6, oran: 100 }, gonderildi: false }] };
+  fireEvent.click(screen.getByRole('button', { name: 'Yenile' })); await screen.findByText('6/6 evrak');
+  expect(screen.queryByText('TAMAMLANDI')).not.toBeInTheDocument();
+  guncel = { ...guncel, talepler: [{ ...guncel.talepler[0], gonderildi: true, gonderimTarihi: '2026-12-08T10:00:00Z' }] };
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Yenile' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Yenile' })); await screen.findByText('TAMAMLANDI');
+  fireEvent.click(screen.getByRole('button', { name: /Talep No: 1/ }));
+  expect(screen.getByText(/Müşteri evrakları gönderdi:/)).toBeInTheDocument();
 });
 
 test('detay yalnız istenen evrakları ardışık numaralar; düzenleme bütün satırları ve seçimlerini korur', async () => {

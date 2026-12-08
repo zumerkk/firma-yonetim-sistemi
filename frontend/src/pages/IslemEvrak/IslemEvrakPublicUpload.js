@@ -2,7 +2,7 @@
 // Firma, maildeki bağlantıdan istenen evrakları yükler.
 // Hassas veri gösterilmez: yalnızca firma adı, işlem adı ve istenen evrak listesi.
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Box, Paper, Typography, Stack, Button, TextField, Chip, Alert,
@@ -17,12 +17,14 @@ import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import VisibilityIcon from '@mui/icons-material/Visibility';
 import UploadProgress from '../../components/common/UploadProgress';
+import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import usePanoDosyaYapistir from '../../hooks/usePanoDosyaYapistir';
 import svc from '../../services/islemEvrakService';
 import { editoreHazirla, htmlTemizle } from '../../utils/mailHtml';
 
-const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu = false }) => {
+const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu = false, onBilgi, onIslemDurumu }) => {
   const params = useParams();
   const token = verilenToken || params.token;
   const [bilgi, setBilgi] = useState(null);
@@ -40,18 +42,36 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
   // koyalım firma isterse ekleyebilsin. Belge ismi yazıp kaydetsin > sonra yüklesin"
   const [ekFormAcik, setEkFormAcik] = useState(false);
   const [ekAd, setEkAd] = useState('');
+  const [onizleme, setOnizleme] = useState(null);
+  const bilgiBildirimRef = useRef(onBilgi); bilgiBildirimRef.current = onBilgi;
+  const islemBildirimRef = useRef(onIslemDurumu); islemBildirimRef.current = onIslemDurumu;
+  const tokenRef = useRef(token); tokenRef.current = token;
+  const yasiyorRef = useRef(true);
+  const onizlemeEtkin = gomulu && bilgiNotu;
+
+  useEffect(() => {
+    yasiyorRef.current = true;
+    return () => { yasiyorRef.current = false; islemBildirimRef.current?.(false); };
+  }, []);
+  useEffect(() => { islemBildirimRef.current?.(loading || yukleniyor); }, [loading, yukleniyor]);
 
   const yukle = useCallback(async (sessiz = false) => {
     if (!sessiz) setLoading(true);
     try {
-      setBilgi(await svc.publicBilgi(token));
+      const veri = await svc.publicBilgi(token);
+      if (!yasiyorRef.current || tokenRef.current !== token) return;
+      setBilgi(veri);
+      bilgiBildirimRef.current?.(veri);
       setHata('');
     } catch (e) {
-      setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya süresi dolmuş.');
-    } finally { setLoading(false); }
+      if (yasiyorRef.current && tokenRef.current === token) setHata(e?.response?.data?.message || 'Bağlantı geçersiz veya süresi dolmuş.');
+    } finally { if (yasiyorRef.current && tokenRef.current === token) setLoading(false); }
   }, [token]);
 
-  useEffect(() => { yukle(); }, [yukle]);
+  useEffect(() => {
+    setBilgi(null); setOnizleme(null); setSeciliEvrak(''); setNedenler({}); setNedenAcik({}); setYukleyenAdi('');
+    yukle();
+  }, [yukle]);
 
   // Dosya seçimi ve panodan yapıştırma aynı yükleme yolunu kullanır
   const dosyalariYukle = async (files, evrakId = seciliEvrak) => {
@@ -128,6 +148,11 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
     }
   };
 
+  const ornekOnizle = (evrak, ornek) => setOnizleme({
+    ad: ornek.dosyaAdi || evrak.ornekDosyaAdi || `${evrak.ad}.pdf`, mimeType: ornek.mimeType,
+    yukle: (signal) => svc.publicOrnekIndir(token, evrak.id, ornek.indeks ?? 0, { signal })
+  });
+
   const dosyaSec = async (e, evrakId) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -161,7 +186,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
   };
 
   // 📋 Panodan yapıştırma (müşteri: kopyalanan görseli direkt yapıştırma)
-  usePanoDosyaYapistir(dosyalariYukle, { aktif: !yukleniyor && !!seciliEvrak });
+  usePanoDosyaYapistir(dosyalariYukle, { aktif: !yukleniyor && !onizleme && !!seciliEvrak });
 
   if (loading) {
     return <Box sx={{ p: 6, display: 'flex', justifyContent: 'center' }}><CircularProgress /></Box>;
@@ -254,12 +279,13 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                     gösterme/gönderme şansımız var mı? Bazen mail gönderilmiyor, linki whatsapptan
                     yolluyoruz." — maile eklenen örnek dosya burada da indirilebilir. */}
                 {(Array.isArray(e.ornekDosyalar) ? e.ornekDosyalar
-                  : (e.ornekDosyaVar ? [{ indeks: 0, dosyaAdi: e.ornekDosyaAdi }] : [])).map((ornek, i) => (
-                  <Button key={ornek.indeks ?? i} size="small" startIcon={<DownloadIcon />} disabled={yukleniyor}
-                    sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekIndir(e, ornek)}>
-                    {ornek.dosyaAdi || 'Örnek indir'}
-                  </Button>
-                ))}
+                  : (e.ornekDosyaVar ? [{ indeks: 0, dosyaAdi: e.ornekDosyaAdi }] : [])).map((ornek, i) => onizlemeEtkin
+                  ? <Stack key={ornek.indeks ?? i} direction="row" spacing={0.5} alignItems="center" useFlexGap flexWrap="wrap">
+                    <Button size="small" startIcon={<VisibilityIcon />} disabled={yukleniyor} sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekOnizle(e, ornek)}>{ornek.dosyaAdi || 'Örnek önizle'}</Button>
+                    <Button size="small" startIcon={<DownloadIcon />} disabled={yukleniyor} aria-label={`${ornek.dosyaAdi || 'Örnek'} indir`} onClick={() => ornekIndir(e, ornek)}>İndir</Button>
+                  </Stack>
+                  : <Button key={ornek.indeks ?? i} size="small" startIcon={<DownloadIcon />} disabled={yukleniyor}
+                    sx={{ overflowWrap: 'anywhere' }} onClick={() => ornekIndir(e, ornek)}>{ornek.dosyaAdi || 'Örnek indir'}</Button>)}
               </Stack>
               {bilgiNotu && <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
                 <TextField size="small" label="Bilgi notu ekle" value={nedenler[e.id] ?? e.yuklenememeNedeni ?? ''}
@@ -346,6 +372,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center' }}>
         GM Planlama Yatırım Danışmanlık
       </Typography></>}
+      <DosyaOnizlemeDialog dosya={onizleme} onClose={() => setOnizleme(null)} />
     </Box>
   );
 };
