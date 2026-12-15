@@ -17,7 +17,7 @@ function evrakTalepDurumu(talep) {
   const yanitlar = evrakTalepYanitlari(talep);
   const eksikler = yanitlar.filter((y) => !y.dosyaGeldi && !y.aciklamaGecerli);
   const istenen = yanitlar.length, gelen = yanitlar.filter((y) => y.dosyaGeldi).length;
-  const gonderimeHazir = istenen > 0 && !eksikler.length;
+  const gonderimeHazir = talep.evrakTalepPasif !== true && istenen > 0 && !eksikler.length;
   const gonderildi = talep.aktif !== false && talep.evrakTalepYayinda === true
     && !!talep.evrakTalepGonderimTarihi && gonderimeHazir
     && talep.evrakTalepGonderilenYayinSurumu === talep.evrakTalepYayinSurumu
@@ -32,4 +32,7 @@ function evrakTalepOzeti(talep) {
   return ozet;
 }
 
-module.exports = { evrakTalepDurumu, evrakTalepOzeti, evrakTalepYanitlari };
+const evrakTalepIslemKosulu = (talep) => ({ evrakTalepPasif: { $ne: true },
+  evrakTalepPasifSurumu: talep.evrakTalepPasifSurumu || { $in: [0, null] } });
+
+module.exports = { evrakTalepDurumu, evrakTalepOzeti, evrakTalepYanitlari, evrakTalepIslemKosulu };

@@ -14,6 +14,7 @@ const { ObjectId } = mongoose.Types;
 const ctrl = require('../../controllers/islemEvrakController');
 const IslemTuru = require('../../models/IslemTuru');
 const IslemTalebi = require('../../models/IslemTalebi');
+const svc = require('../../services/islemEvrak/islemEvrakService');
 
 jest.setTimeout(60000);
 
@@ -64,13 +65,13 @@ afterAll(async () => {
 
 beforeEach(async () => { await IslemTalebi.deleteMany({}); });
 
-const olustur = (govde) => request(app).post('/talepler').send({ islemTuruId: String(tur._id), ...govde });
+// Geçmiş kayıt fixture'ı: eski HTTP oluşturması kapalı, ortak iç servis yeni
+// Evrak Talep sistemi ve geçmiş kayıt uyumluluğu için kullanılmaya devam eder.
+const olustur = (govde) => svc.talepOlustur({ islemTuruId: String(tur._id), ...govde, user });
 
 describe('Belge Takip talebinden evrak talebi', () => {
   test('firma Belge Takip talebinden gelir, talep ona bağlanır, alıcılar son firma mailinden', async () => {
-    const r = await olustur({ dosyaTakipId: String(dtBagli) });
-    expect(r.status).toBe(200);
-    const t = r.body.data;
+    const t = await olustur({ dosyaTakipId: String(dtBagli) });
     expect(String(t.firma)).toBe(String(firmaA));
     expect(String(t.dosyaTakip)).toBe(String(dtBagli));
     expect(t.firmaAdi).toBe('GLOBTEKS TEKSTİL A.Ş.');
@@ -82,14 +83,13 @@ describe('Belge Takip talebinden evrak talebi', () => {
   });
 
   test('başka firmayla açılmaya çalışılırsa reddedilir', async () => {
-    const r = await olustur({ dosyaTakipId: String(dtBagli), firmaId: String(firmaB) });
-    expect(r.status).toBe(400);
+    await expect(olustur({ dosyaTakipId: String(dtBagli), firmaId: String(firmaB) })).rejects.toMatchObject({ code: 'BAD_INPUT' });
     expect(await IslemTalebi.countDocuments()).toBe(0);
   });
 
   test('firması olmayan Belge Takip talebi 400, olmayan talep 404', async () => {
-    expect((await olustur({ dosyaTakipId: String(dtFirmasiz) })).status).toBe(400);
-    expect((await olustur({ dosyaTakipId: String(new ObjectId()) })).status).toBe(404);
+    await expect(olustur({ dosyaTakipId: String(dtFirmasiz) })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    await expect(olustur({ dosyaTakipId: String(new ObjectId()) })).rejects.toMatchObject({ code: 'TALEP_NOT_FOUND' });
   });
 
   test('Belge Takip sekmesi yalnız o talepten açılanları listeler', async () => {
@@ -103,8 +103,8 @@ describe('Belge Takip talebinden evrak talebi', () => {
   });
 
   test('talep detayı hangi Belge Takip talebinden açıldığını söyler', async () => {
-    const { body } = await olustur({ dosyaTakipId: String(dtBagli) });
-    const d = await request(app).get(`/talepler/${body.data._id}`);
+    const t = await olustur({ dosyaTakipId: String(dtBagli) });
+    const d = await request(app).get(`/talepler/${t._id}`);
     expect(d.body.data.dosyaTakipOzet).toMatchObject({ takipId: 'DT2026301', talepTuru: 'Belge Başvuru Talebi' });
   });
 });
@@ -115,9 +115,9 @@ describe('İşlem & Evrak varsayılan alıcıları', () => {
   test('firma e-postası yoksa yetkili kişinin e-postası gelir', async () => {
     await mongoose.connection.db.collection('dosyatakips').updateOne({ _id: dtBagli }, { $set: { firmaMailleri: [] } });
     try {
-      const r = await olustur({ firmaId: String(firmaA) });
-      expect(r.body.data.mailAlicilar).toEqual(['ayse@globteks.com']);
-      expect(r.body.data.firmaEmail).toBe('ayse@globteks.com');
+      const t = await olustur({ firmaId: String(firmaA) });
+      expect(t.mailAlicilar).toEqual(['ayse@globteks.com']);
+      expect(t.firmaEmail).toBe('ayse@globteks.com');
     } finally {
       await mongoose.connection.db.collection('dosyatakips').updateOne({ _id: dtBagli }, {
         $set: { firmaMailleri: [{ alicilar: ['muhasebe@globteks.com'], cc: ['patron@globteks.com'], konu: 'Eksikler', govde: '-', tarih: new Date('2026-09-10') }] }
@@ -130,24 +130,23 @@ describe('İşlem & Evrak varsayılan alıcıları', () => {
       firma: firmaB, islemTuru: tur._id, mailAlicilar: ['yeni@baska.com'], mailCc: [],
       mailGonderimSayisi: 1, sonMailTarihi: new Date('2026-09-20')
     });
-    const r = await olustur({ firmaId: String(firmaB) });
-    expect(r.body.data.mailAlicilar).toEqual(['yeni@baska.com']);
+    const t = await olustur({ firmaId: String(firmaB) });
+    expect(t.mailAlicilar).toEqual(['yeni@baska.com']);
   });
 });
 
 
 describe('Adımlı evrak maili', () => {
   test('işlem türü seçmeden doğrudan şablonla oluşturur', async () => {
-    const r = await request(app).post('/talepler').send({ dosyaTakipId: String(dtBagli) });
-    expect(r.status).toBe(200);
-    expect(r.body.data.islemTuru).toBe(String(tur._id));
-    expect(r.body.data.mailGovdesi).toBe('');
-    expect(r.body.data.istenenEvraklar).toHaveLength(3);
+    const t = await svc.talepOlustur({ dosyaTakipId: dtBagli, user });
+    expect(String(t.islemTuru)).toBe(String(tur._id));
+    expect(t.mailGovdesi).toBe('');
+    expect(t.istenenEvraklar).toHaveLength(3);
   });
 
   test('3000 karakter saklanır, sınır aşımı reddedilir; taslak referans ve seçili evrakları içerir', async () => {
     const r = await olustur({ dosyaTakipId: String(dtBagli) });
-    const url = `/talepler/${r.body.data._id}`;
+    const url = `/talepler/${r._id}`;
     const metin = 'Ö'.repeat(3000);
     expect((await request(app).patch(url).send({ talepMetni: metin })).status).toBe(200);
     expect((await request(app).patch(url).send({ talepMetni: metin + 'X' })).status).toBe(400);
@@ -166,9 +165,9 @@ describe('Adımlı evrak maili', () => {
 
   test('talebi silmek listeden kaldırır ve public bağlantıyı kapatır', async () => {
     const r = await olustur({ dosyaTakipId: String(dtBagli) });
-    const url = `/talepler/${r.body.data._id}`;
+    const url = `/talepler/${r._id}`;
     await request(app).get(`${url}/mail-onizle`);
-    const t = await IslemTalebi.findById(r.body.data._id);
+    const t = await IslemTalebi.findById(r._id);
     expect(t.uploadToken).toBeTruthy();
     expect((await request(app).delete(url)).status).toBe(200);
     expect((await request(app).get('/talepler')).body.data).toHaveLength(0);

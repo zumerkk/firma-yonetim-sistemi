@@ -27,6 +27,7 @@ const liste = (v) => Array.isArray(v) ? v : v?.data || v?.rows || [];
 const bos = () => ({ metin: '', istenenEvraklar: [], islemTuruId: '', varyantKod: '' });
 const istenenVar = (talep) => (talep.istenenEvraklar || []).some((e) => e.zorunlu !== false);
 const secimUyarisi = 'Müşteriye paylaşmak için en az bir evrakta Talepte iste seçin.';
+const ekAnahtari = () => window.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
 export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj }) {
   const { user } = useAuth();
@@ -43,6 +44,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   const [form, setForm] = useState(bos());
   const [ekAciklama, setEkAciklama] = useState('');
   const [ekDosyalar, setEkDosyalar] = useState([]);
+  const [ekKuyrugu, setEkKuyrugu] = useState([]);
+  const ekKuyruguRef = useRef([]);
   const [ekDuzenlemeleri, setEkDuzenlemeleri] = useState({});
   const [acik, setAcik] = useState(false);
   const [onizleme, setOnizleme] = useState(null);
@@ -60,7 +63,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   }, [dosyaTakipId]);
   useEffect(() => {
     kapsamSurumu.current += 1;
-    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false); setOnizleme(null); setSilinecek(null); setSilmeAcik(false);
+    const controller = new AbortController(); setVeri(null); setHata(''); setMesaj(''); setPencere(false); setAcik(false); setBusy(false); setOnizleme(null); setSilinecek(null); setSilmeAcik(false); ekKuyruguRef.current = []; setEkKuyrugu([]); setEkDosyalar([]); setEkAciklama('');
     Promise.all([yukle(controller.signal), svc.metinler({ signal: controller.signal }), svc.listeler({ signal: controller.signal })])
       .then(([, m, l]) => { if (!controller.signal.aborted) { setMetinler(liste(m)); setListeler(liste(l)); } })
       .catch((error) => { if (!controller.signal.aborted) setHata(error?.response?.data?.message || 'Evrak talepleri yüklenemedi.'); });
@@ -78,9 +81,30 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
   };
   const duzenle = (talep) => {
     const yeni = talep ? { ...talep, islemTuruId: kimlik(talep.islemTuru), metin: talep.metin || '', istenenEvraklar: talep.istenenEvraklar || [] } : bos();
-    setForm(yeni); govde.current = yeni.metin; setEkAciklama(''); setEkDosyalar([]); setEkDuzenlemeleri({}); setPencere(true); setHata(''); setMesaj('');
+    setForm(yeni); govde.current = yeni.metin; setEkAciklama(''); setEkDosyalar([]); ekKuyruguRef.current = []; setEkKuyrugu([]); setEkDuzenlemeleri({}); setPencere(true); setHata(''); setMesaj('');
+  };
+  const kuyruguAyarla = (kuyruk) => { ekKuyruguRef.current = kuyruk; setEkKuyrugu(kuyruk); };
+  const secimiSirayaAl = () => {
+    if (!ekDosyalar.length) return;
+    const gruplar = [];
+    for (let i = 0; i < ekDosyalar.length; i += 6) gruplar.push({ anahtar: ekAnahtari(), dosyalar: ekDosyalar.slice(i, i + 6), aciklama: ekAciklama.trim() });
+    kuyruguAyarla([...ekKuyruguRef.current, ...gruplar]); setEkDosyalar([]); setEkAciklama('');
+  };
+  const bekleyenEkleriYukle = async (talepId, aktifMi) => {
+    let sonKayit = null;
+    while (ekKuyruguRef.current.length && aktifMi()) {
+      const grup = ekKuyruguRef.current[0];
+      const fd = new FormData(); grup.dosyalar.forEach((f) => fd.append('dosyalar', f));
+      fd.append('aciklama', grup.aciklama); fd.append('yuklemeAnahtari', grup.anahtar);
+      const kayit = await svc.ekYukle(talepId, fd); sonKayit = kayit;
+      if (!aktifMi()) return null;
+      setForm((f) => ({ ...f, ekler: kayit.ekler || [], yayinda: kayit.yayinda }));
+      kuyruguAyarla(ekKuyruguRef.current.filter((g) => g.anahtar !== grup.anahtar));
+    }
+    return sonKayit;
   };
   const kaydet = (yayinla) => islem(async (aktifMi) => {
+    secimiSirayaAl();
     const body = { metin: govde.current, istenenEvraklar: form.istenenEvraklar, islemTuruId: form.islemTuruId, varyantKod: form.varyantKod || '' };
     let kayit = form._id ? await svc.talepKaydet(form._id, body) : await svc.talepOlustur(dosyaTakipId, body);
     if (!aktifMi()) return;
@@ -88,6 +112,9 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     setForm((f) => ({ ...f, ...kayit, islemTuruId: kimlik(kayit.islemTuru) || f.islemTuruId }));
     await yukle();
     if (!aktifMi()) return;
+    const ekliKayit = await bekleyenEkleriYukle(kayit._id, aktifMi);
+    if (!aktifMi()) return;
+    if (ekliKayit) { kayit = ekliKayit; await yukle(); }
     if (yayinla) {
       try { kayit = await svc.talepYayinla(kayit._id); }
       catch (error) {
@@ -125,6 +152,14 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     await yukle();
     if (aktifMi()) bildir(`Talep ${talep.talepNo} müşteri bağlantısında paylaşıldı.`);
   });
+  const pasifDegistir = (talep) => islem(async (aktifMi) => {
+    await svc.talepPasif(talep._id, !talep.pasif);
+    if (!aktifMi()) return;
+    setAcik((id) => id === talep._id ? false : id); setOnizleme(null);
+    if (form._id === talep._id) setPencere(false);
+    await yukle();
+    if (aktifMi()) bildir(talep.pasif ? 'Talep aktifleştirildi.' : 'Talep pasife alındı. İçeriği ve evrak işlemleri kapatıldı.');
+  });
   const linkKopyala = () => islem(async (aktifMi) => {
     const guncel = await yukle();
     if (!aktifMi()) return;
@@ -144,12 +179,15 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     if (!link?.url) throw new Error('Müşteri bağlantısı henüz oluşturulmamış.');
     await navigator.clipboard.writeText(link.url); await yukle(); bildir('Müşteri bağlantısı kopyalandı.');
   });
-  const ekiYukle = () => islem(async (aktifMi) => {
-    const fd = new FormData(); ekDosyalar.forEach((f) => fd.append('dosyalar', f)); fd.append('aciklama', ekAciklama.trim());
-    const kayit = await svc.ekYukle(form._id, fd);
-    if (!aktifMi()) return;
-    setForm((f) => ({ ...f, ekler: kayit.ekler || [], yayinda: kayit.yayinda })); setEkDosyalar([]); setEkAciklama(''); await yukle(); bildir('Ek yüklendi. Müşteriye görünmesi için talebi yeniden paylaşın.');
-  });
+  const ekiYukle = () => {
+    secimiSirayaAl();
+    if (!form._id) { bildir('Ekler sıraya alındı. Talebi kaydettiğinizde yüklenecek.', 'info'); return; }
+    islem(async (aktifMi) => {
+      await bekleyenEkleriYukle(form._id, aktifMi);
+      if (!aktifMi()) return;
+      await yukle(); bildir('Ekler yüklendi. Müşteriye görünmesi için talebi yeniden paylaşın.', 'warning');
+    });
+  };
   const ekIslemi = (fn) => islem(async (aktifMi) => {
     const kayit = await fn();
     if (aktifMi()) {
@@ -212,17 +250,19 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
       const eksikler = evrakDurumlari.filter((e) => !e.dosyaGeldi);
       const tamamlanma = talep.tamamlanma || { gelen: evrakDurumlari.filter((e) => e.dosyaGeldi).length, istenen: evrakDurumlari.length };
       return <Stack key={talep._id} direction="row" alignItems="flex-start" spacing={1}>
-        <Accordion sx={{ flex: 1, minWidth: 0 }} expanded={acik === talep._id} onChange={(_, expanded) => !kilitli && setAcik(expanded ? talep._id : false)} disableGutters>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+        <Accordion sx={{ flex: 1, minWidth: 0, '&.Mui-disabled': { opacity: 1 } }} expanded={!talep.pasif && acik === talep._id} disabled={!!talep.pasif}
+          onChange={(_, expanded) => !kilitli && !talep.pasif && setAcik(expanded ? talep._id : false)} disableGutters>
+        <AccordionSummary expandIcon={talep.pasif ? null : <ExpandMoreIcon />} sx={talep.pasif ? { bgcolor: '#979797', color: '#111827', '&.Mui-disabled': { opacity: 1 } } : undefined}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography fontWeight={700}>Talep No: {talep.talepNo}</Typography><Typography variant="body2">{tarih(talep.talepTarihi || talep.createdAt)}</Typography>
             <Chip size="small" color={talep.yayinda ? 'success' : 'default'} label={talep.yayinda ? 'Paylaşıldı' : 'Taslak'} />
-            <Chip size="small" variant="outlined" label={`${tamamlanma.gelen}/${tamamlanma.istenen} evrak`} aria-label={`Talep ${talep.talepNo}: ${tamamlanma.gelen}/${tamamlanma.istenen} evrak yüklendi`} />
+            {talep.pasif && <Chip size="small" label="Pasif" />}
+            {!talep.pasif && <Chip size="small" variant="outlined" label={`${tamamlanma.gelen}/${tamamlanma.istenen} evrak`} aria-label={`Talep ${talep.talepNo}: ${tamamlanma.gelen}/${tamamlanma.istenen} evrak yüklendi`} />}
             {talep.gonderildi === true && <Chip size="small" color="error" label="TAMAMLANDI" sx={{ fontWeight: 700 }} />}
-            <Typography variant="caption" color="text.secondary">{erisim.sonTarih ? `Son açılış: ${tarih(erisim.sonTarih)}` : 'Müşteri henüz açmadı'}</Typography>
+            {!talep.pasif && <Typography variant="caption" color="text.secondary">{erisim.sonTarih ? `Son açılış: ${tarih(erisim.sonTarih)}` : 'Müşteri henüz açmadı'}</Typography>}
           </Stack>
         </AccordionSummary>
-        <AccordionDetails>
+        {!talep.pasif && <AccordionDetails>
           {talep.gonderildi === true && <Alert severity="success" sx={{ mb: 2 }}>Müşteri evrakları gönderdi{talep.gonderimTarihi ? `: ${tarih(talep.gonderimTarihi)}` : '.'}</Alert>}
           <Typography variant="body2" sx={{ mb: 2 }}>İlk açılış: {tarih(erisim.ilkTarih)} · Son açılış: {tarih(erisim.sonTarih)} · Açılma sayısı: {erisim.sayac || 0}{erisim.sonIp ? ` · Son IP: ${erisim.sonIp}` : ''}</Typography>
           <Box sx={{ overflowWrap: 'anywhere', mb: 2 }} dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(talep.metin || '')) }} />
@@ -253,10 +293,13 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
           {eksikler.length > 0 && <Box sx={{ mt: 1 }}>{eksikler.map(({ evrak, nedenBildirildi }) => <Stack key={kimlik(evrak)} direction="row" spacing={1} sx={{ py: 0.5 }}>
             <Typography variant="body2">{evrak.ad}</Typography><Chip size="small" variant="outlined" label={nedenBildirildi ? `Bilgi notu: ${evrak.yuklenememeNedeni}` : 'Boş'} />
           </Stack>)}</Box>}
-        </AccordionDetails>
+        </AccordionDetails>}
         </Accordion>
-        {duzenlenebilir && <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} disabled={kilitli}
-          aria-label={`Talep ${talep.talepNo} talebini kaldır`} onClick={() => talepSil(talep)} sx={{ mt: 1, flexShrink: 0 }}>Kaldır</Button>}
+        {duzenlenebilir && <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" sx={{ mt: 1, flexShrink: 0 }}>
+          <Button size="small" disabled={kilitli} aria-label={`Talep ${talep.talepNo} ${talep.pasif ? 'aktifleştir' : 'pasife al'}`} onClick={() => pasifDegistir(talep)}>{talep.pasif ? 'Aktifleştir' : 'Pasif'}</Button>
+          <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} disabled={kilitli}
+            aria-label={`Talep ${talep.talepNo} talebini kaldır`} onClick={() => talepSil(talep)}>Kaldır</Button>
+        </Stack>}
       </Stack>;
     })}
 
@@ -299,7 +342,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
           onBusy={setOrnekBusy} onOrnekIndir={ornekIndir} onChange={(istenenEvraklar) => setForm((f) => ({ ...f, istenenEvraklar }))} />
         <Paper variant="outlined" sx={{ mt: 2, p: 1.5 }}>
           <Typography variant="subtitle2" fontWeight={700}>Ekler</Typography>
-          {!form._id && <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>Ekleri yüklemek için önce taslağı kaydedin.</Typography>}
+          {!form._id && <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>Ekleri şimdi seçebilirsiniz. Talebi kaydettiğinizde dosyalar da yüklenecek.</Typography>}
           {(form.ekler || []).map((e) => <Stack key={kimlik(e)} direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ my: 1 }}>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '7cm', maxWidth: '100%' }}>
               <Button size="small" disabled={kilitli} title={e.dosyaAdi} onClick={() => dosyaIndir(form, e, true, true)} sx={{ width: '2cm', minWidth: 0 }}><Typography variant="caption" noWrap>{e.dosyaAdi}</Typography></Button>
@@ -311,15 +354,22 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
           </Stack>)}
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
             <Stack direction="row" spacing={1} sx={{ width: '7cm', maxWidth: '100%' }}>
-              <Button component="label" variant="outlined" startIcon={<AttachFileIcon />} disabled={kilitli || !form._id} sx={{ width: '2cm', minWidth: 0, fontSize: 11 }}>
+              <Button component="label" variant="outlined" startIcon={<AttachFileIcon />} disabled={kilitli} sx={{ width: '2cm', minWidth: 0, fontSize: 11 }}>
                 Dosya Ekle
-                <input hidden type="file" multiple aria-label="Talep eki seç" disabled={kilitli || !form._id} onChange={(event) => { setEkDosyalar(Array.from(event.target.files || [])); event.target.value = ''; }} />
+                <input hidden type="file" multiple aria-label="Talep eki seç" disabled={kilitli} onChange={(event) => { const secilenler = Array.from(event.target.files || []); setEkDosyalar((onceki) => [...onceki, ...secilenler]); event.target.value = ''; }} />
               </Button>
-              <TextField size="small" label="Ek açıklaması" value={ekAciklama} disabled={kilitli || !form._id} sx={{ flex: 1, minWidth: 0 }} inputProps={{ maxLength: 500 }} onChange={(e) => setEkAciklama(e.target.value)} />
+              <TextField size="small" label="Ek açıklaması" value={ekAciklama} disabled={kilitli} sx={{ flex: 1, minWidth: 0 }} inputProps={{ maxLength: 500 }} onChange={(e) => setEkAciklama(e.target.value)} />
             </Stack>
-            <Button disabled={kilitli || !form._id || !ekDosyalar.length} startIcon={<AddIcon />} onClick={ekiYukle}>Eki Yükle</Button>
+            <Button disabled={kilitli || (!ekDosyalar.length && (!form._id || !ekKuyrugu.length))} startIcon={<AddIcon />} onClick={ekiYukle}>{form._id ? 'Eki Yükle' : 'Eki Sıraya Al'}</Button>
           </Stack>
           {ekDosyalar.length > 0 && <Typography variant="caption">{ekDosyalar.map((f) => f.name).join(', ')}</Typography>}
+          {ekKuyrugu.length > 0 && <Box sx={{ mt: 1 }}>
+            <Typography variant="subtitle2">Yüklenmeyi Bekleyen Ekler</Typography>
+            {ekKuyrugu.map((grup) => <Stack key={grup.anahtar} direction="row" spacing={1} alignItems="center">
+              <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{grup.dosyalar.map((f) => f.name).join(', ')}</Typography><Typography variant="caption">{grup.aciklama}</Typography></Box>
+              <IconButton size="small" disabled={kilitli} aria-label={`${grup.dosyalar.map((f) => f.name).join(', ')} yükleme sırasından kaldır`} onClick={() => kuyruguAyarla(ekKuyruguRef.current.filter((g) => g.anahtar !== grup.anahtar))}><DeleteOutlineIcon /></IconButton>
+            </Stack>)}
+          </Box>}
         </Paper>
       </DialogContent>
       <DialogActions>

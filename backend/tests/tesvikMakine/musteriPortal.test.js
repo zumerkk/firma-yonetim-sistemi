@@ -61,6 +61,36 @@ const linkUret = async () => {
   return bilgi.link.split('/belge/')[1];
 };
 
+test.each(['Tesvik', 'YeniTesvik'])('%s gerçekleşen listeleri FK şirketini güncel makine satırından okur', async (model) => {
+  const Model = model === 'Tesvik' ? Tesvik : YeniTesvik;
+  const token = `finansal-kiralama-token-${model}`;
+  const { insertedId } = await Model.collection.insertOne({
+    musteriPortal: { token },
+    makineListeleri: {
+      yerli: [{ rowId: 'FK-Y', siraNo: 1, finansalKiralamaSirket: 'Yerli Leasing AŞ' }, { rowId: 'FK-BOS', siraNo: 2, finansalKiralamaMi: 'EVET' }],
+      ithal: [{ rowId: 'FK-I', siraNo: 1, finansalKiralamaSirket: 'İthal Leasing AŞ' }]
+    }
+  });
+  try {
+    // Süreç başlatılmadan ve başladıktan sonra aynı kaynak kullanılır.
+    for (const listType of ['local', 'import']) {
+      await mps.ensureProcess({ tesvikModel: model, tesvikId: insertedId, listType, rowId: listType === 'local' ? 'FK-Y' : 'FK-I' });
+    }
+    await Model.collection.updateOne({ _id: insertedId }, { $set: { 'makineListeleri.yerli.0.finansalKiralamaSirket': 'Güncel Leasing AŞ' } });
+    const { body } = await request(app).get(`/musteri-belge/${token}`).expect(200);
+    expect(body.data.makineler.yerli.map((r) => r.finansalKiralamaSirket)).toEqual(['Güncel Leasing AŞ', '']);
+    expect(body.data.makineler.ithal[0].finansalKiralamaSirket).toBe('İthal Leasing AŞ');
+    const staff = await mps.listForCertificate({ tesvikModel: model, tesvikId: insertedId });
+    expect(staff.rows.find((r) => r.rowId === 'FK-Y').finansalKiralamaSirket).toBe('Güncel Leasing AŞ');
+    expect(staff.rows.find((r) => r.rowId === 'FK-I').finansalKiralamaSirket).toBe('İthal Leasing AŞ');
+    expect(staff.rows.find((r) => r.rowId === 'FK-BOS').finansalKiralamaSirket).toBe('');
+    const saved = await portal.firmaKalemiEkle(token, { listType: 'local', rowId: 'FK-Y', tarih: '2026-01-01', no: 'FK-FATURA', tutar: 20, giren: 'Deneme' });
+    expect(saved.finansalKiralamaSirket).toBe('Güncel Leasing AŞ');
+  } finally {
+    await Model.collection.deleteOne({ _id: insertedId });
+  }
+});
+
 test('link aynı kalır; yenilenince eskisi geçersiz olur', async () => {
   const t1 = await linkUret();
   expect(t1).toMatch(/^[A-Za-z0-9_-]{24}$/);

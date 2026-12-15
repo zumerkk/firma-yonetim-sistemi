@@ -29,6 +29,7 @@ router.post('/dosyalar/:id/talepler', editor, ctrl.talepOlustur);
 router.post('/dosyalar/:id/link', editor, ctrl.linkUret);
 router.delete('/dosyalar/:id/link', editor, ctrl.linkKapat);
 router.patch('/talepler/:id', editor, ctrl.talepGuncelle);
+router.patch('/talepler/:id/pasif', editor, ctrl.pasifGuncelle);
 router.post('/talepler/:id/yayinla', editor, ctrl.yayinla);
 router.delete('/talepler/:id', editor, ctrl.talepSil);
 router.post('/talepler/:id/ekler', editor, ctrl.talepYetkisi, uploadMultiple('dosyalar'), ctrl.ekEkle);

@@ -61,6 +61,25 @@ function detayAc(model = 'Tesvik') {
   </MemoryRouter>);
 }
 
+test.each(['Tesvik', 'YeniTesvik'])('%s gerçekleşen listelerinde isimsiz FK şirketi sütunu İşlem sonrasındadır', async (model) => {
+  svc.getMachines.mockResolvedValue({ rows: [
+    { ...yerli, finansalKiralamaSirket: 'Yerli Leasing AŞ' },
+    { ...yerli, rowId: 'bos', machineName: 'Şirketsiz makine' },
+    { ...ithal, finansalKiralamaSirket: 'İthal Leasing AŞ' },
+    { ...ithal, rowId: 'bos-ithal', machineName: 'Şirketsiz makine' }
+  ] });
+  detayAc(model);
+  for (const [tab, company] of [['Gerçekleşen Yerli Liste', 'Yerli Leasing AŞ'], ['Gerçekleşen İthal Liste', 'İthal Leasing AŞ']]) {
+    fireEvent.click(await screen.findByRole('tab', { name: tab }));
+    expect(screen.getByText(company)).toBeInTheDocument();
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers.slice(-2).map((h) => h.textContent)).toEqual(['İşlem', '']);
+    const row = screen.getByRole('row', { name: new RegExp(company) });
+    expect(within(row).getAllByRole('cell').at(-1)).toHaveTextContent(company);
+    expect(within(screen.getByRole('row', { name: /Şirketsiz makine/ })).getAllByRole('cell').at(-1)).toBeEmptyDOMElement();
+  }
+});
+
 test('belge bilgilerini gerçekleşen listeler, diğer harcamalar ve özet izler', async () => {
   useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
   detayAc();

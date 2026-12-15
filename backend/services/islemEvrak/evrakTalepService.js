@@ -9,7 +9,7 @@ const EvrakTalepOrnegi = require('../../models/EvrakTalepOrnegi');
 const ortak = require('./islemEvrakService');
 const tokenService = require('../tesvikMakine/uploadTokenService');
 const { htmlTemizle, htmlMetneCevir } = require('../../utils/mailHtml');
-const { evrakTalepDurumu, evrakTalepOzeti } = require('../../utils/evrakTalepDurumu');
+const { evrakTalepDurumu, evrakTalepOzeti, evrakTalepIslemKosulu } = require('../../utils/evrakTalepDurumu');
 
 const hata = (status, message) => Object.assign(new Error(message), { status });
 const idGecerli = (id) => mongoose.isObjectIdOrHexString(id);
@@ -34,21 +34,24 @@ async function dosyaBul(id, tokenGoster = false) {
   return dosya;
 }
 
-async function talepBul(id) {
+async function talepBul(id, { pasifDahil = false } = {}) {
   if (!idGecerli(id)) throw hata(404, 'Evrak talebi bulunamadı.');
-  const talep = await IslemTalebi.findOne({ _id: id, evrakTalepSistemi: true, aktif: true });
+  const talep = await IslemTalebi.findOne({ _id: id, evrakTalepSistemi: true, aktif: true }).select('+evrakTalepEkYuklemeleri');
   if (!talep) throw hata(404, 'Evrak talebi bulunamadı.');
   const dosya = await dosyaBul(talep.dosyaTakip);
   if (String(dosya.firma) !== String(talep.firma)) throw hata(404, 'Evrak talebi bulunamadı.');
+  if (!pasifDahil && talep.evrakTalepPasif) throw hata(409, 'Evrak talebi pasif. İşlem yapmak için talebi yeniden aktifleştirin.');
   return talep;
 }
 
 function gorunum(talep) {
   const t = talep.toObject ? talep.toObject() : talep;
+  if (t.evrakTalepPasif) return { _id: t._id, dosyaTakip: t.dosyaTakip, talepNo: t.evrakTalepNo,
+    talepTarihi: t.evrakTalepTarihi || t.createdAt, yayinda: t.evrakTalepYayinda === true, pasif: true };
   const { uploadToken, evrakTalepBaglantiOzeti, evrakTalepYanitSurumu,
-    evrakTalepGonderilenYanitSurumu, evrakTalepGonderilenYayinSurumu, ...data } = t;
+    evrakTalepGonderilenYanitSurumu, evrakTalepGonderilenYayinSurumu, evrakTalepPasifSurumu, evrakTalepEkYuklemeleri, ...data } = t;
   return { ...data, talepNo: t.evrakTalepNo, talepTarihi: t.evrakTalepTarihi || t.createdAt,
-    yayinda: t.evrakTalepYayinda === true, metin: t.evrakTalepMetni || '',
+    yayinda: t.evrakTalepYayinda === true, pasif: false, metin: t.evrakTalepMetni || '',
     erisim: t.evrakTalepErisim || {}, ekler: t.mailEkleri || [], ...evrakTalepOzeti(t) };
 }
 
@@ -180,7 +183,7 @@ async function yayinla(id) {
   metinOku(talep.evrakTalepMetni);
   if (!(talep.istenenEvraklar || []).some((e) => e.zorunlu !== false)) throw hata(400, 'En az bir istenen evrak seçin.');
   await linkUret(talep.dosyaTakip);
-  const guncel = await IslemTalebi.findOneAndUpdate({ _id: id, aktif: true, evrakTalepSistemi: true }, {
+  const guncel = await IslemTalebi.findOneAndUpdate({ _id: id, aktif: true, evrakTalepSistemi: true, ...evrakTalepIslemKosulu(talep) }, {
     $set: { evrakTalepYayinda: true, durum: evrakTalepOzeti(talep).tamamlanma.gelen ? 'kismi_geldi' : 'taslak' }, $inc: { evrakTalepYayinSurumu: 1 },
     $unset: { evrakTalepGonderimTarihi: 1, evrakTalepGonderilenYayinSurumu: 1, evrakTalepGonderilenYanitSurumu: 1 }
   }, { new: true });
@@ -189,7 +192,7 @@ async function yayinla(id) {
 }
 
 async function talepKaldir(id, user) {
-  const talep = await talepBul(id);
+  const talep = await talepBul(id, { pasifDahil: true });
   const simdi = new Date();
   await IslemTalebi.updateOne({ _id: talep._id, evrakTalepSistemi: true, aktif: true }, {
     $set: { aktif: false, evrakTalepYayinda: false, durum: 'iptal', sonGuncelleyen: user?._id,
@@ -201,11 +204,26 @@ async function talepKaldir(id, user) {
   return { silindi: true };
 }
 
+async function pasifGuncelle(id, pasif, user) {
+  if (typeof pasif !== 'boolean') throw hata(400, 'Pasif seçimi geçersiz.');
+  const talep = await talepBul(id, { pasifDahil: true });
+  if (talep.evrakTalepPasif === pasif) return gorunum(talep);
+  const guncel = await IslemTalebi.findOneAndUpdate({ _id: id, aktif: true, evrakTalepSistemi: true,
+    evrakTalepPasif: talep.evrakTalepPasif ? true : { $ne: true },
+    evrakTalepPasifSurumu: evrakTalepIslemKosulu(talep).evrakTalepPasifSurumu }, {
+    $set: { evrakTalepPasif: pasif, sonGuncelleyen: user?._id },
+    $inc: { evrakTalepPasifSurumu: 1, __v: 1 },
+    $unset: { uploadToken: 1, uploadTokenExpiresAt: 1, evrakTalepBaglantiOzeti: 1 }
+  }, { new: true });
+  if (!guncel) throw hata(409, 'Talep değişti. Sayfayı yenileyin.');
+  return gorunum(guncel);
+}
+
 async function publicGonder(token, talepId) {
   const dosya = await publicDosya(token);
   if (!idGecerli(talepId)) throw hata(404, 'Evrak talebi bulunamadı.');
   const filtre = { _id: talepId, dosyaTakip: dosya._id, firma: dosya.firma,
-    evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true };
+    evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true, evrakTalepPasif: { $ne: true } };
   const talep = await IslemTalebi.findOne(filtre).select('+evrakTalepBaglantiOzeti');
   if (!talep) throw hata(404, 'Evrak talebi bulunamadı.');
   const durum = evrakTalepDurumu(talep);
@@ -220,7 +238,7 @@ async function publicGonder(token, talepId) {
   if (!talep.uploadToken || talep.evrakTalepBaglantiOzeti !== ozet) throw hata(409, 'Talebi açıp sayfayı yenileyin.');
   const yanitSurumu = talep.evrakTalepYanitSurumu || 0;
   const simdi = new Date();
-  const guncel = await IslemTalebi.findOneAndUpdate({ ...filtre,
+  const guncel = await IslemTalebi.findOneAndUpdate({ ...filtre, ...evrakTalepIslemKosulu(talep),
     uploadToken: talep.uploadToken, evrakTalepBaglantiOzeti: ozet,
     evrakTalepYayinSurumu: talep.evrakTalepYayinSurumu,
     evrakTalepGonderimTarihi: talep.evrakTalepGonderimTarihi || { $exists: false },
@@ -243,7 +261,11 @@ async function publicGonder(token, talepId) {
     });
     throw error;
   }
-  return sonuc(guncel);
+  const sonDurum = await IslemTalebi.findOne({ ...filtre, ...evrakTalepIslemKosulu(talep),
+    uploadToken: talep.uploadToken, evrakTalepBaglantiOzeti: ozet,
+    evrakTalepYanitSurumu: yanitSurumu, evrakTalepGonderimTarihi: simdi });
+  if (!sonDurum) throw hata(409, 'Talep veya belgeler değişti. Sayfayı yenileyin.');
+  return sonuc(sonDurum);
 }
 
 async function publicDosya(token) {
@@ -268,18 +290,20 @@ async function publicListe(token, { ip = '' } = {}) {
     }).catch((e) => console.error('Evrak talep bağlantı bildirimi:', e.message));
   }
   const talepler = await IslemTalebi.find({ dosyaTakip: dosya._id, firma: dosya.firma, evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true })
-    .select('firmaAdi evrakTalepNo evrakTalepTarihi evrakTalepYayinSurumu evrakTalepGorulenSurum durum createdAt aktif evrakTalepYayinda evrakTalepGonderimTarihi evrakTalepGonderilenYayinSurumu evrakTalepYanitSurumu evrakTalepGonderilenYanitSurumu istenenEvraklar yuklenenEvraklar').sort({ evrakTalepNo: 1 }).lean();
+    .select('firmaAdi evrakTalepNo evrakTalepTarihi evrakTalepYayinSurumu evrakTalepGorulenSurum durum createdAt aktif evrakTalepPasif evrakTalepYayinda evrakTalepGonderimTarihi evrakTalepGonderilenYayinSurumu evrakTalepYanitSurumu evrakTalepGonderilenYanitSurumu istenenEvraklar yuklenenEvraklar').sort({ evrakTalepNo: 1 }).lean();
   return { firmaAdi: dosya.firmaUnvan || talepler[0]?.firmaAdi || '', takipId: dosya.takipId,
     talepler: talepler.map((t) => ({ _id: t._id, talepNo: t.evrakTalepNo, talepTarihi: t.evrakTalepTarihi || t.createdAt,
-      yeni: t.evrakTalepYayinSurumu > t.evrakTalepGorulenSurum, durum: t.durum, ...evrakTalepOzeti(t) })) };
+      yeni: !t.evrakTalepPasif && t.evrakTalepYayinSurumu > t.evrakTalepGorulenSurum,
+      pasif: t.evrakTalepPasif === true, durum: t.durum, ...evrakTalepOzeti(t) })) };
 }
 
 async function publicAc(token, talepId, { ip = '', kullaniciAraci = '' } = {}) {
   const dosya = await publicDosya(token);
   if (!idGecerli(talepId)) throw hata(404, 'Evrak talebi bulunamadı.');
-  const filtre = { _id: talepId, dosyaTakip: dosya._id, firma: dosya.firma, evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true };
+  const filtre = { _id: talepId, dosyaTakip: dosya._id, firma: dosya.firma, evrakTalepSistemi: true, evrakTalepYayinda: true, aktif: true, evrakTalepPasif: { $ne: true } };
   const talep = await IslemTalebi.findOne(filtre);
   if (!talep) throw hata(404, 'Evrak talebi bulunamadı.');
+  Object.assign(filtre, evrakTalepIslemKosulu(talep));
   const simdi = new Date();
   const degisim = { $set: { evrakTalepGorulenSurum: talep.evrakTalepYayinSurumu,
     'evrakTalepErisim.sonTarih': simdi, 'evrakTalepErisim.sonIp': String(ip).slice(0, 100),
@@ -300,7 +324,8 @@ async function publicAc(token, talepId, { ip = '', kullaniciAraci = '' } = {}) {
     guncel = await IslemTalebi.findById(talepId).select('+evrakTalepBaglantiOzeti');
   }
   await publicDosya(token);
-  if (!guncel?.uploadToken || guncel.evrakTalepBaglantiOzeti !== beklenenOzet) throw hata(409, 'Bağlantı değişti. Sayfayı yenileyin.');
+  if (guncel?.evrakTalepPasif || (guncel?.evrakTalepPasifSurumu || 0) !== (talep.evrakTalepPasifSurumu || 0)
+    || !guncel?.uploadToken || guncel.evrakTalepBaglantiOzeti !== beklenenOzet) throw hata(409, 'Bağlantı veya talep değişti. Sayfayı yenileyin.');
   if (ilk && guncel.olusturanKullanici) {
     await Notification.createNotification({ userId: guncel.olusturanKullanici, title: 'Evrak talebi açıldı',
       message: `${guncel.firmaAdi.slice(0, 300)} — Talep ${guncel.evrakTalepNo} açıldı.`, category: 'general',
@@ -325,4 +350,4 @@ async function erisimler(limit = 10) {
   return satirlar.sort((a, b) => new Date(b.sonAcilmaTarihi) - new Date(a.sonAcilmaTarihi)).slice(0, adet);
 }
 
-module.exports = { hata, yazi, metinOku, talepBul, dosyaVerisi, linkUret, linkKapat, talepOlustur, talepGuncelle, yayinla, talepKaldir, publicGonder, publicListe, publicAc, gorunum, erisimler, EvrakTalepMetni, ornekOzeti, ornekleriDogrula, EvrakTalepOrnegi };
+module.exports = { hata, yazi, metinOku, talepBul, dosyaVerisi, linkUret, linkKapat, talepOlustur, talepGuncelle, yayinla, talepKaldir, pasifGuncelle, publicGonder, publicListe, publicAc, gorunum, erisimler, EvrakTalepMetni, ornekOzeti, ornekleriDogrula, EvrakTalepOrnegi };

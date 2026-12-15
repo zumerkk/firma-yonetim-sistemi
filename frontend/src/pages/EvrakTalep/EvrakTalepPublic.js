@@ -46,7 +46,7 @@ export default function EvrakTalepPublic() {
   }, [acik, detaylar]);
 
   const talebiAc = async (talepId, expanded) => {
-    if (busy) return;
+    if (busy || veri?.talepler?.find((t) => kimlik(t) === talepId)?.pasif) return;
     if (!expanded) { setAcik(false); return; }
     setAcik(talepId); setHata(''); setYuklemeDurumlari((d) => ({ ...d, [talepId]: true }));
     const controller = new AbortController(); istek.current = controller; setBusy(talepId);
@@ -133,17 +133,19 @@ export default function EvrakTalepPublic() {
         const taslak = taslakDurumlari[talepId];
         const gonderildi = detay?.gonderildi === true && !taslak?.degisiklikVar;
         const hazir = taslak ? taslak.taslakHazir : detay?.gonderimeHazir === true;
-        return <Accordion key={talepId} expanded={acik === talepId} disabled={!!busy && busy !== talepId}
-          ref={(el) => { satirlar.current[talepId] = el; }} onChange={(_, expanded) => talebiAc(talepId, expanded)} disableGutters sx={{ mb: 1, scrollMarginTop: 16 }}>
-          <AccordionSummary expandIcon={busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}>
+        return <Accordion key={talepId} expanded={!t.pasif && acik === talepId} disabled={!!t.pasif || (!!busy && busy !== talepId)}
+          ref={(el) => { satirlar.current[talepId] = el; }} onChange={(_, expanded) => talebiAc(talepId, expanded)} disableGutters sx={{ mb: 1, scrollMarginTop: 16, '&.Mui-disabled': { opacity: 1 } }}>
+          <AccordionSummary expandIcon={t.pasif ? null : busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}
+            sx={t.pasif ? { bgcolor: '#979797', color: '#111827', '&.Mui-disabled': { opacity: 1 } } : undefined}>
             <Stack direction="row" spacing={1.5} alignItems="center" useFlexGap flexWrap="wrap">
               <Typography variant="subtitle1" fontWeight={700}>Talep No: {t.talepNo}</Typography>
               <Typography variant="body2">{tarih(t.talepTarihi)}</Typography>
+              {t.pasif && <Chip label="Pasif" size="small" />}
               {t.yeni && <Chip label="Yeni" size="small" color="error" sx={{ fontWeight: 700 }} />}
             </Stack>
           </AccordionSummary>
           <AccordionDetails id={`talep-icerik-${talepId}`}>
-            {acik === talepId && detay && <>
+            {!t.pasif && acik === talepId && detay && <>
               <Box component="section" aria-label={`Talep ${t.talepNo} metni`} sx={{ overflowWrap: 'anywhere', '& p': { my: 1 }, mb: 2 }}
                 dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(detay.metin || '')) }} />
               <Box component="section" aria-label={`Talep ${t.talepNo} ekleri`} sx={{ mb: 2 }}>

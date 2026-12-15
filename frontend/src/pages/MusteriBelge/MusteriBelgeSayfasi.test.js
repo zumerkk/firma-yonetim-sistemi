@@ -33,6 +33,20 @@ const dosyaSec = (etiket, files) => fireEvent.change(screen.getAllByLabelText(et
 const tamEvraklar = (ithal = false) => (ithal ? ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf'] : ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf'])
   .map((tur, i) => ({ _id: `evrak-${i}`, tur, dosyaAdi: `${tur}.${tur === 'fatura_xml' ? 'xml' : 'pdf'}` }));
 
+test.each([['Gerçekleşen Yerli Liste', 'yerli', 'local', 'Fatura'], ['Gerçekleşen İthal Liste', 'ithal', 'import', 'Beyanname']])(
+  '%s müşteri tablosunda FK şirketi Fatura/Beyanname sonrasındaki isimsiz sütunda görünür', async (tab, list, type, header) => {
+    belgeyiAc({ yerli: [], ithal: [], [list]: [
+      { ...makine('FK1', type), finansalKiralamaSirket: 'Deneme Leasing AŞ' }, makine('FK2', type)
+    ] });
+    fireEvent.click(await screen.findByRole('tab', { name: tab }));
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers.slice(-2).map((h) => h.textContent)).toEqual([header, '']);
+    const row = screen.getByRole('row', { name: /Deneme Leasing AŞ/ });
+    expect(within(row).getAllByRole('cell').at(-1)).toHaveTextContent('Deneme Leasing AŞ');
+    expect(within(screen.getByRole('row', { name: /Makine FK2/ })).getAllByRole('cell').at(-1)).toBeEmptyDOMElement();
+  }
+);
+
 test.each([
   ['Gerçekleşen Yerli Liste', 'yerli', 'local'],
   ['Gerçekleşen İthal Liste', 'ithal', 'import']

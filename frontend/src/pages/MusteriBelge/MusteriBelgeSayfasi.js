@@ -186,7 +186,8 @@ function MakineListesi({ ithal, satirlar, onSec }) {
           </Button>
         </Stack>
       )
-    }
+    },
+    { anahtar: 'finansalKiralamaSirket', baslik: '', genislik: 180, sar: true, bicim: (v) => v || '' }
   ], [ithal, kod, onSec]);
 
   return (

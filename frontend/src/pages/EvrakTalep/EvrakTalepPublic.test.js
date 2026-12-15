@@ -46,6 +46,16 @@ test('başlangıçta yalnız numaralı tarihli talepler görünür; içerik ve y
   expect(screen.getByRole('img', { name: 'GM Planlama amblemi' })).toHaveAttribute('src', '/brandmark-20261123.png');
 });
 
+test('pasif müşteritalebi gri başlık olarak kalır; tıklamak içerik veya yükleme isteği başlatmaz', async () => {
+  svc.publicListe.mockResolvedValue({ ...index, talepler: [{ ...index.talepler[0], pasif: true }] });
+  ac(); const baslik = await screen.findByRole('button', { name: /Talep No: 1/ });
+  expect(baslik).toHaveStyle({ backgroundColor: '#979797', opacity: '1' }); expect(baslik).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(baslik);
+  expect(svc.publicAc).not.toHaveBeenCalled(); expect(eskiSvc.publicBilgi).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
+  expect(screen.queryByRole('region', { name: 'Talep 1 metni' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'GÖNDER', exact: true })).not.toBeInTheDocument();
+});
+
 test('talep açılışı kaydedilir; yalnız o talebin Yeni işareti söner, metin ve ekler açılır', async () => {
   ac(); const dugme = await screen.findByRole('button', { name: /Talep No: 1/ }); fireEvent.click(dugme);
   const metin = await screen.findByRole('region', { name: 'Talep 1 metni' });

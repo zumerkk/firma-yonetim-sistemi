@@ -5,11 +5,14 @@ const legacy = require('./islemEvrakController');
 const ortak = require('../services/islemEvrak/islemEvrakService');
 const storage = require('../services/tesvikMakine/storageService');
 const dashboard = require('../services/islemEvrak/evrakTalepDashboard');
+const crypto = require('node:crypto');
+const { evrakTalepIslemKosulu, evrakTalepOzeti } = require('../utils/evrakTalepDurumu');
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((error) => {
-  const status = error.status || (['ValidationError', 'CastError'].includes(error.name) ? 400 : 500);
+  const cakisma = ['DocumentNotFoundError', 'VersionError'].includes(error.name);
+  const status = error.status || (cakisma ? 409 : ['ValidationError', 'CastError'].includes(error.name) ? 400 : 500);
   if (status >= 500) console.error('Evrak Talep:', error.message);
-  if (!res.headersSent) res.status(status).json({ success: false, message: status >= 500 ? 'İşlem tamamlanamadı. Lütfen tekrar deneyin.' : error.message,
+  if (!res.headersSent) res.status(status).json({ success: false, message: cakisma ? 'Talep değişti. Sayfayı yenileyin.' : status >= 500 ? 'İşlem tamamlanamadı. Lütfen tekrar deneyin.' : error.message,
     ...(status === 400 && error.eksikEvraklar && { eksikEvraklar: error.eksikEvraklar }) });
 });
 const cevap = (res, data, status = 200) => res.status(status).json({ success: true, data });
@@ -51,6 +54,7 @@ exports.talepOlustur = wrap(async (req, res) => cevap(res, await svc.talepOlustu
 exports.talepGuncelle = wrap(async (req, res) => cevap(res, await svc.talepGuncelle(req.params.id, req.body || {}, req.user)));
 exports.yayinla = wrap(async (req, res) => cevap(res, await svc.yayinla(req.params.id)));
 exports.talepSil = wrap(async (req, res) => cevap(res, await svc.talepKaldir(req.params.id, req.user)));
+exports.pasifGuncelle = wrap(async (req, res) => cevap(res, await svc.pasifGuncelle(req.params.id, req.body?.pasif, req.user)));
 exports.linkUret = wrap(async (req, res) => cevap(res, await svc.linkUret(req.params.id, req.body?.yenile === true)));
 exports.linkKapat = wrap(async (req, res) => cevap(res, await svc.linkKapat(req.params.id)));
 exports.erisimler = wrap(async (req, res) => cevap(res, await svc.erisimler(req.query.limit)));
@@ -73,14 +77,56 @@ exports.ekEkle = wrap(async (req, res) => {
   const aciklama = svc.yazi(req.body?.aciklama || '', 'Ek açıklaması', 500, true).replace(/[\r\n]+/g, ' ');
   const files = req.uploadedFiles || [];
   if (!files.length) throw svc.hata(400, 'Bir dosya seçin.');
+  const anahtar = req.body?.yuklemeAnahtari;
+  if (anahtar !== undefined && (typeof anahtar !== 'string' || !/^[A-Za-z0-9_-]{16,100}$/.test(anahtar))) {
+    throw svc.hata(400, 'Ek yükleme anahtarı geçersiz.');
+  }
+  const ozet = anahtar && crypto.createHash('sha256').update(JSON.stringify({ aciklama, dosyalar: files.map((file) => ({
+    ad: file.originalname, mime: file.mimetype, boyut: file.buffer.length,
+    ozet: crypto.createHash('sha256').update(file.buffer).digest('hex')
+  })) })).digest('hex');
+  const tekrar = (kayit) => {
+    const onceki = kayit.evrakTalepEkYuklemeleri?.find((e) => e.anahtar === anahtar);
+    if (!onceki) return false;
+    if (onceki.ozet !== ozet) throw svc.hata(409, 'Bu yükleme anahtarı farklı bir ek için kullanılmış. Dosyaları yeniden seçin.');
+    return true;
+  };
+  if (anahtar && tekrar(talep)) return cevap(res, svc.gorunum(talep));
   if (talep.mailEkleri.length + files.length > 30) throw svc.hata(400, 'Bir talepte en fazla 30 ek olabilir.');
   const ekler = [];
+  let kaydedildi = false;
   try {
-    for (const file of files) ekler.push({ ...await ortak.dosyaKaydet(talep, file, 'Talep_Ekleri'), aciklama });
+    // Depo aynı adlı eşzamanlı yazımlarda aynı varlığı döndürebilir. Her deneme
+    // ve dosya için ayrı yol, kaybeden denemenin temizliğini kazanan ekten ayırır.
+    const denemeKlasoru = `Talep_Ekleri/${crypto.randomUUID()}`;
+    for (const [i, file] of files.entries()) ekler.push({ ...await ortak.dosyaKaydet(talep, file, `${denemeKlasoru}/${i + 1}`), aciklama });
+    if (anahtar) {
+      const simdi = new Date();
+      const guncel = await IslemTalebi.findOneAndUpdate({ _id: talep._id, aktif: true, evrakTalepSistemi: true,
+        ...evrakTalepIslemKosulu(talep), 'evrakTalepEkYuklemeleri.anahtar': { $ne: anahtar },
+        $expr: { $lte: [{ $size: { $ifNull: ['$mailEkleri', []] } }, 30 - ekler.length] } }, {
+        $push: { mailEkleri: { $each: ekler }, evrakTalepEkYuklemeleri: { anahtar, ozet } },
+        $set: { evrakTalepYayinda: false, durum: evrakTalepOzeti(talep).tamamlanma.gelen ? 'kismi_geldi' : 'taslak' },
+        $inc: { evrakTalepYanitSurumu: 1, __v: 1 }, $max: { 'sonDegisiklikler.dosya': simdi },
+        $unset: { evrakTalepGonderimTarihi: 1, evrakTalepGonderilenYayinSurumu: 1, evrakTalepGonderilenYanitSurumu: 1 }
+      }, { new: true, runValidators: true });
+      if (!guncel) {
+        const mevcut = await svc.talepBul(talep.id);
+        if (tekrar(mevcut)) {
+          await Promise.allSettled(ekler.map((e) => storage.deleteFile(e)));
+          return cevap(res, svc.gorunum(mevcut));
+        }
+        throw svc.hata(409, 'Talep veya ek sınırı değişti. Sayfayı yenileyin.');
+      }
+      kaydedildi = true;
+      await guncel.dashboardDegisiminiYansit({ dosya: simdi });
+      return cevap(res, svc.gorunum(guncel));
+    }
     talep.mailEkleri.push(...ekler); talep.evrakTalepYayinda = false;
     await talep.save();
+    kaydedildi = true;
   } catch (error) {
-    await Promise.allSettled(ekler.map((e) => storage.deleteFile(e)));
+    if (!kaydedildi) await Promise.allSettled(ekler.map((e) => storage.deleteFile(e)));
     throw error;
   }
   cevap(res, svc.gorunum(talep));

@@ -1,6 +1,6 @@
 // 🧩 İŞLEM VE EVRAK YÖNETİMİ - Talep listesi (/islem-evrak)
 // Müşteri akışı: Firma seç → İstenenler listesi → Evraklar → Mail gönderme
-// Bu ekran taleplerin listesi + yeni talep başlatma adımıdır.
+// Eski taleplerin takibi sürer; yeni talepler Talep Takip'teki Evrak Talep sekmesinden açılır.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -8,7 +8,6 @@ import {
   Box, Paper, Typography, Stack, Button, TextField, Chip, IconButton, Tooltip,
   MenuItem, Snackbar, Alert, LinearProgress
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
 import SettingsIcon from '@mui/icons-material/Settings';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -16,7 +15,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DescriptionIcon from '@mui/icons-material/Description';
 import LayoutWrapper from '../../components/Layout/LayoutWrapper';
 import svc from '../../services/islemEvrakService';
-import YeniEvrakTalebiDialog from '../../components/IslemEvrak/YeniEvrakTalebiDialog';
+import EskiEvrakTalebiBilgisi from '../../components/IslemEvrak/EskiEvrakTalebiBilgisi';
 import { TALEP_DURUMLARI as DURUM_ETIKET } from '../../components/IslemEvrak/talepDurumlari';
 
 const IslemEvrakList = () => {
@@ -26,9 +25,6 @@ const IslemEvrakList = () => {
   const [arama, setArama] = useState('');
   const [durumFiltre, setDurumFiltre] = useState('');
   const [snack, setSnack] = useState(null);
-
-  // Yeni talep penceresi (Belge Takip › Firma Maili ile ortak bileşen)
-  const [dialogAcik, setDialogAcik] = useState(false);
 
   const notify = (message, severity = 'success') => setSnack({ message, severity });
   const errMsg = (e) => e?.response?.data?.message || e?.message || 'İşlem başarısız';
@@ -71,11 +67,9 @@ const IslemEvrakList = () => {
             <Button variant="outlined" startIcon={<SettingsIcon />} onClick={() => navigate('/islem-evrak/turler')}>
               İşlem Türleri
             </Button>
-            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialogAcik(true)}>
-              Yeni Talep
-            </Button>
           </Stack>
         </Paper>
+        <EskiEvrakTalebiBilgisi />
 
         <Paper sx={{ p: 2, mb: 2 }}>
           <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap alignItems="center">
@@ -103,7 +97,7 @@ const IslemEvrakList = () => {
         <Paper sx={{ p: 2 }}>
           {talepler.length === 0 && !loading && (
             <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
-              Henüz talep yok. "Yeni Talep" ile firma ve işlem türü seçerek başlayabilirsiniz.
+              Bu alanda kayıtlı eski evrak talebi bulunmuyor.
             </Typography>
           )}
           <Stack spacing={1}>
@@ -159,13 +153,6 @@ const IslemEvrakList = () => {
           </Stack>
         </Paper>
       </Box>
-
-      {/* Yeni talep: firma + işlem türü (+ varyant) */}
-      <YeniEvrakTalebiDialog
-        open={dialogAcik}
-        onClose={() => setDialogAcik(false)}
-        onOlustu={(talep) => { setDialogAcik(false); navigate(`/islem-evrak/${talep._id}`); }}
-      />
 
       <Snackbar open={!!snack} autoHideDuration={4000} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         {snack ? <Alert severity={snack.severity} onClose={() => setSnack(null)}>{snack.message}</Alert> : null}

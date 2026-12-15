@@ -84,6 +84,12 @@ const islemTalebiSchema = new mongoose.Schema({
   // talebinden açıldığı tutulur ki Belge Takip'in Firma Maili sekmesinde listelensin.
   dosyaTakip: { type: mongoose.Schema.Types.ObjectId, ref: 'DosyaTakip', default: null, index: true },
   evrakTalepSistemi: { type: Boolean, default: false, index: true },
+  evrakTalepPasif: { type: Boolean, default: false },
+  evrakTalepPasifSurumu: { type: Number, default: 0 },
+  evrakTalepEkYuklemeleri: {
+    type: [new mongoose.Schema({ anahtar: { type: String, maxlength: 100 }, ozet: String }, { _id: false })],
+    default: [], select: false
+  },
   evrakTalepNo: { type: Number, min: 1 },
   evrakTalepTarihi: { type: Date },
   evrakTalepMetni: { type: String, default: '', maxlength: 60000 },
@@ -208,6 +214,17 @@ islemTalebiSchema.index({ dosyaTakip: 1, evrakTalepNo: 1 }, {
 });
 
 islemTalebiSchema.statics.DURUMLAR = DURUMLAR;
+
+// Pasife alma yalnız arayüz kilidi değildir. Önceden başlamış bir kayıt da
+// pasif/aktif döngüsünden sonra eski sürümüyle veri yazamamalıdır.
+islemTalebiSchema.pre('save', async function () {
+  if (!this.evrakTalepSistemi || this.isNew) return;
+  const kosul = require('../utils/evrakTalepDurumu').evrakTalepIslemKosulu(this);
+  if (this.evrakTalepPasif || !await this.constructor.exists({ _id: this._id, aktif: true, ...kosul })) {
+    throw Object.assign(new Error('Evrak talebi pasif veya değiştirilmiş. Sayfayı yenileyin.'), { status: 409 });
+  }
+  this.$where = { ...(this.$where || {}), aktif: true, ...kosul };
+});
 
 // Evrak yüklemek tek başına gönderim değildir. Gönderilmiş talebin belgeleri
 // veya istekleri değişirse firma güncel içeriği yeniden açıkça göndermelidir.

@@ -109,7 +109,7 @@ async function resolveByToken(token) {
   if (!talep) return null;
   if (tokenService.isExpired(talep.uploadTokenExpiresAt)) return { expired: true };
   if (talep.evrakTalepSistemi) {
-    if (!talep.evrakTalepYayinda || !talep.dosyaTakip) return null;
+    if (talep.evrakTalepPasif || !talep.evrakTalepYayinda || !talep.dosyaTakip) return null;
     const dosya = await require('../../models/DosyaTakip').findOne({
       _id: talep.dosyaTakip, firma: talep.firma, aktif: { $ne: false }, 'evrakTalepBaglantisi.aktif': true
     }).select('+evrakTalepBaglantisi.token');

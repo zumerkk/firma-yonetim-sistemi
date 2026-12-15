@@ -678,6 +678,7 @@ const TesvikForm = () => {
   // Adım isimleri - Yeniden düzenlenmiş profesyonel yapı
   const stepLabels = [
     'KÜNYE VE YATIRIM BİLGİLERİ',
+    'YATIRIM CİNSİ',
     'ÜRÜN BİLGİLERİ',
     'FİNANSAL BİLGİLER',
     'ÖZEL ŞARTLAR',
@@ -2242,6 +2243,90 @@ const TesvikForm = () => {
     }
   };
 
+  const renderYatirimCinsi = () => (
+    <Paper component="section" aria-label="Yatırım Cinsi" variant="outlined" sx={{ p: 2 }}>
+      <Typography component="h2" variant="h6" sx={{ mb: 2 }}>Yatırım Cinsi</Typography>
+      <Grid container spacing={3}>
+        {/* DİNAMİK J-CNS ALANLARI - Başlangıç 1, Max 4 */}
+        {Array.from({ length: cinsSayisi }, (_, index) => (
+          <Grid item xs={12} sm={6} md={3} key={`cins-${index + 1}`}>
+            <Box sx={{ position: 'relative' }}>
+              <FormControl fullWidth>
+                <InputLabel id={`tesvikForm-cins${index + 1}-label`} htmlFor={`tesvikForm-cins${index + 1}`}>J-CNS({index + 1})</InputLabel>
+                <KayitliSecim
+                  id={`tesvikForm-cins${index + 1}`}
+                  name={`cins${index + 1}`}
+                  labelId={`tesvikForm-cins${index + 1}-label`}
+                  value={formData.yatirimBilgileri1[`cins${index + 1}`] || ''}
+                  onChange={(e) => handleFieldChange(`yatirimBilgileri1.cins${index + 1}`, e.target.value)}
+                  label={`J-CNS(${index + 1})`}
+                  sx={{
+                    backgroundColor: '#ffffff',
+                    '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#2563eb' },
+                    '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#2563eb' }
+                  }}
+                >
+                  {templateData.yatirimTipleri?.map((tip, tipIndex) => (
+                    <MenuItem key={`cins${index + 1}-${tip.value}-${tipIndex}`} value={tip.value}>
+                      {tip.label}
+                    </MenuItem>
+                  ))}
+                </KayitliSecim>
+              </FormControl>
+
+              {/* Remove butonu - sadece birden fazla alan varsa göster */}
+              {cinsSayisi > 1 && index === cinsSayisi - 1 && (
+                <IconButton
+                  aria-label={`${index + 1}. yatırım cinsini kaldır`}
+                  onClick={removeCinsField}
+                  size="small"
+                  sx={{
+                    position: 'absolute',
+                    top: -8,
+                    right: -8,
+                    backgroundColor: '#ff4444',
+                    color: 'white',
+                    width: 24,
+                    height: 24,
+                    '&:hover': {
+                      backgroundColor: '#cc0000'
+                    }
+                  }}
+                >
+                  <RemoveIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              )}
+            </Box>
+              </Grid>
+            ))}
+
+            {/* Add J-CNS butonu - sadece max sayıya ulaşılmamışsa göster */}
+            {cinsSayisi < 4 && (
+              <Grid item xs={12}>
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  onClick={addCinsField}
+                  startIcon={<AddIcon />}
+                  sx={{
+                    height: 56, // Select alanıyla aynı yükseklik
+                    borderColor: '#16a085',
+                    color: '#16a085',
+                    borderStyle: 'dashed',
+                    '&:hover': {
+                      borderColor: '#0d7377',
+                      backgroundColor: '#f8f9fa'
+                    }
+                  }}
+                >
+                  J-CNS Ekle ({cinsSayisi}/4)
+                </Button>
+              </Grid>
+            )}
+      </Grid>
+    </Paper>
+  );
+
   // 🆔 1. KÜNYE BİLGİLERİ - Excel Şablonuna Uygun Professional Layout
   const renderKunyeBilgileri = () => (
     <Grid container spacing={2}>
@@ -3241,82 +3326,6 @@ const TesvikForm = () => {
                 </KayitliSecim>
               </FormControl>
             </Grid>
-
-            {/* DİNAMİK J-CNS ALANLARI - Başlangıç 1, Max 4 */}
-            {Array.from({ length: cinsSayisi }, (_, index) => (
-              <Grid item xs={12} sm={6} md={3} key={`cins-${index + 1}`}>
-                <Box sx={{ position: 'relative' }}>
-                  <FormControl fullWidth>
-                    <InputLabel id={`tesvikForm-cins${index + 1}-label`} htmlFor={`tesvikForm-cins${index + 1}`}>J-CNS({index + 1})</InputLabel>
-                    <KayitliSecim
-                      id={`tesvikForm-cins${index + 1}`}
-                      name={`cins${index + 1}`}
-                      labelId={`tesvikForm-cins${index + 1}-label`}
-                      value={formData.yatirimBilgileri1[`cins${index + 1}`] || ''}
-                      onChange={(e) => handleFieldChange(`yatirimBilgileri1.cins${index + 1}`, e.target.value)}
-                      label={`J-CNS(${index + 1})`}
-                      sx={{
-                        backgroundColor: '#ffffff',
-                        '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#2563eb' },
-                        '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#2563eb' }
-                      }}
-                    >
-                      {templateData.yatirimTipleri?.map((tip, tipIndex) => (
-                        <MenuItem key={`cins${index + 1}-${tip.value}-${tipIndex}`} value={tip.value}>
-                          {tip.label}
-                        </MenuItem>
-                      ))}
-                    </KayitliSecim>
-                  </FormControl>
-
-                  {/* Remove butonu - sadece birden fazla alan varsa göster */}
-                  {cinsSayisi > 1 && index === cinsSayisi - 1 && (
-                    <IconButton
-                      onClick={removeCinsField}
-                      size="small"
-                      sx={{
-                        position: 'absolute',
-                        top: -8,
-                        right: -8,
-                        backgroundColor: '#ff4444',
-                        color: 'white',
-                        width: 24,
-                        height: 24,
-                        '&:hover': {
-                          backgroundColor: '#cc0000'
-                        }
-                      }}
-                    >
-                      <RemoveIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  )}
-                </Box>
-              </Grid>
-            ))}
-
-            {/* Add J-CNS butonu - sadece max sayıya ulaşılmamışsa göster */}
-            {cinsSayisi < 4 && (
-              <Grid item xs={12}>
-                <Button
-                  fullWidth
-                  variant="outlined"
-                  onClick={addCinsField}
-                  startIcon={<AddIcon />}
-                  sx={{
-                    height: 56, // Select alanıyla aynı yükseklik
-                    borderColor: '#16a085',
-                    color: '#16a085',
-                    borderStyle: 'dashed',
-                    '&:hover': {
-                      borderColor: '#0d7377',
-                      backgroundColor: '#f8f9fa'
-                    }
-                  }}
-                >
-                  J-CNS Ekle ({cinsSayisi}/4)
-                </Button>
-              </Grid>
-            )}
 
             {/* DAYANDIĞI KANUN */}
             <Grid item xs={12}>
@@ -5709,11 +5718,12 @@ const TesvikForm = () => {
   const renderStepContent = () => {
     switch (activeStep) {
       case 0: return renderKunyeBilgileri();
-      case 1: return renderUrunBilgileri();
-      case 2: return renderFinansalBilgiler();
-      case 3: return renderOzelSartlar();
-      case 4: return renderDestekUnsurlari();
-      case 5: return isEdit && formData.tesvikId ? <RevisionTimeline tesvikId={formData.tesvikId} /> : <Typography>Revizyon geçmişi sadece kaydedilmiş teşvikler için görüntülenebilir.</Typography>;
+      case 1: return renderYatirimCinsi();
+      case 2: return renderUrunBilgileri();
+      case 3: return renderFinansalBilgiler();
+      case 4: return renderOzelSartlar();
+      case 5: return renderDestekUnsurlari();
+      case 6: return isEdit && formData.tesvikId ? <RevisionTimeline tesvikId={formData.tesvikId} /> : <Typography>Revizyon geçmişi sadece kaydedilmiş teşvikler için görüntülenebilir.</Typography>;
       default: return renderKunyeBilgileri();
     }
   };

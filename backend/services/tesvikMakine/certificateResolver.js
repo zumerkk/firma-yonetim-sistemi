@@ -98,6 +98,7 @@ function extractMachineFields(row, listType) {
     makineId: row.makineId || '',
     gtipNo: row.gtipKodu || '',
     machineName: row.adiVeOzelligi || '',
+    finansalKiralamaSirket: row.finansalKiralamaSirket || '',
     quantity: Number(row.miktar || 0),
     unit: row.birim || '',
     unitDescription: row.birimAciklamasi || '',

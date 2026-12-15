@@ -3,6 +3,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import BelgeTakipEvrakTalepleri from './BelgeTakipEvrakTalepleri';
 import svc from '../../services/islemEvrakService';
 import { useAuth } from '../../contexts/AuthContext';
+import { MemoryRouter } from 'react-router-dom';
+import YeniEvrakTalebiDialog from './YeniEvrakTalebiDialog';
 
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
 
@@ -13,17 +15,12 @@ jest.mock('../../services/islemEvrakService', () => ({
 jest.mock('./IslemEvrakTalepPaneli', () => ({ talepId, onKaldirildi }) => <div>Talep ekranı {talepId}<button onClick={() => onKaldirildi(talepId)}>Ayrıntıdan kaldırıldı</button></div>);
 
 const firma = { _id: 'f1', tamUnvan: 'ÇINAR GIDA A.Ş.' };
-const turler = [
-  { _id: 'tur-vize', ad: 'Teşvik Kapama Tamamlama Vizesi', istenenEvraklar: [{ ad: 'Kapama dilekçesi' }] },
-  { _id: 'tur-yeni', ad: 'Yeni Belge Talebi', istenenEvraklar: [{ ad: 'Vergi levhası' }, { ad: 'İmza sirküleri' }] },
-  { _id: 'tur-sgk', ad: 'SGK Desteği Yararlanıcı Bilgileri', istenenEvraklar: [{ ad: 'SGK listesi' }] }
-];
+const ac = (props = {}) => render(<MemoryRouter><BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} {...props} /></MemoryRouter>);
 
 beforeEach(() => {
   jest.clearAllMocks();
   useAuth.mockReturnValue({ user: { rol: 'kullanici' } });
   svc.talepler.mockResolvedValue({ data: [] });
-  svc.turler.mockResolvedValue(turler);
 });
 
 test('bağlı eski talep kaldırma onayı listeden kaldırır ve salt okunur kullanıcıya sunulmaz', async () => {
@@ -31,7 +28,7 @@ test('bağlı eski talep kaldırma onayı listeden kaldırır ve salt okunur kul
   let kayitlar = [kayit];
   svc.talepler.mockImplementation(async () => ({ data: kayitlar }));
   svc.talepSil.mockImplementation(async () => { kayitlar = []; });
-  const { unmount } = render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} />);
+  const { unmount } = ac();
   fireEvent.click(await screen.findByRole('button', { name: 'Talebi sil' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Vazgeç' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument()); expect(svc.talepSil).not.toHaveBeenCalled();
@@ -39,56 +36,41 @@ test('bağlı eski talep kaldırma onayı listeden kaldırır ve salt okunur kul
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Evrak Talebini Kaldır' })).getByRole('button', { name: 'Talebi Kaldır' }));
   await screen.findByText('Bu talepten açılmış evrak talebi yok.'); expect(svc.talepSil).toHaveBeenCalledWith('it1');
   unmount(); kayitlar = [kayit]; useAuth.mockReturnValue({ user: { rol: 'readonly' } });
-  render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} />);
+  ac();
   await screen.findByText('İptal edilecek eski talep'); expect(screen.queryByRole('button', { name: 'Talebi sil' })).not.toBeInTheDocument();
 });
 
 test('eski ayrıntıdan kaldırılan talep penceresi kapanır ve bağlı liste yenilenir', async () => {
   const kayit = { _id: 'it1', islemTuruAdi: 'Ayrıntıda kaldırılacak', durum: 'taslak', istenenSayisi: 1, gelenSayisi: 0 };
   svc.talepler.mockResolvedValueOnce({ data: [kayit] }).mockResolvedValue({ data: [] });
-  render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} />);
+  ac();
   fireEvent.click(await screen.findByRole('button', { name: /Ayrıntıda kaldırılacak/ }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ayrıntıdan kaldırıldı' }));
   await screen.findByText('Bu talepten açılmış evrak talebi yok.');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
-test('Yeni Evrak Talebi işlem türünü sorar; seçilen türle bu Belge Takip talebine bağlı talep açılır', async () => {
-  const olusan = { _id: 'it1', islemTuruAdi: 'SGK Desteği Yararlanıcı Bilgileri', durum: 'taslak', istenenSayisi: 1, gelenSayisi: 0 };
-  svc.talepOlustur.mockResolvedValue(olusan);
-  render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} />);
+test('Firma Maili yeni kayıt açmaz; aynı talebin yeni Evrak Talep sekmesine yönlendirir', async () => {
+  ac();
   expect(await screen.findByText('Bu talepten açılmış evrak talebi yok.')).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('button', { name: 'Yeni Evrak Talebi' }));
-  // Sormadan talep açılmaz (23.09–28.10 arası düğme doğrudan "Yeni Belge Talebi" açıyordu)
+  expect(screen.queryByRole('button', { name: 'Yeni Evrak Talebi' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Bu Talebin Evrak Talep Sekmesini Aç' })).toHaveAttribute('href', '/dosya-takip/dt1?sekme=evrak-talep');
   expect(svc.talepOlustur).not.toHaveBeenCalled();
-  const pencere = await screen.findByRole('dialog');
-  expect(within(pencere).getByLabelText('Firma')).toHaveValue('ÇINAR GIDA A.Ş.');
-  await waitFor(() => expect(svc.turler).toHaveBeenCalled());
-
-  fireEvent.mouseDown(within(pencere).getByLabelText('İşlem Türü'));
-  const secenekler = screen.getAllByRole('option').map((o) => o.textContent);
-  expect(secenekler).toEqual(turler.map((t) => t.ad));
-  fireEvent.click(screen.getByRole('option', { name: 'SGK Desteği Yararlanıcı Bilgileri' }));
-
-  svc.talepler.mockResolvedValue({ data: [olusan] });
-  fireEvent.click(within(pencere).getByRole('button', { name: 'Talebi Oluştur' }));
-  await waitFor(() => expect(svc.talepOlustur).toHaveBeenCalledWith(expect.objectContaining({
-    firmaId: 'f1', islemTuruId: 'tur-sgk', dosyaTakipId: 'dt1'
-  })));
-  // Oluşan talebin ekranı (istenen evraklar, mail) hemen açılır
-  expect(await screen.findByText('Talep ekranı it1')).toBeInTheDocument();
+  expect(svc.turler).not.toHaveBeenCalled();
 });
 
-test('Vazgeç talep açmaz', async () => {
-  render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={firma} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Yeni Evrak Talebi' }));
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Vazgeç' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+test('eski oluşturma penceresi doğrudan açılsa bile kayıt veya arama yapmaz', () => {
+  const onClose = jest.fn(); const onOlustu = jest.fn();
+  render(<MemoryRouter><YeniEvrakTalebiDialog open onClose={onClose} onOlustu={onOlustu} dosyaTakipId="dt/özel" /></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Talebi Oluştur' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Bu Talebin Evrak Talep Sekmesini Aç' })).toHaveAttribute('href', '/dosya-takip/dt%2F%C3%B6zel?sekme=evrak-talep');
+  fireEvent.click(screen.getByRole('button', { name: 'Kapat' })); expect(onClose).toHaveBeenCalledTimes(1);
   expect(svc.talepOlustur).not.toHaveBeenCalled();
+  expect(svc.turler).not.toHaveBeenCalled(); expect(onOlustu).not.toHaveBeenCalled();
 });
 
-test('firmasız talepte düğme kapalı', async () => {
-  render(<BelgeTakipEvrakTalepleri dosyaTakipId="dt1" firma={null} />);
-  expect(await screen.findByRole('button', { name: 'Yeni Evrak Talebi' })).toBeDisabled();
+test('firmasız eski bölüm de yeni talep penceresi açmak yerine doğru sekmeye yönlendirir', async () => {
+  ac({ firma: null }); await screen.findByText('Bu talepten açılmış evrak talebi yok.');
+  expect(screen.getByRole('link', { name: 'Bu Talebin Evrak Talep Sekmesini Aç' })).toHaveAttribute('href', '/dosya-takip/dt1?sekme=evrak-talep');
+  expect(screen.queryByRole('button', { name: 'Yeni Evrak Talebi' })).not.toBeInTheDocument();
 });

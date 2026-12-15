@@ -40,16 +40,19 @@ const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => 
     return res.status(400).json({ success: false, message: dogrulamaMesaji(err), code: 'BAD_INPUT' });
   }
   const kod = err.code || '';
-  const durum = err.status || (['FIRMA_NOT_FOUND', 'TUR_NOT_FOUND', 'TALEP_NOT_FOUND'].includes(kod) ? 404
+  const durum = err.status || (['DocumentNotFoundError', 'VersionError'].includes(err.name) ? 409 : ['FIRMA_NOT_FOUND', 'TUR_NOT_FOUND', 'TALEP_NOT_FOUND'].includes(kod) ? 404
     : kod === 'ORNEK_KAYIT_CAKISMASI' ? 409
       : ['NO_RECIPIENT', 'EMPTY_CONTENT', 'BAD_INPUT'].includes(kod) ? 400 : 500);
   if (durum === 500) console.error('🚨 [islemEvrak]', err && (err.stack || err.message));
   res.status(durum).json({ success: false, message: err.message || 'İşlem başarısız', code: kod });
 });
 
-async function talepBul(id) {
+async function talepBul(id, { pasifDahil = false } = {}) {
   const talep = await IslemTalebi.findById(id);
   if (!talep || !talep.aktif) { const e = new Error('Talep bulunamadı.'); e.code = 'TALEP_NOT_FOUND'; throw e; }
+  if (!pasifDahil && talep.evrakTalepSistemi && talep.evrakTalepPasif) {
+    throw Object.assign(new Error('Evrak talebi pasif. İşlem yapmak için talebi yeniden aktifleştirin.'), { status: 409 });
+  }
   return talep;
 }
 
@@ -223,19 +226,11 @@ exports.talepDetay = wrap(async (req, res) => {
   res.json({ success: true, data: { ...talep.toObject(), uploadLink, smtpConfigured: mailService.isConfigured(), dosyaTakipOzet } });
 });
 
-exports.talepOlustur = wrap(async (req, res) => {
-  const { firmaId, islemTuruId, varyantKod, cevaplar, secilenIndeksler, dosyaTakipId } = req.body || {};
-  const talep = await svc.talepOlustur({
-    firmaId,
-    islemTuruId,
-    varyantKod,
-    cevaplar,
-    dosyaTakipId: dosyaTakipId || null,
-    // Dizi değilse servise null gider = "seçim yapılmadı", eski davranış korunur
-    secilenIndeksler: Array.isArray(secilenIndeksler) ? secilenIndeksler : null,
-    user: req.user
-  });
-  res.json({ success: true, data: talep, message: 'Talep oluşturuldu' });
+// Eski normal liste ve Firma Maili sihirbazı aynı HTTP girişini kullanır.
+// Ortak oluşturma servisi yeni Evrak Talep sistemi tarafından kullanılmaya devam eder.
+exports.talepOlustur = (_req, res) => res.status(410).json({
+  success: false, code: 'LEGACY_CREATION_DISABLED',
+  message: 'İşlem & Evrak üzerinden yeni talep açılması kapatıldı. Yeni evrak taleplerini Talep Takip > Evrak Talep bölümünden oluşturun.'
 });
 
 // "Eksik / hatalı — tekrar iste" işareti yalnız kendi ucundan değişir; liste kayıtları onu sunucudaki
@@ -427,6 +422,7 @@ exports.talepOrnekDosyaYukle = wrap(async (req, res) => {
   if (!files.length) { const e = new Error('Dosya seçilmedi.'); e.code = 'BAD_INPUT'; throw e; }
 
   const eklenenler = [];
+  try {
   for (const file of files) {
     const kayit = await svc.dosyaKaydet(talep, file, 'Ornek_Sablonlar');
     eklenenler.push({
@@ -445,6 +441,7 @@ exports.talepOrnekDosyaYukle = wrap(async (req, res) => {
     const guncellenen = await IslemTalebi.findOneAndUpdate({
       _id: guncelTalep._id,
       aktif: { $ne: false },
+      ...(talep.evrakTalepSistemi && require('../utils/evrakTalepDurumu').evrakTalepIslemKosulu(talep)),
       'istenenEvraklar._id': guncelEvrak._id,
       __v: guncelTalep.__v ?? { $exists: false }
     }, {
@@ -461,6 +458,10 @@ exports.talepOrnekDosyaYukle = wrap(async (req, res) => {
   const e = new Error('Evrak listesi değişti. Listeyi yenileyip örneği tekrar yükleyin.');
   e.code = 'ORNEK_KAYIT_CAKISMASI';
   throw e;
+  } catch (error) {
+    if (talep.evrakTalepSistemi) await Promise.allSettled(eklenenler.map((e) => storageService.deleteFile(e)));
+    throw error;
+  }
 });
 
 // Firma yüklemesini sil (yanlış/mükerrer dosya)
@@ -544,7 +545,7 @@ exports.talepMailEkiSil = wrap(async (req, res) => {
 });
 
 exports.talepSil = wrap(async (req, res) => {
-  const talep = await talepBul(req.params.id);
+  const talep = await talepBul(req.params.id, { pasifDahil: true });
   if (talep.evrakTalepSistemi) {
     await require('../services/islemEvrak/evrakTalepService').talepKaldir(req.params.id, req.user);
     return res.json({ success: true, message: 'Talep kaldırıldı' });
@@ -801,6 +802,9 @@ exports.publicEkBelgeEkle = async (req, res) => {
     const yeni = talep.firmaEkBelgeleri[talep.firmaEkBelgeleri.length - 1];
     return res.json({ success: true, data: { id: yeni._id, ad: yeni.ad }, message: 'Belge eklendi — şimdi dosyasını yükleyebilirsiniz.' });
   } catch (err) {
+    if (err.status === 409 || ['DocumentNotFoundError', 'VersionError'].includes(err.name)) {
+      return res.status(409).json({ success: false, message: 'Bağlantı veya talep değişti. Sayfayı yenileyin.' });
+    }
     console.error('🚨 [islemEvrak] publicEkBelgeEkle:', err && err.message);
     return res.status(500).json({ success: false, message: 'Belge eklenemedi. Lütfen tekrar deneyin.' });
   }
@@ -821,6 +825,9 @@ exports.publicEkBelgeSil = async (req, res) => {
     await talep.save();
     return res.json({ success: true, message: 'Belge listeden kaldırıldı.' });
   } catch (err) {
+    if (err.status === 409 || ['DocumentNotFoundError', 'VersionError'].includes(err.name)) {
+      return res.status(409).json({ success: false, message: 'Bağlantı veya talep değişti. Sayfayı yenileyin.' });
+    }
     console.error('🚨 [islemEvrak] publicEkBelgeSil:', err && err.message);
     return res.status(500).json({ success: false, message: 'Belge kaldırılamadı. Lütfen tekrar deneyin.' });
   }
@@ -863,6 +870,9 @@ exports.publicNedenKaydet = async (req, res) => {
     await talep.save();
     return res.json({ success: true, message: 'Neden kaydedildi. Evrak yanıtlandı olarak işaretlendi.' });
   } catch (err) {
+    if (err.status === 409 || ['DocumentNotFoundError', 'VersionError'].includes(err.name)) {
+      return res.status(409).json({ success: false, message: 'Bağlantı veya talep değişti. Sayfayı yenileyin.' });
+    }
     return res.status(500).json({ success: false, message: 'Neden kaydedilemedi. Lütfen tekrar deneyin.' });
   }
 };

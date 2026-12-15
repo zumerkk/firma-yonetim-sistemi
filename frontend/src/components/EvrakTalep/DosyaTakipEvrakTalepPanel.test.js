@@ -9,7 +9,7 @@ import { dosyayiGoster } from '../../utils/evrakDosyasi';
 import { useAuth } from '../../contexts/AuthContext';
 
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
-jest.mock('../../services/evrakTalepService', () => ({ dosya: jest.fn(), metinler: jest.fn(), listeler: jest.fn(), talepOlustur: jest.fn(), talepKaydet: jest.fn(), talepYayinla: jest.fn(), talepSil: jest.fn(), ekYukle: jest.fn(), ekKaydet: jest.fn(), ekSil: jest.fn(), ekIndir: jest.fn(), link: jest.fn(), linkKapat: jest.fn() }));
+jest.mock('../../services/evrakTalepService', () => ({ dosya: jest.fn(), metinler: jest.fn(), listeler: jest.fn(), talepOlustur: jest.fn(), talepKaydet: jest.fn(), talepYayinla: jest.fn(), talepSil: jest.fn(), talepPasif: jest.fn(), ekYukle: jest.fn(), ekKaydet: jest.fn(), ekSil: jest.fn(), ekIndir: jest.fn(), link: jest.fn(), linkKapat: jest.fn() }));
 jest.mock('../../services/islemEvrakService', () => ({ dosyaIndir: jest.fn() }));
 jest.mock('../../utils/evrakDosyasi', () => ({ dosyayiGoster: jest.fn() }));
 jest.mock('../common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
@@ -52,7 +52,86 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Talebi Kaldır' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /talebini kaldır/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /pasife al|aktifleştir/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
+});
+
+test('Pasif talebin yalnız gri başlığı kalır; içerik ve işlemler aktifleştirene kadar açılamaz', async () => {
+  let guncel = { ...dosya, talepler: [talep] };
+  svc.dosya.mockImplementation(async () => guncel);
+  svc.talepPasif.mockImplementation(async (_id, pasif) => { guncel = { ...dosya, talepler: [{ ...talep, pasif }] }; return guncel.talepler[0]; });
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ })); expect(screen.getByText('İlk metin')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Talep 1 pasife al' }));
+  await screen.findByText('Talep pasife alındı. İçeriği ve evrak işlemleri kapatıldı.');
+  const baslik = screen.getByRole('button', { name: /Talep No: 1/ });
+  expect(baslik).toHaveAttribute('aria-disabled', 'true'); expect(baslik).toHaveAttribute('aria-expanded', 'false');
+  expect(baslik).toHaveStyle({ backgroundColor: '#979797', opacity: '1' });
+  fireEvent.click(baslik);
+  expect(screen.queryByText('İlk metin')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Talep 1 talebini kaldır' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Talep 1 aktifleştir' })); await screen.findByText('Talep aktifleştirildi.');
+  fireEvent.click(screen.getByRole('button', { name: /Talep No: 1/ })); expect(screen.getByText('İlk metin')).toBeInTheDocument();
+  expect(svc.talepPasif.mock.calls).toEqual([['talep1', true], ['talep1', false]]);
+});
+
+test('ilk kayıttan önce dosya seçilebilir; geçerli Kaydet seçili dosyaları yükledikten sonra paylaşır', async () => {
+  let kayit;
+  const sira = [];
+  svc.dosya.mockImplementation(async () => ({ ...dosya, talepler: kayit ? [kayit] : [] }));
+  svc.talepOlustur.mockImplementation(async (_id, body) => { sira.push('oluştur'); kayit = { ...talep, ...body, ekler: [] }; return kayit; });
+  svc.ekYukle.mockImplementation(async (_id, fd) => {
+    sira.push('ekleri yükle'); kayit = { ...kayit, ekler: fd.getAll('dosyalar').map((f, i) => ({ _id: `ek${i}`, dosyaAdi: f.name, aciklama: fd.get('aciklama') })) }; return kayit;
+  });
+  svc.talepYayinla.mockImplementation(async () => { sira.push('paylaş'); kayit = { ...kayit, yayinda: true }; return kayit; });
+  render(<Panel dosyaTakipId="dosya1" />); await yeniAc();
+  expect(screen.getByLabelText('Talep eki seç')).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Talep eki seç'), { target: { files: [new File(['pdf'], 'ilk.pdf'), new File(['docx'], 'ikinci.docx')] } });
+  fireEvent.change(screen.getByLabelText('Ek açıklaması'), { target: { value: 'İlk kayıtla birlikte' } });
+  expect(screen.getByRole('button', { name: 'Taslak Kaydet' })).toBeDisabled();
+  expect(svc.talepOlustur).not.toHaveBeenCalled(); expect(svc.ekYukle).not.toHaveBeenCalled();
+  sec('Metin Seçimi', 'Matbu'); sec('Evrak Listesi Seçimi', 'Yeni Belge');
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(sira).toEqual(['oluştur', 'ekleri yükle', 'paylaş']); expect(svc.talepOlustur).toHaveBeenCalledTimes(1);
+  const [talepId, fd] = svc.ekYukle.mock.calls[0];
+  expect(talepId).toBe('talep1'); expect(fd.getAll('dosyalar').map((f) => f.name)).toEqual(['ilk.pdf', 'ikinci.docx']);
+  expect(fd.get('aciklama')).toBe('İlk kayıtla birlikte'); expect(fd.get('yuklemeAnahtari')).toMatch(/^[\w-]{16,100}$/);
+});
+
+test('ek yanıtı kaybolursa oluşturulan kimlik ve kalan kuyruk korunur; aynı anahtarla tekrar yüklenir', async () => {
+  let kayit; let yanitKayboldu = false;
+  const kabulEdilen = new Set();
+  svc.dosya.mockImplementation(async () => ({ ...dosya, talepler: kayit ? [kayit] : [] }));
+  svc.talepOlustur.mockImplementation(async (_id, body) => { kayit = { ...talep, ...body, ekler: [] }; return kayit; });
+  svc.talepKaydet.mockImplementation(async (_id, body) => { kayit = { ...kayit, ...body, yayinda: false }; return kayit; });
+  svc.ekYukle.mockImplementation(async (_id, fd) => {
+    const anahtar = fd.get('yuklemeAnahtari'); const dosya = fd.getAll('dosyalar')[0];
+    if (!kabulEdilen.has(anahtar)) {
+      kabulEdilen.add(anahtar); kayit = { ...kayit, ekler: [...kayit.ekler, { _id: anahtar, dosyaAdi: dosya.name, aciklama: fd.get('aciklama') }] };
+    }
+    if (dosya.name === 'ikinci.pdf' && !yanitKayboldu) { yanitKayboldu = true; throw { response: { data: { message: 'İkinci ek yanıtı alınamadı.' } } }; }
+    return kayit;
+  });
+  svc.talepYayinla.mockImplementation(async () => { kayit = { ...kayit, yayinda: true }; return kayit; });
+  render(<Panel dosyaTakipId="dosya1" />); await yeniAc();
+  fireEvent.change(screen.getByLabelText('Talep eki seç'), { target: { files: [new File(['a'], 'ilk.pdf')] } });
+  fireEvent.change(screen.getByLabelText('Ek açıklaması'), { target: { value: 'İlk açıklama' } }); fireEvent.click(screen.getByRole('button', { name: 'Eki Sıraya Al' }));
+  fireEvent.change(screen.getByLabelText('Talep eki seç'), { target: { files: [new File(['b'], 'ikinci.pdf')] } });
+  fireEvent.change(screen.getByLabelText('Ek açıklaması'), { target: { value: 'İkinci açıklama' } }); fireEvent.click(screen.getByRole('button', { name: 'Eki Sıraya Al' }));
+  sec('Metin Seçimi', 'Matbu'); sec('Evrak Listesi Seçimi', 'Yeni Belge'); fireEvent.click(screen.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
+  const pencere = within(screen.getByRole('dialog')); await pencere.findByText('İkinci ek yanıtı alınamadı.');
+  expect(pencere.getByText('Yüklenmeyi Bekleyen Ekler')).toBeInTheDocument(); expect(pencere.getByText('İkinci açıklama')).toBeInTheDocument();
+  expect(svc.talepOlustur).toHaveBeenCalledTimes(1); expect(svc.talepYayinla).not.toHaveBeenCalled();
+  await waitFor(() => expect(pencere.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' })).toBeEnabled());
+  fireEvent.click(pencere.getByRole('button', { name: 'Kaydet ve Müşteriye Paylaş' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const yuklemeler = svc.ekYukle.mock.calls.map(([id, fd]) => ({ id, ad: fd.getAll('dosyalar')[0].name, anahtar: fd.get('yuklemeAnahtari'), aciklama: fd.get('aciklama') }));
+  expect(yuklemeler.map((y) => y.ad)).toEqual(['ilk.pdf', 'ikinci.pdf', 'ikinci.pdf']);
+  expect(yuklemeler[1]).toEqual(yuklemeler[2]); expect(yuklemeler.every((y) => y.id === 'talep1')).toBe(true);
+  expect(kayit.ekler.map((e) => e.dosyaAdi)).toEqual(['ilk.pdf', 'ikinci.pdf']);
+  expect(svc.talepOlustur).toHaveBeenCalledTimes(1); expect(svc.talepKaydet).toHaveBeenCalledTimes(1); expect(svc.talepYayinla).toHaveBeenCalledTimes(1);
 });
 
 test.each([false, true])('taslak veya paylaşılmış talep başlıktan onayla kaldırılır (yayında:%s), diğer talepler korunur', async (yayinda) => {

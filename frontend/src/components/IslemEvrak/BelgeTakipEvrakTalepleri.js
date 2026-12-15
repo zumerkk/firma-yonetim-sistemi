@@ -18,13 +18,12 @@ import {
   Box, Paper, Typography, Stack, Button, Chip, Tooltip, Dialog, DialogTitle, DialogContent,
   IconButton, LinearProgress, DialogActions, Alert, useMediaQuery, useTheme
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import AssignmentIcon from '@mui/icons-material/AssignmentOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import svc from '../../services/islemEvrakService';
 import IslemEvrakTalepPaneli from './IslemEvrakTalepPaneli';
-import YeniEvrakTalebiDialog from './YeniEvrakTalebiDialog';
+import EskiEvrakTalebiBilgisi from './EskiEvrakTalebiBilgisi';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { talepDurumu } from './talepDurumlari';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,7 +42,6 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
   const darEkran = useMediaQuery(tema.breakpoints.down('md'));
   const [talepler, setTalepler] = useState(null); // null = yükleniyor
   const [acikTalepId, setAcikTalepId] = useState(null);
-  const [yeniAcik, setYeniAcik] = useState(false);
   const [islemSuruyor, setIslemSuruyor] = useState(false);
   const [silinecek, setSilinecek] = useState(null);
   const [silmeHatasi, setSilmeHatasi] = useState('');
@@ -63,12 +61,6 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
 
   useEffect(() => { if (dosyaTakipId) yukle(); }, [dosyaTakipId, yukle]);
 
-  // Talep oluşunca listeye eklenir ve talep ekranı (istenen evraklar, mail) hemen açılır
-  const talepOlustu = async (talep) => {
-    setYeniAcik(false);
-    await yukle();
-    if (talep?._id) setAcikTalepId(talep._id);
-  };
   const talepSil = async () => {
     if (!silinecek || !kaldirabilir || islemSuruyor) return;
     setIslemSuruyor(true);
@@ -96,19 +88,11 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
         <Typography variant="subtitle2" sx={{ fontWeight: 700, flex: 1, minWidth: 180 }}>
           Evrak Talebi (İşlem & Evrak)
         </Typography>
-        <Tooltip title={firma ? '' : 'Bu talebe bağlı firma yok'}>
-          <span>
-            <Button size="small" variant="contained" startIcon={<AddIcon />} disabled={!firma || islemSuruyor}
-              onClick={() => setYeniAcik(true)} sx={{ textTransform: 'none' }}>
-              Yeni Evrak Talebi
-            </Button>
-          </span>
-        </Tooltip>
       </Stack>
       <Typography variant="caption" sx={{ color: '#475569', display: 'block', mb: 1.5 }}>
-        İşlem & Evrak'taki ekranın aynısı açılır: istenecek evrakları "Mailde iste" ile seçin, örnek dosyaları
-        ekleyin, maili gönderin. Firmanın yükleme bağlantısından gönderdikleri aynı pencerede takip edilir.
+        Önceden açılmış talepleri ve firmanın gönderdiği evrakları bu bölümden takip edebilirsiniz.
       </Typography>
+      <EskiEvrakTalebiBilgisi dosyaTakipId={dosyaTakipId} />
 
       {talepler === null && <LinearProgress sx={{ mb: 1 }} />}
       {talepler?.length === 0 && (
@@ -146,17 +130,6 @@ export default function BelgeTakipEvrakTalepleri({ dosyaTakipId, firma, onMesaj 
           );
         })}
       </Stack>
-
-      {/* İşlem türü seçimi — İşlem & Evrak listesindeki "Yeni Evrak Talebi" penceresiyle aynı */}
-      {firma && (
-        <YeniEvrakTalebiDialog
-          open={yeniAcik}
-          onClose={() => setYeniAcik(false)}
-          sabitFirma={firma}
-          dosyaTakipId={dosyaTakipId}
-          onOlustu={talepOlustu}
-        />
-      )}
 
       {/* Talep ekranı — İşlem & Evrak sayfasıyla aynı bileşen */}
       <Dialog open={!!acikTalepId} onClose={pencereyiKapat} maxWidth="lg" fullWidth fullScreen={darEkran} scroll="paper">

@@ -46,7 +46,7 @@ async function dashboard(kullaniciId, { kapama = '0', gizlileriGoster = '0' } = 
   const beklenenDosyalar = dosyalar.filter((d) => ['MURACAAT_ONCESI', 'KURUM_EKSIK'].includes(asama(d)));
   const dosyaHaritasi = new Map(beklenenDosyalar.map((d) => [kimlik(d), d]));
   const talepler = await IslemTalebi.find({ dosyaTakip: { $in: beklenenDosyalar.map((d) => d._id) },
-    evrakTalepSistemi: true, aktif: true }).select('dosyaTakip firma evrakTalepNo evrakTalepYayinda evrakTalepYayinSurumu evrakTalepGonderimTarihi evrakTalepGonderilenYayinSurumu evrakTalepYanitSurumu evrakTalepGonderilenYanitSurumu evrakTalepErisim istenenEvraklar yuklenenEvraklar aktif').lean();
+    evrakTalepSistemi: true, aktif: true, evrakTalepPasif: { $ne: true } }).select('dosyaTakip firma evrakTalepNo evrakTalepYayinda evrakTalepYayinSurumu evrakTalepGonderimTarihi evrakTalepGonderilenYayinSurumu evrakTalepYanitSurumu evrakTalepGonderilenYanitSurumu evrakTalepErisim istenenEvraklar yuklenenEvraklar aktif').lean();
   for (const talep of talepler) {
     const d = dosyaHaritasi.get(kimlik(talep.dosyaTakip));
     if (!d || kimlik(d.firma) !== kimlik(talep.firma)) continue;

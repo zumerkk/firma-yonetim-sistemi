@@ -267,6 +267,7 @@ function makineGorunumu(satir, listType, surec) {
     rowId: String(m.rowId), listType, siraNo: m.siraNo, makineId: m.makineId, gtipNo: m.gtipNo,
     adi: m.machineName, miktar: m.quantity, birim: m.unit, birimAciklamasi: m.unitDescription,
     birimFiyat: m.unitPrice, toplam: m.totalPrice,
+    finansalKiralamaSirket: m.finansalKiralamaSirket,
     paraBirimi: listType === 'import' ? 'USD' : 'TRY',
     birimParaBirimi: listType === 'import' ? (satir.gumrukDovizKodu || 'USD') : 'TRY',
     kalemler,

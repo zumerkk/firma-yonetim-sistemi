@@ -663,6 +663,7 @@ const YeniTesvikForm = () => {
   // Adım isimleri - Yeniden düzenlenmiş profesyonel yapı (Künye + Yatırım Bilgileri birleşik)
   const stepLabels = [
     'KÜNYE VE YATIRIM BİLGİLERİ',
+    'YATIRIM CİNSİ',
     'ÜRÜN BİLGİLERİ',
     'FİNANSAL BİLGİLER',
     'ÖZEL ŞARTLAR',
@@ -2255,6 +2256,58 @@ const YeniTesvikForm = () => {
     }
   };
 
+  const renderYatirimCinsi = () => (
+    <Paper component="section" aria-label="Yatırım Cinsi" variant="outlined" sx={{ p: 2 }}>
+      <Typography component="h2" variant="h6" sx={{ mb: 2 }}>Yatırım Cinsi</Typography>
+      <Grid container spacing={2}>
+        {/* CİNS Alanları */}
+        {Array.from({ length: cinsSayisi }, (_, index) => (
+          <Grid item xs={12} md={6} key={`cins-${index + 1}`}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Typography id={`yeniTesvikForm-cins${index + 1}-label`} variant="body2" sx={{ fontWeight: 500, color: '#475569', minWidth: 70 }}>
+                Cins({index + 1}):
+              </Typography>
+              <FormControl fullWidth size="small">
+                <KayitliSecim
+                  id={`yeniTesvikForm-cins${index + 1}`}
+                  name={`cins${index + 1}`}
+                  labelId={`yeniTesvikForm-cins${index + 1}-label`}
+                  value={formData.yatirimBilgileri1[`cins${index + 1}`] || ''}
+                  onChange={(e) => handleFieldChange(`yatirimBilgileri1.cins${index + 1}`, e.target.value)}
+                  sx={{ backgroundColor: '#fff' }}
+                >
+                  {templateData.yatirimTipleri?.map((tip, tipIndex) => (
+                    <MenuItem key={`cins${index + 1}-${tip.value}-${tipIndex}`} value={tip.value}>
+                      {tip.label}
+                    </MenuItem>
+                  ))}
+                </KayitliSecim>
+              </FormControl>
+              {cinsSayisi > 1 && index === cinsSayisi - 1 && (
+                <IconButton aria-label={`${index + 1}. yatırım cinsini kaldır`} onClick={removeCinsField} size="small" sx={{ color: '#ef4444' }}>
+                  <RemoveIcon fontSize="small" />
+                </IconButton>
+              )}
+            </Box>
+                </Grid>
+              ))}
+              {cinsSayisi < 4 && (
+                <Grid item xs={12} md={6}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={addCinsField}
+                    startIcon={<AddIcon />}
+                    sx={{ borderStyle: 'dashed' }}
+                  >
+                    CİNS Ekle ({cinsSayisi}/4)
+                  </Button>
+                </Grid>
+              )}
+      </Grid>
+    </Paper>
+  );
+
   // 🆔 1. KÜNYE VE YATIRIM BİLGİLERİ - Devlet Sistemine Uyumlu Tek Sayfa Düzeni
   const renderKunyeBilgileri = () => (
     <Grid container spacing={2}>
@@ -2421,48 +2474,6 @@ const YeniTesvikForm = () => {
                   </FormControl>
                 </Box>
               </Grid>
-
-              {/* CİNS Alanları */}
-              {Array.from({ length: cinsSayisi }, (_, index) => (
-                <Grid item xs={12} md={6} key={`cins-${index + 1}`}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#475569', minWidth: 70 }}>
-                      Cins({index + 1}):
-                    </Typography>
-                    <FormControl fullWidth size="small">
-                      <KayitliSecim
-                        value={formData.yatirimBilgileri1[`cins${index + 1}`] || ''}
-                        onChange={(e) => handleFieldChange(`yatirimBilgileri1.cins${index + 1}`, e.target.value)}
-                        sx={{ backgroundColor: '#fff' }}
-                      >
-                        {templateData.yatirimTipleri?.map((tip, tipIndex) => (
-                          <MenuItem key={`cins${index + 1}-${tip.value}-${tipIndex}`} value={tip.value}>
-                            {tip.label}
-                          </MenuItem>
-                        ))}
-                      </KayitliSecim>
-                    </FormControl>
-                    {cinsSayisi > 1 && index === cinsSayisi - 1 && (
-                      <IconButton onClick={removeCinsField} size="small" sx={{ color: '#ef4444' }}>
-                        <RemoveIcon fontSize="small" />
-                      </IconButton>
-                    )}
-                  </Box>
-                </Grid>
-              ))}
-              {cinsSayisi < 4 && (
-                <Grid item xs={12} md={6}>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={addCinsField}
-                    startIcon={<AddIcon />}
-                    sx={{ borderStyle: 'dashed' }}
-                  >
-                    CİNS Ekle ({cinsSayisi}/4)
-                  </Button>
-                </Grid>
-              )}
 
               {/* Kararname Tarih/Sayı */}
               <Grid item xs={12}>
@@ -4960,12 +4971,13 @@ const YeniTesvikForm = () => {
   const renderStepContent = () => {
     switch (activeStep) {
       case 0: return renderKunyeBilgileri(); // Künye + Yatırım + Belge Bilgileri birleşik tek sayfa
-      case 1: return renderUrunBilgileri();
+      case 1: return renderYatirimCinsi();
+      case 2: return renderUrunBilgileri();
       // Makine Listesi adımı kaldırıldı (müşteri: kullanılmıyor — Makine Yönetimi ekranı kullanılıyor)
-      case 2: return renderFinansalBilgiler();
-      case 3: return renderOzelSartlar();
-      case 4: return renderDestekUnsurlari();
-      case 5: return isEdit && formData.tesvikId ? <RevisionTimeline tesvikId={formData.tesvikId} /> : <Typography>Revizyon geçmişi sadece kaydedilmiş teşvikler için görüntülenebilir.</Typography>;
+      case 3: return renderFinansalBilgiler();
+      case 4: return renderOzelSartlar();
+      case 5: return renderDestekUnsurlari();
+      case 6: return isEdit && formData.tesvikId ? <RevisionTimeline tesvikId={formData.tesvikId} /> : <Typography>Revizyon geçmişi sadece kaydedilmiş teşvikler için görüntülenebilir.</Typography>;
       default: return renderKunyeBilgileri();
     }
   };

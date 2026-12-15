@@ -218,7 +218,8 @@ export default function TesvikMakineDetail() {
     { field: 'kalemIslemi', headerName: 'İşlem', width: 140, sortable: false, filterable: false,
       renderCell: ({ row }) => <Button size="small" variant="outlined" onClick={() => setFaturaMakinesi(row)}>
         {duzenlenebilir ? 'Kalem Gir' : 'Kalemleri Gör'}
-      </Button> }
+      </Button> },
+    { field: 'finansalKiralamaSirket', headerName: '', width: 180 }
   ];
 
   const machineColumns = [

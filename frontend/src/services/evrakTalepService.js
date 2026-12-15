@@ -21,6 +21,7 @@ const evrakTalepService = {
   talepKaydet: (talepId, govde) => api.patch(`${base}/talepler/${id(talepId)}`, govde).then(veri),
   talepYayinla: (talepId) => api.post(`${base}/talepler/${id(talepId)}/yayinla`).then(veri),
   talepSil: (talepId) => api.delete(`${base}/talepler/${id(talepId)}`).then(veri),
+  talepPasif: (talepId, pasif) => api.patch(`${base}/talepler/${id(talepId)}/pasif`, { pasif }).then(veri),
   link: (dosyaId, govde = {}) => api.post(`${base}/dosyalar/${id(dosyaId)}/link`, govde).then(veri),
   linkKapat: (dosyaId) => api.delete(`${base}/dosyalar/${id(dosyaId)}/link`).then(veri),
   ekYukle: (talepId, form) => uploadPost(`${base}/talepler/${id(talepId)}/ekler`, form).then(veri),
