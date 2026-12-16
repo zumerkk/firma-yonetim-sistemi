@@ -2350,21 +2350,31 @@ const getNextTesvikIdValue = async () => {
 // Tek kaynak: constants/belgeDurumlari.js (müşteri: 'kapandı', 'kapama talepli', 'pasife alındı')
 const getDurumOptions = () => BELGE_DURUMLARI.map(({ value, label, hex }) => ({ value, label, color: hex }));
 
+const projeBazliDestekSinifiniEkle = (options) => {
+  const projeBazli = { value: 'PROJE_BAZLI', label: 'PROJE BAZLI', aciklama: 'PROJE BAZLI', kategori: 'Proje Bazlı' };
+  const normalize = (value) => String(value || '').trim().toLocaleUpperCase('tr-TR').replace(/[\s_-]+/g, ' ');
+  const existingIndex = options.findIndex(option => normalize(option.value) === 'PROJE BAZLI' || normalize(option.label) === 'PROJE BAZLI');
+  if (existingIndex === -1) return [...options, projeBazli];
+  return options.map((option, index) => index === existingIndex
+    ? { ...option, value: projeBazli.value, label: projeBazli.label, aciklama: projeBazli.aciklama }
+    : option);
+};
+
 const getDestekSiniflariOptions = async () => {
   try {
     const DestekSinifi = require('../models/DestekSinifi');
     const destekSiniflari = await DestekSinifi.getAktifDestekSiniflari();
 
-    return destekSiniflari.map(sinif => ({
+    return projeBazliDestekSinifiniEkle(destekSiniflari.map(sinif => ({
       value: sinif.kod,
       label: sinif.aciklama,
       aciklama: sinif.aciklama,
       kategori: sinif.kategori
-    }));
+    })));
   } catch (error) {
     console.error('Destek sınıfları yüklenirken hata:', error);
     // Fallback to static data if database fails
-    return [
+    return projeBazliDestekSinifiniEkle([
       { value: 'GENEL', label: 'GENEL', aciklama: 'GENEL', kategori: 'Genel' },
       { value: 'BOLGESEL', label: 'BÖLGESEL', aciklama: 'BÖLGESEL', kategori: 'Bölgesel' },
       { value: 'BOLGESEL_ALT_BOLGE', label: 'BÖLGESEL-Alt Bölge', aciklama: 'BÖLGESEL-Alt Bölge', kategori: 'Bölgesel' },
@@ -2375,7 +2385,7 @@ const getDestekSiniflariOptions = async () => {
       { value: 'STRATEJIK_HAMLE_ALT_BOLGE', label: 'STRATEJİK HAMLE-Alt Bölge', aciklama: 'STRATEJİK HAMLE-Alt Bölge', kategori: 'Stratejik' },
       { value: 'ONCELIKLI_YATIRIMLAR', label: 'ÖNCELİKLİ YATIRIMLAR', aciklama: 'ÖNCELİKLİ YATIRIMLAR', kategori: 'Öncelikli' },
       { value: 'ONCELIKLI_YATIRIMLAR_ALT_BOLGE', label: 'ÖNCELİKLİ YATIRIMLAR-Alt Bölge', aciklama: 'ÖNCELİKLİ YATIRIMLAR-Alt Bölge', kategori: 'Öncelikli' }
-    ];
+    ]);
   }
 };
 
@@ -3030,7 +3040,7 @@ const getOptionsForType = async (req, res) => {
         options = getYatirimTipiOptions();
         break;
       case 'destekSiniflari':
-        options = getDestekSiniflariOptions();
+        options = await getDestekSiniflariOptions();
         break;
       case 'dayandigiKanunlar':
         options = getDayandigiKanunOptions();

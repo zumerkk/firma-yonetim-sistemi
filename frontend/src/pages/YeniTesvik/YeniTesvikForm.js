@@ -2485,9 +2485,11 @@ const YeniTesvikForm = () => {
                     <KayitliSecim
                       value={formData.belgeYonetimi.dayandigiKanun}
                       onChange={(e) => handleFieldChange('belgeYonetimi.dayandigiKanun', e.target.value)}
+                      inputProps={{ 'aria-label': 'Kararname Tarih/Sayı' }}
                       sx={{ backgroundColor: '#fff' }}
                     >
                       <MenuItem value="29.05.2025 -2025/9903">29/5/2025 tarih ve 2025/9903 sayılı</MenuItem>
+                      <MenuItem value="2016/9495">17.10.2016 Tarih ve 9495 Sayılı Proje bazlı</MenuItem>
                     </KayitliSecim>
                   </FormControl>
                 </Box>
@@ -2990,6 +2992,7 @@ const YeniTesvikForm = () => {
                     <KayitliSecim
                       value={formData.yatirimBilgileri1.destekSinifi}
                       onChange={(e) => handleFieldChange('yatirimBilgileri1.destekSinifi', e.target.value)}
+                      inputProps={{ 'aria-label': 'Destekleme Sınıfı' }}
                       sx={{ backgroundColor: '#fff' }}
                     >
                       {templateData.destekSiniflari?.map((sinif) => (
