@@ -60,8 +60,18 @@ import SayfaBoyutuSecici from '../../components/Tesvik/SayfaBoyutuSecici';
 import UstKaydirmaCubugu from '../../components/common/UstKaydirmaCubugu';
 import useTesvikListeGorunumu from '../../hooks/useTesvikListeGorunumu';
 
+// Aynı belge numarası birden çok kayıtta bulunabilir. Silme hedefi sadece
+// seçilen satırın sistemi ve kayıt kimliğiyle belirlenir.
+const silmeAdresi = (tesvik) => {
+  if (typeof tesvik?._id !== 'string' || !/^[\w-]+$/.test(tesvik._id)) return null;
+  if (tesvik.sistem === 'Yeni') return `/yeni-tesvik/${tesvik._id}`;
+  if (tesvik.sistem === 'Eski') return `/tesvik/${tesvik._id}`;
+  return null;
+};
+
 const TesvikList = () => {
   const { user } = useAuth();
+  const silmeYetkisi = user?.rol === 'admin' || user?.yetkiler?.belgeSil;
   
   // 📊 State Management
   const [sidebarOpen, setSidebarOpen] = useState(false); // yalnız mobil çekmece
@@ -246,31 +256,22 @@ const TesvikList = () => {
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteDialog.tesvik) return;
-    
+    const adres = silmeAdresi(deleteDialog.tesvik);
+    if (!silmeYetkisi || !adres || deleteDialog.loading) return;
+
+    setDeleteDialog(prev => ({ ...prev, loading: true, error: null }));
     try {
-      setDeleteDialog(prev => ({ ...prev, loading: true }));
-      
-      console.log('🗑️ Teşvik siliniyor:', deleteDialog.tesvik.tesvikId);
-      
-      const response = await axios.delete(`/tesvik/${deleteDialog.tesvik._id}`);
-      
-      if (response.data.success) {
-        console.log('✅ Teşvik başarıyla silindi');
-        
-        // Success notification (isteğe bağlı)
-        setError(null);
-        
-        // Dialog'u kapat
-        handleDeleteCancel();
-        
-        // Listeyi yenile
-        listeyiYenile();
+      const { data } = await axios.delete(adres);
+      if (!data?.success) {
+        setDeleteDialog(prev => ({ ...prev, loading: false, error: data?.message || 'Teşvik silinemedi' }));
+        return;
       }
+      handleDeleteCancel();
+      listeyiYenile();
     } catch (error) {
-      console.error('🚨 Teşvik silme hatası:', error);
-      setError(error.response?.data?.message || 'Teşvik silinirken hata oluştu');
-      setDeleteDialog(prev => ({ ...prev, loading: false }));
+      setDeleteDialog(prev => ({
+        ...prev, loading: false, error: error.response?.data?.message || 'Teşvik silinirken hata oluştu'
+      }));
     }
   };
 
@@ -664,10 +665,10 @@ const TesvikList = () => {
                               </Tooltip>
                             )}
 
-                            {/* 🔧 Admin ve belgeSil yetkisi olan kullanıcılar görebilir (yeni sistem belgeleri kendi listesinden silinir) */}
-                            {tesvik.sistem !== 'Yeni' && (user?.rol === 'admin' || user?.yetkiler?.belgeSil) && (
+                            {silmeYetkisi && silmeAdresi(tesvik) && (
                               <Tooltip title="Sil">
                                 <IconButton
+                                  aria-label="Sil"
                                   size="small"
                                   onClick={() => handleDeleteClick(tesvik)}
                                   sx={{ color: '#dc2626' }}
@@ -822,7 +823,7 @@ const TesvikList = () => {
     {/* 🗑️ SİLME ONAY DIALOG'U */}
     <Dialog
       open={deleteDialog.open}
-      onClose={handleDeleteCancel}
+      onClose={deleteDialog.loading ? undefined : handleDeleteCancel}
       maxWidth="sm"
       fullWidth
     >
@@ -834,24 +835,28 @@ const TesvikList = () => {
           Bu teşviki silmek istediğinizden emin misiniz?
         </DialogContentText>
         {deleteDialog.tesvik && (
-          <Box sx={{ p: 2, backgroundColor: '#f8fafc' }}>
+          <Box sx={{ p: 2, backgroundColor: '#f8fafc', overflowWrap: 'anywhere' }}>
             <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-              📋 Silinecek Teşvik:
+              {deleteDialog.tesvik.yatirimciUnvan} · {deleteDialog.tesvik.yatirimBilgileri?.yerinIl || '-'}
             </Typography>
             <Typography variant="body2">
-              🆔 <strong>Teşvik ID:</strong> {deleteDialog.tesvik.tesvikId}
+              <strong>Belge No</strong> {deleteDialog.tesvik.belgeYonetimi?.belgeNo || '-'} · <strong>Belge ID</strong> {deleteDialog.tesvik.belgeYonetimi?.belgeId || '-'}
             </Typography>
             <Typography variant="body2">
-              🏢 <strong>Ünvan:</strong> {deleteDialog.tesvik.yatirimciUnvan}
+              <strong>Sistem</strong> {deleteDialog.tesvik.sistem} · <strong>Teşvik ID</strong> {deleteDialog.tesvik.tesvikId || deleteDialog.tesvik._id}
             </Typography>
             <Typography variant="body2">
-              📍 <strong>İl:</strong> {deleteDialog.tesvik.yatirimBilgileri?.yerinIl || '-'}
+              <strong>Oluşturan</strong> {deleteDialog.tesvik.olusturanKullanici?.adSoyad || 'Bilinmiyor'}
+            </Typography>
+            <Typography variant="body2">
+              <strong>Oluşturma tarihi</strong> {formatDate(deleteDialog.tesvik.createdAt)}
             </Typography>
           </Box>
         )}
         <Alert severity="warning" sx={{ mt: 2 }}>
-          ⚠️ Bu işlem geri alınamaz! Teşvik kalıcı olarak silinecektir.
+          Yalnızca seçtiğiniz kayıt listeden kaldırılacak. Aynı belge numarasına sahip diğer kayıtlar korunacak.
         </Alert>
+        {deleteDialog.error && <Alert severity="error" sx={{ mt: 2 }}>{deleteDialog.error}</Alert>}
       </DialogContent>
       <DialogActions sx={{ p: 3 }}>
         <Button 
@@ -863,7 +868,7 @@ const TesvikList = () => {
         </Button>
         <Button 
           onClick={handleDeleteConfirm} 
-          disabled={deleteDialog.loading}
+          disabled={deleteDialog.loading || !silmeYetkisi || !silmeAdresi(deleteDialog.tesvik)}
           variant="contained"
           color="error"
           sx={{ fontWeight: 600 }}

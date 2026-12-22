@@ -3,12 +3,18 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import TesvikList from './TesvikList';
 import api from '../../utils/axios';
+import { useAuth } from '../../contexts/AuthContext';
 
-jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
-jest.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { rol: 'admin', yetkiler: {} } }) }));
+jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn(), delete: jest.fn() } }));
+jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
 jest.mock('../../components/Layout/Header', () => () => null);
 jest.mock('../../components/Layout/Sidebar', () => () => null);
 jest.mock('../../components/common/UstKaydirmaCubugu', () => ({ children }) => <>{children}</>);
+
+beforeEach(() => {
+  useAuth.mockReturnValue({ user: { rol: 'admin', yetkiler: {} } });
+  api.delete.mockReset();
+});
 
 function BelgeDetayi() {
   const navigate = useNavigate();
@@ -124,4 +130,97 @@ test('belge listeden kapatılınca satır ve sayaç yenilenir, belge arşivde g�
   fireEvent.click(screen.getByRole('button', { name: 'Arşiv' }));
   expect(await screen.findByText('Kapatılacak Belge')).toBeInTheDocument();
   expect(screen.getByText('Toplam 1 kapanan belge')).toBeInTheDocument();
+});
+
+describe('Birleşik aramadan teşvik silme', () => {
+  const ortak = { yatirimciUnvan: 'Örnek Yatırım', belgeYonetimi: { belgeNo: '900001', belgeId: '8000001' } };
+  const eski = { ...ortak, sistem: 'Eski', _id: '100000000000000000000001', olusturanKullanici: { adSoyad: 'Eski Kullanıcı' } };
+  const ilk = { ...ortak, sistem: 'Yeni', _id: '200000000000000000000001', olusturanKullanici: { adSoyad: 'İlk Kullanıcı' }, createdAt: '2026-02-11T10:00:00Z' };
+  const ikinci = { ...ortak, sistem: 'Yeni', _id: '200000000000000000000002', olusturanKullanici: { adSoyad: 'İkinci Kullanıcı' }, createdAt: '2026-03-15T10:00:00Z' };
+
+  async function ara(kayitlar = [eski, ilk, ikinci]) {
+    api.get.mockImplementation(async (url, config) => {
+      const tesvikler = url === '/tesvik/birlesik-arama' && config?.params.q === 'Örnek' ? kayitlar : [];
+      return { data: { success: true, data: {
+        tesvikler: [...tesvikler], pagination: { currentPage: 1, totalPages: 1, totalCount: tesvikler.length }
+      } } };
+    });
+    render(<MemoryRouter><TesvikList /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Arama' }), { target: { value: 'Örnek' } });
+    await screen.findByText('Eski Kullanıcı');
+  }
+
+  function onayAc(olusturan) {
+    const satir = screen.getByRole('row', { name: olusturan });
+    fireEvent.click(within(satir).getByRole('button', { name: 'Sil' }));
+    return screen.getByRole('dialog');
+  }
+
+  test('admin aynı belge numarası ve ID ile eklenen yeni kayıtları ayırt ederek yalnızca seçileni siler', async () => {
+    const kayitlar = [eski, ilk, ikinci];
+    await ara(kayitlar);
+    expect(screen.getAllByRole('button', { name: 'Sil' })).toHaveLength(3);
+    const onay = onayAc(/İkinci Kullanıcı/);
+    expect(onay).toHaveTextContent('900001');
+    expect(onay).toHaveTextContent('8000001');
+    expect(onay).toHaveTextContent('İkinci Kullanıcı');
+    expect(onay).toHaveTextContent('15.03.2026');
+    expect(onay).not.toHaveTextContent('İlk Kullanıcı');
+    expect(api.delete).not.toHaveBeenCalled();
+
+    let tamamla;
+    api.delete.mockReturnValueOnce(new Promise(resolve => { tamamla = resolve; }));
+    const sil = within(onay).getByRole('button', { name: 'Sil' });
+    fireEvent.click(sil);
+    expect(sil).toBeDisabled();
+    fireEvent.click(sil);
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.delete).toHaveBeenCalledWith(`/yeni-tesvik/${ikinci._id}`);
+    kayitlar.pop();
+    tamamla({ data: { success: true } });
+    expect(await screen.findByText(/Toplam 2 teşvik kaydı/)).toBeInTheDocument();
+    expect(screen.getByText('İlk Kullanıcı')).toBeInTheDocument();
+    expect(screen.queryByText('İkinci Kullanıcı')).not.toBeInTheDocument();
+  });
+
+  test('belgeSil yetkili kullanıcı yeni kaydı silmekten vazgeçip eski kaydı kendi yolundan silebilir', async () => {
+    useAuth.mockReturnValue({ user: { rol: 'kullanici', yetkiler: { belgeSil: true } } });
+    await ara();
+    const onay = onayAc(/İlk Kullanıcı/);
+    fireEvent.click(within(onay).getByRole('button', { name: 'İptal' }));
+    await waitFor(() => expect(onay).not.toBeInTheDocument());
+    expect(api.delete).not.toHaveBeenCalled();
+    api.delete.mockResolvedValueOnce({ data: { success: true } });
+    const eskiOnay = onayAc(/Eski Kullanıcı/);
+    fireEvent.click(within(eskiOnay).getByRole('button', { name: 'Sil' }));
+    await waitFor(() => expect(eskiOnay).not.toBeInTheDocument());
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.delete).toHaveBeenCalledWith(`/tesvik/${eski._id}`);
+  });
+
+  test('yalnızca düzenleme yetkisi silme düğmesini açmaz', async () => {
+    useAuth.mockReturnValue({ user: { rol: 'kullanici', yetkiler: { belgeDuzenle: true } } });
+    await ara();
+    expect(screen.queryByRole('button', { name: 'Sil' })).not.toBeInTheDocument();
+  });
+
+  test('birleşik aramada sistemi veya kayıt kimliği belirsiz satırlar için silme sunulmaz', async () => {
+    await ara([eski, { ...ilk, sistem: undefined }, { ...ikinci, _id: undefined }]);
+    expect(screen.getAllByRole('button', { name: 'Sil' })).toHaveLength(1);
+    expect(within(screen.getByRole('row', { name: /Eski Kullanıcı/ })).getByRole('button', { name: 'Sil' })).toBeEnabled();
+  });
+
+  test('sunucu silmeyi reddederse hata gösterilir ve tekrar işlem yapılabilir', async () => {
+    await ara();
+    api.delete.mockRejectedValueOnce({ response: { data: { message: 'Silme yetkisi yok' } } });
+    const onay = onayAc(/İlk Kullanıcı/);
+    fireEvent.click(within(onay).getByRole('button', { name: 'Sil' }));
+    expect(await within(onay).findByText(/Silme yetkisi yok/)).toBeInTheDocument();
+    api.delete.mockResolvedValueOnce({ data: { success: false, message: 'Kayıt bulunamadı' } });
+    fireEvent.click(within(onay).getByRole('button', { name: 'Sil' }));
+    expect(await within(onay).findByText(/Kayıt bulunamadı/)).toBeInTheDocument();
+    expect(within(onay).getByRole('button', { name: 'Sil' })).toBeEnabled();
+    expect(api.delete).toHaveBeenCalledTimes(2);
+    expect(api.delete).toHaveBeenLastCalledWith(`/yeni-tesvik/${ilk._id}`);
+  });
 });
