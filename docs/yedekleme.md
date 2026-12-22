@@ -86,6 +86,54 @@ kendiliğinden tamamlar (ya da komutu tekrar çalıştırın).
 
 ## Doğrulama
 
+Proje kökünden, panelden indirilen ZIP dosyasını veritabanına bağlanmadan denetleyin.
+
+```bash
+node backend/scripts/yerelYedek.js --kontrol "/tam/yol/GM_Yedek_....zip"
+```
+
+Doğrulama her koleksiyonun JSON içeriğini, kayıt sayısını, toplamı ve üstverideki
+eksikleri kontrol eder. Geçerli ZIP için bile buluttaki evrakların kendisi ayrıca
+kontrol edilmelidir. Yönetim paneli ve yerel komut aynı koleksiyon listesini kullanır.
+
+Yerel bir veritabanı arşivi oluşturmak için hedef veritabanının `backend/.env` içindeki
+`MONGODB_URI` ile eşleştiğini doğruladıktan sonra aşağıdaki komutu çalıştırın.
+
+```bash
+node backend/scripts/yerelYedek.js
+```
+
+Komut dizin ve indeks oluşturmadan veritabanını okur. Doğrulama geçerse proje
+kökündeki yeni `.yedek-…` klasörüne ZIP dosyasını ve `SHA256SUMS` dosyasını kaydeder.
+Kayıt sayısı, tek başına canlı verinin bir zamana ait tutarlı görüntüsünü veya
+geri yükleme başarısını kanıtlamaz.
+
+### Yeni teşvik belgelerinin mali alan kontrolü
+
+Her iki komut da belge numarası 6 ile başlayan yeni kayıtları tarar. `taranan` bu
+belgelerin sayısıdır. `yardimciBina` eski birleşik bina tutarı, `yardimciMakine`
+eski yardımcı makine tutarı dolu veya belirsiz olan belge sayısını gösterir.
+`eskiIdare` önceki Excel çıktılarında idare binası olarak gösterilen `so` alanını
+ayrıca kontrol eder. `incelemeGereken` bu alanlardan en az biri dolu olan belgeleri birer kez sayar.
+`numarasiz` sayısı kapsama alınamayan kayıtlara aittir. Şemadaki varsayılan
+sıfır, kullanıcının bilerek girdiği sıfırdan ayırt edilemez.
+
+Yedek güncel ve doğrulanmış olmalı. Kapsam eksikse veya taranan belge yoksa
+sonucu temiz kabul etmeyin. İncelenecek kayıt varsa mevcut tutarları değiştirmeden
+müşteriye bildirin.
+
+Yeni düzen yalnız numarası 6 ile başlayan yeni teşvik belgelerinde
+varsayılan olarak etkindir. Birleşik bina veya
+yardımcı makine tutarı doluysa uygulama eski düzeni korur. Toplu veri dönüşümü yapılmaz.
+
+Geri dönüş gerekirse sunucunun çalışma ortamında ve arayüz derlemesinde
+`REACT_APP_YENI_FINANSAL_ALANLAR=false` kullanın. Yeni alanlarla kaydedilmiş
+belgelerde eski formun tutarları silmesini önlemek için sunucu eksik mali kayıtları
+reddeder. Yeniden etkinleştirmek için her iki ortamda da değişkeni kaldırın veya
+`true` yapın ve arayüzü yeniden derleyin.
+
+### Otomatik yedekleme durumu
+
 - `GET /api/backup/durum` (admin) son 10 çalışmayı, son başarılı yedeğin tarihini ve
   yedeklenmiş evrak sayısını verir.
 - Açılış logunda `🌙 Otomatik yedek AÇIK (oauth)` yazmalı. Yapılandırılmamışsa üretimde

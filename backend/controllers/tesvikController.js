@@ -5152,7 +5152,7 @@ module.exports = {
         iadeDevirSatisVarMi: str(r.iadeDevirSatisVarMi || ''),
         iadeDevirSatisAdet: nz(r.iadeDevirSatisAdet),
         iadeDevirSatisTutar: nz(r.iadeDevirSatisTutar),
-        etuysSecili: !!r.etuysSecili,
+        etuysSecili: !!r.etuysSecili, silinmeTarihi: r.silinmeTarihi,
         // Talep/karar bilgilerini koru
         talep: r.talep ? {
           durum: r.talep.durum || 'taslak',
@@ -5203,7 +5203,7 @@ module.exports = {
         iadeDevirSatisVarMi: str(r.iadeDevirSatisVarMi || ''),
         iadeDevirSatisAdet: nz(r.iadeDevirSatisAdet),
         iadeDevirSatisTutar: nz(r.iadeDevirSatisTutar),
-        etuysSecili: !!r.etuysSecili,
+        etuysSecili: !!r.etuysSecili, silinmeTarihi: r.silinmeTarihi,
         // Talep/karar bilgilerini koru
         talep: r.talep ? {
           durum: r.talep.durum || 'taslak',
@@ -5292,7 +5292,7 @@ module.exports = {
           finansalKiralamaSirket: str(r.finansalKiralamaSirket), gerceklesenAdet: nz(r.gerceklesenAdet),
           gerceklesenTutar: nz(r.gerceklesenTutar), iadeDevirSatisVarMi: str(r.iadeDevirSatisVarMi),
           iadeDevirSatisAdet: nz(r.iadeDevirSatisAdet), iadeDevirSatisTutar: nz(r.iadeDevirSatisTutar),
-          etuysSecili: !!r.etuysSecili,
+          etuysSecili: !!r.etuysSecili, silinmeTarihi: r.silinmeTarihi,
           talep: r.talep ? { durum: r.talep.durum, istenenAdet: nz(r.talep.istenenAdet), talepTarihi: r.talep.talepTarihi ? new Date(r.talep.talepTarihi) : undefined } : undefined,
           karar: r.karar ? { kararDurumu: r.karar.kararDurumu, onaylananAdet: nz(r.karar.onaylananAdet), kararTarihi: r.karar.kararTarihi ? new Date(r.karar.kararTarihi) : undefined } : undefined
         }));
@@ -5315,7 +5315,7 @@ module.exports = {
           finansalKiralamaSirket: str(r.finansalKiralamaSirket), gerceklesenAdet: nz(r.gerceklesenAdet),
           gerceklesenTutar: nz(r.gerceklesenTutar), iadeDevirSatisVarMi: str(r.iadeDevirSatisVarMi),
           iadeDevirSatisAdet: nz(r.iadeDevirSatisAdet), iadeDevirSatisTutar: nz(r.iadeDevirSatisTutar),
-          etuysSecili: !!r.etuysSecili,
+          etuysSecili: !!r.etuysSecili, silinmeTarihi: r.silinmeTarihi,
           talep: r.talep ? { durum: r.talep.durum, istenenAdet: nz(r.talep.istenenAdet), talepTarihi: r.talep.talepTarihi ? new Date(r.talep.talepTarihi) : undefined } : undefined,
           karar: r.karar ? { kararDurumu: r.karar.kararDurumu, onaylananAdet: nz(r.karar.onaylananAdet), kararTarihi: r.karar.kararTarihi ? new Date(r.karar.kararTarihi) : undefined } : undefined
         }));

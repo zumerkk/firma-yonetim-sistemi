@@ -158,7 +158,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
     setAcik((id) => id === talep._id ? false : id); setOnizleme(null);
     if (form._id === talep._id) setPencere(false);
     await yukle();
-    if (aktifMi()) bildir(talep.pasif ? 'Talep aktifleştirildi.' : 'Talep pasife alındı. İçeriği ve evrak işlemleri kapatıldı.');
+    if (aktifMi()) bildir(talep.pasif ? 'Talep aktifleştirildi.' : 'Talep pasife alındı. İçerik okunabilir ve dosyalar indirilebilir.');
   });
   const linkKopyala = () => islem(async (aktifMi) => {
     const guncel = await yukle();
@@ -250,9 +250,9 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
       const eksikler = evrakDurumlari.filter((e) => !e.dosyaGeldi);
       const tamamlanma = talep.tamamlanma || { gelen: evrakDurumlari.filter((e) => e.dosyaGeldi).length, istenen: evrakDurumlari.length };
       return <Stack key={talep._id} direction="row" alignItems="flex-start" spacing={1}>
-        <Accordion sx={{ flex: 1, minWidth: 0, '&.Mui-disabled': { opacity: 1 } }} expanded={!talep.pasif && acik === talep._id} disabled={!!talep.pasif}
-          onChange={(_, expanded) => !kilitli && !talep.pasif && setAcik(expanded ? talep._id : false)} disableGutters>
-        <AccordionSummary expandIcon={talep.pasif ? null : <ExpandMoreIcon />} sx={talep.pasif ? { bgcolor: '#979797', color: '#111827', '&.Mui-disabled': { opacity: 1 } } : undefined}>
+        <Accordion sx={{ flex: 1, minWidth: 0 }} expanded={acik === talep._id}
+          onChange={(_, expanded) => !kilitli && setAcik(expanded ? talep._id : false)} disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={talep.pasif ? { bgcolor: '#979797', color: '#111827' } : undefined}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography fontWeight={700}>Talep No: {talep.talepNo}</Typography><Typography variant="body2">{tarih(talep.talepTarihi || talep.createdAt)}</Typography>
             <Chip size="small" color={talep.yayinda ? 'success' : 'default'} label={talep.yayinda ? 'Paylaşıldı' : 'Taslak'} />
@@ -262,12 +262,13 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             {!talep.pasif && <Typography variant="caption" color="text.secondary">{erisim.sonTarih ? `Son açılış: ${tarih(erisim.sonTarih)}` : 'Müşteri henüz açmadı'}</Typography>}
           </Stack>
         </AccordionSummary>
-        {!talep.pasif && <AccordionDetails>
+        <AccordionDetails>
+          {talep.pasif && <Alert severity="info" sx={{ mb: 2 }}>Bu talep pasif. İçeriği okuyabilir ve dosyaları indirebilirsiniz.</Alert>}
           {talep.gonderildi === true && <Alert severity="success" sx={{ mb: 2 }}>Müşteri evrakları gönderdi{talep.gonderimTarihi ? `: ${tarih(talep.gonderimTarihi)}` : '.'}</Alert>}
           <Typography variant="body2" sx={{ mb: 2 }}>İlk açılış: {tarih(erisim.ilkTarih)} · Son açılış: {tarih(erisim.sonTarih)} · Açılma sayısı: {erisim.sayac || 0}{erisim.sonIp ? ` · Son IP: ${erisim.sonIp}` : ''}</Typography>
           <Box sx={{ overflowWrap: 'anywhere', mb: 2 }} dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(talep.metin || '')) }} />
-          {!talep.yayinda && !istenenVar(talep) && <Alert severity="warning" sx={{ mb: 2 }}>{secimUyarisi}{duzenlenebilir && ' Düzenle düğmesinden evrakları seçebilirsiniz.'}</Alert>}
-          {duzenlenebilir && <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+          {!talep.pasif && !talep.yayinda && !istenenVar(talep) && <Alert severity="warning" sx={{ mb: 2 }}>{secimUyarisi}{duzenlenebilir && ' Düzenle düğmesinden evrakları seçebilirsiniz.'}</Alert>}
+          {duzenlenebilir && !talep.pasif && <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
             {!talep.yayinda && <Button variant="contained" disabled={kilitli || !istenenVar(talep)} onClick={() => talepPaylas(talep)}>Müşteriye Paylaş</Button>}
             <Button disabled={kilitli} startIcon={<EditIcon />} onClick={() => duzenle(talep)}>Düzenle</Button>
             <Button disabled={kilitli} color="error" startIcon={<DeleteOutlineIcon />} onClick={() => talepSil(talep)}>Talebi Kaldır</Button>
@@ -276,6 +277,8 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
           {(talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
             <Typography variant="body2" fontWeight={600}>{i + 1}. {e.ad}</Typography>
             {e.aciklama && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{e.aciklama}</Typography>}
+            {talep.pasif && e.yuklenememeNedeni && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>Bilgi notu: {e.yuklenememeNedeni}</Typography>}
+            {talep.pasif && e.tekrarIstemeNotu && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Tekrar isteme notu: {e.tekrarIstemeNotu}</Typography>}
             {ornekDosyalari(e).map((o, j) => <Button key={`${o.dosyaAdi}-${j}`} size="small" disabled={kilitli}
               onClick={() => ornekOnizle(talep._id, e._id, o, j)}>{o.dosyaAdi}</Button>)}
           </Box>)}
@@ -290,10 +293,10 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Typography variant="caption" color="text.secondary">{tarih(d.yuklemeTarihi)}</Typography>
             <Button size="small" disabled={kilitli} onClick={() => dosyaIndir(talep, d, false, true)}>Önizle</Button><Button size="small" disabled={kilitli} onClick={() => dosyaIndir(talep, d, false, false)}>İndir</Button>
           </Stack>)}
-          {eksikler.length > 0 && <Box sx={{ mt: 1 }}>{eksikler.map(({ evrak, nedenBildirildi }) => <Stack key={kimlik(evrak)} direction="row" spacing={1} sx={{ py: 0.5 }}>
+          {!talep.pasif && eksikler.length > 0 && <Box sx={{ mt: 1 }}>{eksikler.map(({ evrak, nedenBildirildi }) => <Stack key={kimlik(evrak)} direction="row" spacing={1} sx={{ py: 0.5 }}>
             <Typography variant="body2">{evrak.ad}</Typography><Chip size="small" variant="outlined" label={nedenBildirildi ? `Bilgi notu: ${evrak.yuklenememeNedeni}` : 'Boş'} />
           </Stack>)}</Box>}
-        </AccordionDetails>}
+        </AccordionDetails>
         </Accordion>
         {duzenlenebilir && <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" sx={{ mt: 1, flexShrink: 0 }}>
           <Button size="small" disabled={kilitli} aria-label={`Talep ${talep.talepNo} ${talep.pasif ? 'aktifleştir' : 'pasife al'}`} onClick={() => pasifDegistir(talep)}>{talep.pasif ? 'Aktifleştir' : 'Pasif'}</Button>

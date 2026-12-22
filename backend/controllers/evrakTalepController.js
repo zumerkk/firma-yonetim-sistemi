@@ -64,14 +64,19 @@ exports.publicListe = wrap(async (req, res) => cevap(res, await svc.publicListe(
 exports.publicGonder = wrap(async (req, res) => cevap(res, await svc.publicGonder(req.params.token, req.params.id)));
 exports.publicAc = wrap(async (req, res) => {
   const talep = await svc.publicAc(req.params.token, req.params.id, { ip: req.ip, kullaniciAraci: req.get('user-agent') });
-  const veri = await new Promise((resolve, reject) => {
-    const cikti = { code: 200, status(code) { this.code = code; return this; }, json(body) {
-      if (this.code !== 200 || !body.success) reject(svc.hata(this.code, body.message)); else resolve(body.data);
-    } };
-    legacy.publicBilgi({ params: { token: talep.uploadToken } }, cikti).catch(reject);
-  });
-  cevap(res, { ...veri, uploadToken: talep.uploadToken, yeni: false });
+  if (talep.evrakTalepPasif) {
+    const yuklenenEvraklar = svc.paylasilanYuklemeler(talep).map((d) => ({
+      id: d._id, dosyaAdi: d.orijinalAd || d.dosyaAdi, mimeType: d.mimeType, istenenEvrakAdi: d.istenenEvrakAdi
+    }));
+    return cevap(res, { ...legacy.publicTalepVerisi(talep), pasif: true, yeni: false, yuklenenEvraklar });
+  }
+  const sonuc = await ortak.resolveByToken(talep.uploadToken);
+  if (!sonuc) throw svc.hata(404, 'Bağlantı bulunamadı veya geçersiz.');
+  if (sonuc.expired) throw svc.hata(410, 'Bağlantının süresi dolmuş.');
+  cevap(res, { ...legacy.publicTalepVerisi(sonuc.talep), pasif: false, uploadToken: talep.uploadToken, yeni: false });
 });
+exports.publicPasifDosya = wrap(async (req, res) =>
+  storage.serveFile(await svc.pasifDosyaBul(req.params, req.query?.ornek), res));
 exports.ekEkle = wrap(async (req, res) => {
   const talep = await svc.talepBul(req.params.id);
   const aciklama = svc.yazi(req.body?.aciklama || '', 'Ek açıklaması', 500, true).replace(/[\r\n]+/g, ' ');
@@ -146,7 +151,7 @@ exports.ekSil = wrap(async (req, res) => {
   cevap(res, svc.gorunum(talep));
 });
 exports.ekIndir = wrap(async (req, res) => {
-  const talep = await svc.talepBul(req.params.id), ek = talep.mailEkleri.id(req.params.ekId);
+  const talep = await svc.talepBul(req.params.id, { pasifDahil: true }), ek = talep.mailEkleri.id(req.params.ekId);
   if (!ek) throw svc.hata(404, 'Ek bulunamadı.');
   return storage.serveFile({ ...ek.toObject(), originalName: ek.dosyaAdi, fileName: ek.dosyaAdi }, res);
 });

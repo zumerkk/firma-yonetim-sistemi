@@ -141,6 +141,10 @@ exports.getDashboard = wrap(async (req, res) => {
 const { EKIPMAN_TAKIP_GIZLI_DURUMLAR } = require('../constants/belgeDurumlari');
 
 function certAggPipeline(match) {
+  const aktifSatirlar = (liste) => ({ $filter: {
+    input: { $ifNull: [`$makineListeleri.${liste}`, []] },
+    as: 'satir', cond: { $not: ['$$satir.silinmeTarihi'] }
+  } });
   return [
     { $match: match },
     { $project: {
@@ -148,10 +152,10 @@ function certAggPipeline(match) {
       belgeDurum: '$durumBilgileri.genelDurum',
       belgeNo: '$belgeYonetimi.belgeNo', belgeId: '$belgeYonetimi.belgeId', belgeTarihi: '$belgeYonetimi.belgeTarihi',
       yatirimKonusu: '$yatirimBilgileri.yatirimKonusu',
-      localCount: { $size: { $ifNull: ['$makineListeleri.yerli', []] } },
-      importCount: { $size: { $ifNull: ['$makineListeleri.ithal', []] } },
-      localTotal: { $sum: { $map: { input: { $ifNull: ['$makineListeleri.yerli', []] }, as: 'r', in: { $ifNull: ['$$r.toplamTutariTl', 0] } } } },
-      importTotalUsd: { $sum: { $map: { input: { $ifNull: ['$makineListeleri.ithal', []] }, as: 'r', in: { $ifNull: ['$$r.toplamTutarFobUsd', 0] } } } }
+      localCount: { $size: aktifSatirlar('yerli') },
+      importCount: { $size: aktifSatirlar('ithal') },
+      localTotal: { $sum: { $map: { input: aktifSatirlar('yerli'), as: 'r', in: { $ifNull: ['$$r.toplamTutariTl', 0] } } } },
+      importTotalUsd: { $sum: { $map: { input: aktifSatirlar('ithal'), as: 'r', in: { $ifNull: ['$$r.toplamTutarFobUsd', 0] } } } }
     } }
   ];
 }
@@ -243,8 +247,8 @@ exports.getCertificate = wrap(async (req, res) => {
   const cert = await resolver.loadCertificate(tesvikModel, tesvikId, { populateFirma: true });
   if (!cert) { const e = new Error('Teşvik belgesi bulunamadı.'); e.code = 'CERT_NOT_FOUND'; throw e; }
   const identity = resolver.extractCertIdentity(cert);
-  const yerli = resolver.listFor(cert, 'local').map((r) => resolver.extractMachineFields(r, 'local'));
-  const ithal = resolver.listFor(cert, 'import').map((r) => resolver.extractMachineFields(r, 'import'));
+  const yerli = resolver.activeRowsFor(cert, 'local').map((r) => resolver.extractMachineFields(r, 'local'));
+  const ithal = resolver.activeRowsFor(cert, 'import').map((r) => resolver.extractMachineFields(r, 'import'));
   const localTotal = yerli.reduce((s, m) => s + (m.totalPrice || 0), 0);
   const importTotalUsd = ithal.reduce((s, m) => s + (m.totalPrice || 0), 0);
   res.json({

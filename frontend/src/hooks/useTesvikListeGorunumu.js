@@ -8,12 +8,14 @@ export default function useTesvikListeGorunumu(loading, birlesik = false) {
   const location = useLocation();
   const navigate = useNavigate();
   const onceki = location.state?.tesvikListe;
-  const [gorunum, setGorunum] = useState(() => onceki?.gorunum || {
+  const [gorunum, setGorunum] = useState(() => ({
     filters: birlesik ? { ...ILK_FILTRELER, sureDurumu: '' } : ILK_FILTRELER,
     siralama: ILK_SIRALAMA,
     sistemFiltre: '',
-    sayfa: 1
-  });
+    sayfa: 1,
+    sayfaBoyutu: 25,
+    ...onceki?.gorunum
+  }));
   const anaAlanRef = useRef(null);
   const tabloRef = useRef(null);
   const geriYuklenecekKaydirma = useRef(onceki?.kaydirma);
@@ -37,6 +39,7 @@ export default function useTesvikListeGorunumu(loading, birlesik = false) {
     sayfa: 1
   }));
   const sistemeGec = (sistemFiltre) => setGorunum((onceki) => ({ ...onceki, sistemFiltre, sayfa: 1 }));
+  const sayfaBoyutunuDegistir = (sayfaBoyutu) => setGorunum((onceki) => ({ ...onceki, sayfaBoyutu, sayfa: 1 }));
   const sayfayaGec = useCallback((sayfa) => setGorunum((onceki) => onceki.sayfa === sayfa ? onceki : { ...onceki, sayfa }), []);
 
   const listedenGit = (hedef) => {
@@ -55,5 +58,5 @@ export default function useTesvikListeGorunumu(loading, birlesik = false) {
     navigate(hedef);
   };
 
-  return { ...gorunum, anaAlanRef, tabloRef, filtreleriGuncelle, siralamayaGec, sistemeGec, sayfayaGec, listedenGit };
+  return { ...gorunum, anaAlanRef, tabloRef, filtreleriGuncelle, siralamayaGec, sistemeGec, sayfayaGec, sayfaBoyutunuDegistir, listedenGit };
 }

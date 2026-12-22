@@ -58,6 +58,7 @@ import useTesvikListeGorunumu from '../../hooks/useTesvikListeGorunumu';
 import axios from '../../utils/axios';
 import { BELGE_DURUM_SECENEKLERI } from '../../utils/belgeDurum';
 import BelgeDurumSecici from '../../components/Tesvik/BelgeDurumSecici';
+import SayfaBoyutuSecici from '../../components/Tesvik/SayfaBoyutuSecici';
 
 const YeniTesvikList = () => {
   const navigate = useNavigate();
@@ -73,8 +74,8 @@ const YeniTesvikList = () => {
   const listeIstegi = useRef(0);
   const yukleniyor = loading || islemYukleniyor;
   const {
-    filters, siralama, sayfa, anaAlanRef, tabloRef,
-    filtreleriGuncelle, siralamayaGec, sayfayaGec, listedenGit
+    filters, siralama, sayfa, sayfaBoyutu, anaAlanRef, tabloRef,
+    filtreleriGuncelle, siralamayaGec, sayfayaGec, sayfaBoyutunuDegistir, listedenGit
   } = useTesvikListeGorunumu(loading);
   
   // 📋 Data States
@@ -173,7 +174,7 @@ const YeniTesvikList = () => {
         setError(null);
         const params = new URLSearchParams({
           sayfa,
-          limit: 20,
+          limit: sayfaBoyutu,
           siraBy: siralama.alan,
           siraSekli: siralama.yon,
           ...filters
@@ -204,7 +205,7 @@ const YeniTesvikList = () => {
     };
     loadTesvikler();
     return () => { listeIstegi.current += 1; };
-  }, [filters, siralama, sayfa, listeYenileme, sayfayaGec]);
+  }, [filters, siralama, sayfa, sayfaBoyutu, listeYenileme, sayfayaGec]);
 
   // 🗑️ SİLME FONKSİYONLARI
   const handleDeleteClick = (tesvik) => {
@@ -476,7 +477,7 @@ const YeniTesvikList = () => {
                   />
                 </Grid>
                 
-                <Grid item xs={12} md={4}>
+                <Grid item xs={12} md={3}>
                   <TextField
                     fullWidth
                     select
@@ -492,7 +493,7 @@ const YeniTesvikList = () => {
                   </TextField>
                 </Grid>
                 
-                <Grid item xs={12} md={4}>
+                <Grid item xs={12} md={2}>
                   <TextField
                     fullWidth
                     label="İl"
@@ -501,13 +502,16 @@ const YeniTesvikList = () => {
                     placeholder="İl adı girin..."
                   />
                 </Grid>
+                <Grid item xs={12} md={3}>
+                  <SayfaBoyutuSecici value={sayfaBoyutu} onChange={sayfaBoyutunuDegistir} />
+                </Grid>
               </Grid>
             </CardContent>
           </Card>
 
           {/* Table */}
           <Card>
-            <TableContainer component={Paper} ref={tabloRef}>
+            <TableContainer component={Paper} ref={tabloRef} role="region" aria-label="Yeni teşvik kayıtları">
               <Table>
                 <TableHead>
                   <TableRow>

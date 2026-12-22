@@ -30,6 +30,9 @@ const evrakTalepService = {
   ekIndir: (talepId, ekId, options = {}) => api.get(`${base}/talepler/${id(talepId)}/ekler/${id(ekId)}/indir`, { ...options, responseType: 'blob', timeout: 120000 }),
   publicListe: (token, options) => api.get(`${base}/public/${id(token)}`, options).then(veri),
   publicAc: (token, talepId, options) => api.post(`${base}/public/${id(token)}/talepler/${id(talepId)}/ac`, {}, options).then(veri),
+  publicPasifDosya: (token, talepId, tur, dosyaId, { ornek, signal } = {}) =>
+    api.get(`${base}/public/${id(token)}/talepler/${id(talepId)}/pasif-dosya/${id(tur)}/${id(dosyaId)}`,
+      { signal, params: { ornek }, responseType: 'blob', timeout: 120000 }),
   publicGonder: (token, talepId, options) => api.post(`${base}/public/${id(token)}/talepler/${id(talepId)}/gonder`, {}, options).then(veri)
 };
 

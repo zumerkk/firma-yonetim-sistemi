@@ -90,3 +90,16 @@ test('Excel dosyasına özeti ve gerçekleşme kalemlerini sayısal tutarla yaza
     window.URL.revokeObjectURL = kaldir;
   }
 });
+
+test('gider grubuna dahil edilen kur farkını ayrıca alt toplam gibi göstermez', async () => {
+  svc.getGerceklesme.mockResolvedValueOnce({
+    ...ozet, gruplar: [{ ...ozet.gruplar[0], toplam: 580.50, satirlar: [
+      { id: 'arazi', etiket: 'Arazi Giderleri', tutar: 500.50 },
+      { id: 'kurFarki', etiket: 'Kur Farkı Giderleri', tutar: 80 }
+    ] }]
+  });
+  render(<GerceklesmeOzeti tesvikModel="YeniTesvik" tesvikId="belge" />);
+  expect(await screen.findByText('Kur Farkı Giderleri')).toBeInTheDocument();
+  expect(screen.getByText(formatMoney(580.50))).toBeInTheDocument();
+  expect(screen.queryByText('Kur Farkı Faturası Gerçekleşmesi')).not.toBeInTheDocument();
+});

@@ -56,23 +56,31 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
 });
 
-test('Pasif talebin yalnız gri başlığı kalır; içerik ve işlemler aktifleştirene kadar açılamaz', async () => {
-  let guncel = { ...dosya, talepler: [talep] };
+test('Pasif talep gri başlıkla açılır, metin ve dosyayla birlikte kaydedilmiş not okunur, evrak indirilebilir', async () => {
+  const kayit = { ...talep, istenenEvraklar: [{ ...talep.istenenEvraklar[0], yuklenememeNedeni: 'Eski bilgi' }],
+    yuklenenEvraklar: [{ _id: 'y1', istenenEvrakId: 'e1', dosyaAdi: 'vergi.pdf' }] };
+  let guncel = { ...dosya, talepler: [kayit] };
   svc.dosya.mockImplementation(async () => guncel);
-  svc.talepPasif.mockImplementation(async (_id, pasif) => { guncel = { ...dosya, talepler: [{ ...talep, pasif }] }; return guncel.talepler[0]; });
+  svc.talepPasif.mockImplementation(async (_id, pasif) => { guncel = { ...dosya, talepler: [{ ...kayit, pasif }] }; return guncel.talepler[0]; });
   render(<Panel dosyaTakipId="dosya1" />);
   fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ })); expect(screen.getByText('İlk metin')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Talep 1 pasife al' }));
-  await screen.findByText('Talep pasife alındı. İçeriği ve evrak işlemleri kapatıldı.');
+  await screen.findByText('Talep pasife alındı. İçerik okunabilir ve dosyalar indirilebilir.');
   const baslik = screen.getByRole('button', { name: /Talep No: 1/ });
-  expect(baslik).toHaveAttribute('aria-disabled', 'true'); expect(baslik).toHaveAttribute('aria-expanded', 'false');
-  expect(baslik).toHaveStyle({ backgroundColor: '#979797', opacity: '1' });
+  expect(baslik).toHaveAttribute('aria-expanded', 'false');
+  expect(baslik).toHaveStyle({ backgroundColor: '#979797' });
   fireEvent.click(baslik);
-  expect(screen.queryByText('İlk metin')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
+  expect(baslik).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('İlk metin')).toBeInTheDocument();
+  expect(screen.getByText('Bilgi notu: Eski bilgi')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
+  await waitFor(() => expect(dosyayiGoster).toHaveBeenCalled());
+  expect(eskiSvc.dosyaIndir).toHaveBeenCalledWith('talep1', 'y1');
   expect(screen.getByRole('button', { name: 'Talep 1 talebini kaldır' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Talep 1 aktifleştir' })); await screen.findByText('Talep aktifleştirildi.');
-  fireEvent.click(screen.getByRole('button', { name: /Talep No: 1/ })); expect(screen.getByText('İlk metin')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Talep No: 1/ })); expect(screen.getByRole('button', { name: 'Düzenle' })).toBeEnabled();
   expect(svc.talepPasif.mock.calls).toEqual([['talep1', true], ['talep1', false]]);
 });
 

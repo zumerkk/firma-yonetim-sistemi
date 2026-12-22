@@ -71,7 +71,7 @@ test.each([
   expect(sonuc.headers['cache-control']).toBe('private, no-store');
   const { data } = sonuc.body;
   expect(data).toMatchObject({ yerli: 25.25, ithal: 300.5, kurFarki: 12, toplam: 352.85, cevrilmemisIthalKalemSayisi: 1 });
-  expect(data.gruplar.find((grup) => grup.id === 'diger').toplam).toBe(15.1);
+  expect(data.gruplar.find((grup) => grup.id === 'diger').toplam).toBe(27.1);
   expect(data.kalemler.reduce((toplam, { tutar }) => toplam + Math.round(tutar * 100), 0)).toBe(35285);
   expect(data.kalemler).toHaveLength(6);
   expect(data.kalemler.map(({ no, icerik }) => [no, icerik])).toEqual(expect.arrayContaining([

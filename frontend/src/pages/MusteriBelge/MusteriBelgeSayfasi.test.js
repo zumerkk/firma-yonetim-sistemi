@@ -142,7 +142,7 @@ test('müşteri üç harcama sekmesinden kayıt ve evrak ekler, özet güncel TL
   fireEvent.mouseDown(screen.getByRole('combobox', { name: /Harcama Türü/ }));
   fireEvent.click(screen.getByRole('option', { name: 'Montaj Giderleri' }));
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-05' } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'GIDER-1' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'GIDER-1' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1.200,25' } });
   expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText(/Adınız Soyadınız/), { target: { value: 'Test Yetkili' } });
@@ -206,7 +206,7 @@ test('yerli fatura zorunlu üç tür evrakla tek istekte kaydedilir ve eksik tü
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   expect(screen.getByLabelText('Fatura PDF')).toHaveAttribute('multiple');
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-05' } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'FT-001' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'FT-001' } });
   const yevmiyeNo = screen.getByLabelText('Yevmiye No');
   expect(yevmiyeNo).toHaveAttribute('maxlength', '100');
   expect(yevmiyeNo).not.toBeRequired();
@@ -339,7 +339,7 @@ test.each(['firma', 'personel'])('%s kaynaklı yerli faturanın değerleri ve ye
   expect(screen.getByLabelText('Yevmiye Tarihi')).toHaveValue('2026-11-12');
   expect(screen.getByLabelText(/Adınız Soyadınız/)).not.toBeRequired();
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: yeni.tarih } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: yeni.no } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: yeni.no } });
   fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: '' } });
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: '' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1.250,75' } });
@@ -557,7 +557,7 @@ test('müşteri yerli finansal kiralama kaleminde XML ekini atlar ve kayıtlı s
   fireEvent.click(await screen.findByRole('tab', { name: 'Gerçekleşen Yerli Liste' }));
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-05' } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'FK-1' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'FK-1' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '100' } });
   fireEvent.change(screen.getByLabelText(/Adınız Soyadınız/), { target: { value: 'Firma Yetkilisi' } });
   dosyaSec('Fatura PDF', [dosya('fatura.pdf')]);

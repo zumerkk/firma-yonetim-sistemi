@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { aktifMakineler } from './makineSirasi';
 import { birimEtiketi, finansalKiralamaEtiketi, kullanilmisEtiketi } from "./makineFormat";
 import { disaAktarimAdi, etiketNormalle } from "./disaAktarimAdi";
 import { kunyeBolumleri } from "./belgeKunye";
@@ -296,7 +297,7 @@ export const exportTesvikToExcel = async (tesvik, isEski = false, secenek = {}) 
     if (r.tur === "adet") return num(r.deger || 0);
     return tl(r.deger || 0);
   };
-  const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik);
+  const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik, isEski ? 'eski' : 'yeni');
   [...finSol, ...finSag].forEach((g, i) => {
     addSubHeaderRow(`6.${i + 1} ${g.baslik}`);
     g.satirlar.forEach((r) => addKirilimRow(r.etiket, finansalBicim(r), r.hesap ? { bold: true, fill: TOTAL_FILL } : {}));
@@ -350,7 +351,7 @@ export const exportTesvikToExcel = async (tesvik, isEski = false, secenek = {}) 
   }
 
   // ── 9. MAKİNE LİSTELERİ ───────────────────────────────────────────────────
-  const yerliList = tesvik.makineListeleri?.yerli || [];
+  const yerliList = aktifMakineler(tesvik.makineListeleri?.yerli || []);
   const yerliSilinen = secenek.silinenler?.yerli || [];
   const yerliSatir = (m) => [
     m.siraNo || "-",
@@ -408,7 +409,7 @@ export const exportTesvikToExcel = async (tesvik, isEski = false, secenek = {}) 
     silinenSatirlariYaz(yerliSheet, yerliSilinen, "J", yerliSatir, BORDER);
   }
 
-  const ithalList = tesvik.makineListeleri?.ithal || [];
+  const ithalList = aktifMakineler(tesvik.makineListeleri?.ithal || []);
   const ithalSilinen = secenek.silinenler?.ithal || [];
   const ithalSatir = (m) => [
     m.siraNo || "-",

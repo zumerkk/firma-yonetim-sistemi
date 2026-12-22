@@ -8,7 +8,7 @@ const mongoose = require('mongoose');
 const { PDFDocument } = require('pdf-lib');
 const MachineProcess = require('../../models/MachineProcess');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
-const { HARCAMA_KATEGORILERI } = require('../../constants/harcama');
+const { harcamaTuru } = require('../../constants/harcama');
 const { EVRAK_BOYUTU } = require('../../constants/faturaEvrak');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
 const resolver = require('./certificateResolver');
@@ -32,6 +32,22 @@ const EN_COK_SAYFA = 2000;
 let hazirlanan = false;
 
 const hata = (status, message) => Object.assign(new Error(message), { status });
+// Excel tarih hücrelerinde saat dilimi yok. Kayıt anını sunucu saatinden bağımsız
+// olarak İstanbul'daki takvim ve saat değerleriyle, sıralanabilir tarih olarak yaz.
+const istanbul = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
+function kayitZamani(deger) {
+  if (!deger) return null;
+  const an = new Date(deger);
+  if (!Number.isFinite(an.getTime())) return null;
+  const { year, month, day, hour, minute, second } = Object.fromEntries(
+    istanbul.formatToParts(an).map(({ type, value }) => [type, value])
+  );
+  return new Date(Date.UTC(year, month - 1, day, hour, minute, second, an.getUTCMilliseconds()));
+}
+
 // Tarihler Excel'de sıralanabilir tarih hücresi olarak kalır. Yerel saat dilimi
 // dönüşümü uygulamadan kayda alınan takvim günü kullanılır.
 const tarih = (deger) => {
@@ -128,28 +144,34 @@ function tabloOlustur({ cert, belgeNo, liste, gruplar }) {
     ['Liste', 'liste', 28], ['Makine ID', 'makineId', 15], ['GTİP', 'gtip', 18], ['Makine Adı', 'makineAdi', 50],
     ['Kalem Sırası', 'kalemSirasi', 13], ['Harcama Türü', 'harcamaTuru', 30],
     [liste === 'import' ? 'Beyanname Tarihi' : 'Fatura Tarihi', 'tarih', 18],
-    [liste === 'import' ? 'Beyanname No' : 'Fatura Sayısı', 'no', 22],
+    [liste === 'import' ? 'Beyanname No' : 'Fatura No', 'no', 22],
     ['Yevmiye No', 'yevmiyeNo', 20], ['Yevmiye Tarihi', 'yevmiyeTarihi', 18], ['Kalem İçeriği', 'icerik', 50],
     ['Adet', 'adet', 12], ['Tutar TL', 'tutarTl', 18], ['Kaydedilen Tutar', 'tutar', 20], ['Para Birimi', 'paraBirimi', 14],
-    ['Finansal Kiralama', 'finansalKiralama', 20], ['Giren Adı', 'giren', 25], ['Evrak Sayısı', 'evrakSayisi', 14]
+    ['Finansal Kiralama', 'finansalKiralama', 20], ['Giren Adı', 'giren', 25], ['Evrak Sayısı', 'evrakSayisi', 14],
+    ['Kayıt Tarihi ve Saati', 'kayitZamani', 25], ['Kayıt Kaynağı', 'kaynak', 20]
   ].map(([header, key, width]) => ({ header, key, width }));
   for (const grup of gruplar) {
     grup.kalemler.forEach((kalem, i) => {
       const paraBirimi = grup.makine ? mps.faturaKalemiParaBirimi(kalem, grup.baglam) : 'TRY';
+      // Eski özetlerden üretilen geçici kalemdeki varsayılan tarih ve kaynak gerçek kayıt bilgisi değildir.
+      const kayit = !grup.makine || grup.baglam.faturalar?.length ? kalem : null;
       ws.addRow({
         sira: grup.sira, klasor: grup.klasor, belgeNo, firma: cert.yatirimciUnvan || '', liste: LISTELER[liste].ad,
         makineId: grup.makine?.makineId || '', gtip: grup.makine?.gtipNo || '', makineAdi: grup.makine?.machineName || '',
-        kalemSirasi: i + 1, harcamaTuru: HARCAMA_KATEGORILERI[liste]?.altKategoriler.find(({ id }) => id === kalem.altKategori)?.etiket || '',
+        kalemSirasi: i + 1, harcamaTuru: harcamaTuru(liste, kalem.altKategori, true)?.etiket || '',
         tarih: tarih(kalem.tarih), no: kalem.no || '', yevmiyeNo: kalem.yevmiyeNo || '', yevmiyeTarihi: tarih(kalem.yevmiyeTarihi),
         icerik: kalem.icerik || '', adet: kalem.adet ?? 0,
         tutarTl: grup.makine ? mps.faturaKalemiTlTutari(kalem, paraBirimi) : kalem.tutar,
         tutar: kalem.tutar ?? 0, paraBirimi, finansalKiralama: kalem.finansalKiralamaMi === true ? 'Evet' : 'Hayır',
-        giren: kalem.girenAdi || '', evrakSayisi: kalem.evraklar?.length || 0
+        giren: kalem.girenAdi || '', evrakSayisi: kalem.evraklar?.length || 0,
+        kayitZamani: kayitZamani(grup.makine ? kayit?.girisTarihi : kayit.createdAt),
+        kaynak: kayit?.kaynak === 'firma' ? 'Müşteri' : kayit?.kaynak === 'personel' ? 'Danışman' : ''
       });
     });
   }
   for (const key of ['adet', 'tutarTl', 'tutar']) ws.getColumn(key).numFmt = '#,##0.00';
   for (const key of ['tarih', 'yevmiyeTarihi']) ws.getColumn(key).numFmt = 'dd.mm.yyyy';
+  ws.getColumn('kayitZamani').numFmt = 'dd.mm.yyyy hh:mm:ss';
   const evrak = wb.addWorksheet('Evraklar', { views: [{ state: 'frozen', ySplit: 1 }] });
   evrak.columns = [
     ['Klasör', 'klasor', 18], ['Kalem Sırası', 'kalemSirasi', 14], ['Fatura / Beyanname No', 'no', 24],
@@ -160,7 +182,6 @@ function tabloOlustur({ cert, belgeNo, liste, gruplar }) {
     sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF176A99' } };
     sheet.getRow(1).height = 28;
-    sheet.autoFilter = { from: 'A1', to: { row: 1, column: sheet.columnCount } };
     sheet.eachRow((row) => { row.alignment = { vertical: 'middle', wrapText: true }; });
   }
   return { wb, evrak };
@@ -277,6 +298,9 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
       }
     }
     durdurulduMu(signal);
+    for (const sheet of wb.worksheets) {
+      sheet.autoFilter = { from: 'A1', to: { row: sheet.rowCount, column: sheet.columnCount } };
+    }
     await wb.xlsx.writeFile(path.join(icerik, 'Gerceklesen-Liste.xlsx'));
     const dosyaYolu = path.join(gecici, 'arsiv.zip');
     await zipYaz(icerik, dosyaYolu, signal);

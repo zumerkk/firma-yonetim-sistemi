@@ -7,7 +7,7 @@ import DosyaOnizlemeDialog from '../../components/common/DosyaOnizlemeDialog';
 import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
 
-jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn(), publicGonder: jest.fn() }));
+jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn(), publicGonder: jest.fn(), publicPasifDosya: jest.fn() }));
 jest.mock('../../services/islemEvrakService', () => ({ publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicMailEkiIndir: jest.fn(), publicOrnekIndir: jest.fn(), publicEkBelgeEkle: jest.fn(), publicEkBelgeSil: jest.fn() }));
 jest.mock('../../components/common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
@@ -46,14 +46,37 @@ test('başlangıçta yalnız numaralı tarihli talepler görünür; içerik ve y
   expect(screen.getByRole('img', { name: 'GM Planlama amblemi' })).toHaveAttribute('src', '/brandmark-20261123.png');
 });
 
-test('pasif müşteritalebi gri başlık olarak kalır; tıklamak içerik veya yükleme isteği başlatmaz', async () => {
-  svc.publicListe.mockResolvedValue({ ...index, talepler: [{ ...index.talepler[0], pasif: true }] });
+test('pasif müşteri talebi yalnız okumaya açılır, notlar ve dosyalar erişilebilir, gönderim devre dışıdır', async () => {
+  svc.publicListe.mockResolvedValue({ ...index, talepler: [{ ...index.talepler[0], pasif: true, yeni: false }] });
+  svc.publicAc.mockResolvedValue({ ...detay, pasif: true, uploadToken: undefined,
+    istenenEvraklar: [{ id: 'e1', ad: 'Vergi Levhası', yuklenememeNedeni: 'Kaydedilmiş açıklama', ornekDosyalar: [{ indeks: 1, dosyaAdi: 'örnek.pdf' }] }],
+    ekBelgeler: [{ id: 'ek-belge', ad: 'Kira' }], yuklenenEvraklar: [{ id: 'y1', dosyaAdi: 'vergi.pdf' }] });
+  svc.publicPasifDosya.mockResolvedValue({ data: new Blob(['pdf']) });
   ac(); const baslik = await screen.findByRole('button', { name: /Talep No: 1/ });
-  expect(baslik).toHaveStyle({ backgroundColor: '#979797', opacity: '1' }); expect(baslik).toHaveAttribute('aria-disabled', 'true');
+  expect(baslik).toHaveStyle({ backgroundColor: '#979797' });
   fireEvent.click(baslik);
-  expect(svc.publicAc).not.toHaveBeenCalled(); expect(eskiSvc.publicBilgi).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
-  expect(screen.queryByRole('region', { name: 'Talep 1 metni' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'GÖNDER', exact: true })).not.toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Talep 1 metni' })).toHaveTextContent('Sayın Yetkili');
+  expect(screen.getByText('Bilgi notu: Kaydedilmiş açıklama')).toBeInTheDocument();
+  expect(screen.getByText('Kira')).toBeInTheDocument();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(document.querySelector('input[type=file]')).toBeNull();
+  expect(screen.queryByText('Ek belge ekle')).not.toBeInTheDocument();
+  const gonder = screen.getByRole('button', { name: 'GÖNDER' });
+  expect(gonder).toBeDisabled(); expect(gonder).toHaveStyle({ backgroundColor: '#979797' }); fireEvent.click(gonder);
+  expect(eskiSvc.publicBilgi).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
+  const create = URL.createObjectURL; const revoke = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:dosya'); URL.revokeObjectURL = jest.fn();
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'vergi.pdf indir' }));
+    fireEvent.click(screen.getByRole('button', { name: 'örnek.pdf indir' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Talep 1 ekleri' })).getByRole('button', { name: 'İndir' }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(3));
+    expect(svc.publicPasifDosya).toHaveBeenCalledWith('group-token', 't1', 'yuklenen', 'y1', expect.any(Object));
+    expect(svc.publicPasifDosya).toHaveBeenCalledWith('group-token', 't1', 'ornek', 'e1', expect.objectContaining({ ornek: 1 }));
+    expect(svc.publicPasifDosya).toHaveBeenCalledWith('group-token', 't1', 'ek', 'ek1', expect.any(Object));
+    expect(eskiSvc.publicMailEkiIndir).not.toHaveBeenCalled();
+  } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
 });
 
 test('talep açılışı kaydedilir; yalnız o talebin Yeni işareti söner, metin ve ekler açılır', async () => {

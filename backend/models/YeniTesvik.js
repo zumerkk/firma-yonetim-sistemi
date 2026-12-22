@@ -3,6 +3,7 @@
 // Gelişmiş özellikler + bonus hesaplama sistemi
 
 const mongoose = require('mongoose');
+const { ekGiderler } = require('../utils/yeniFinansalAlanlar');
 const { ilceAdiNormalizasyonu } = require('../utils/ilceAdi');
 const { BELGE_DURUM_DEGERLERI, durumRengi } = require('../constants/belgeDurumlari');
 const { createTurkishInsensitiveRegex } = require('../utils/turkishUtils');
@@ -30,7 +31,9 @@ const maliHesaplamalarSchema = new mongoose.Schema({
     aciklama: { type: String, trim: true, maxlength: 2000, default: '' }, // 🔧 FIX: 500 → 2000 (Bina İnşaat Gideri Açıklaması)
     so: { type: Number, default: 0 }, // Manuel meden
     anaBinaGideri: { type: Number, default: 0 },
-    yardimciBinaGideri: { type: Number, default: 0 },
+    yardimciBinaGideri: { type: Number, default: 0 }, // Eski birleşik tutar
+    yardimciBinaVeTesisleri: Number,
+    idareBinalari: Number,
     toplamBinaGideri: { type: Number, default: 0 }
   },
   
@@ -42,7 +45,10 @@ const maliHesaplamalarSchema = new mongoose.Schema({
     ew: { type: Number, default: 0 }, // Nesnci giderleri
     ex: { type: Number, default: 0 }, // Elde ve giran gösterieri
     ey: { type: Number, default: 0 }, // Diger giderleri
-    ez: { type: Number, default: 0 }  // TOPLAM = (ET+EU+EV+EW+EX+EY)
+    faizKarPayi: Number,
+    kurFarki: Number,
+    maddiOlmayanVarlik: Number,
+    ez: { type: Number, default: 0 }
   },
   
   // Makina Teçhizat
@@ -177,6 +183,7 @@ const makinaKalemiYerliSchema = new mongoose.Schema({
   rowId: { type: String, default: () => new mongoose.Types.ObjectId().toString() },
   // 🆕 Sıra numarası (otomatik atanır, manuel düzenlenebilir)
   siraNo: { type: Number, default: 0 },
+  silinmeTarihi: { type: Date },
   // 🆕 Bakanlık Makine ID (Bakanlık portalından gelen benzersiz makine kimliği)
   makineId: { type: String, trim: true, maxlength: 20, default: '' },
   gtipKodu: { type: String, trim: true, maxlength: 20 },
@@ -222,6 +229,7 @@ const makinaKalemiIthalSchema = new mongoose.Schema({
   rowId: { type: String, default: () => new mongoose.Types.ObjectId().toString() },
   // 🆕 Sıra numarası (otomatik atanır, manuel düzenlenebilir)
   siraNo: { type: Number, default: 0 },
+  silinmeTarihi: { type: Date },
   // 🆕 Bakanlık Makine ID (Bakanlık portalından gelen benzersiz makine kimliği)
   makineId: { type: String, trim: true, maxlength: 20, default: '' },
   gtipKodu: { type: String, trim: true, maxlength: 20 },
@@ -916,10 +924,17 @@ tesvikSchema.methods.updateMaliHesaplamalar = function() {
       this.maliHesaplamalar.maliyetlenen.sl * this.maliHesaplamalar.maliyetlenen.sm;
   }
   
-  // EZ = ET+EU+EV+EW+EX+EY toplam hesaplama
+  // Eski kayıtlardaki beyan edilmiş bina toplamı korunur. Yalnızca yeni
+  // alanlarla kaydedilen satırlarda ayrı bina tutarları toplanır.
+  const bina = mh.binaInsaatGideri;
+  if (bina && (bina.yardimciBinaVeTesisleri != null || bina.idareBinalari != null)) {
+    bina.toplamBinaGideri = (bina.anaBinaGideri || 0) + (bina.yardimciBinaVeTesisleri || 0) + (bina.idareBinalari || 0);
+  }
+  // Özellik sonradan kapatılsa bile önceden kaydedilmiş tutarlar düşmez.
   const yatirim = this.maliHesaplamalar.yatirimHesaplamalari;
   yatirim.ez = (yatirim.et || 0) + (yatirim.eu || 0) + (yatirim.ev || 0) + 
-               (yatirim.ew || 0) + (yatirim.ex || 0) + (yatirim.ey || 0);
+               (yatirim.ew || 0) + (yatirim.ex || 0) + (yatirim.ey || 0) +
+               Object.keys(ekGiderler).reduce((t, k) => t + (yatirim[k] || 0), 0);
   
   // Makine toplam hesaplamaları
   const makina = this.maliHesaplamalar.makinaTechizat;

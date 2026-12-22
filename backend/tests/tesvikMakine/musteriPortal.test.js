@@ -61,6 +61,42 @@ const linkUret = async () => {
   return bilgi.link.split('/belge/')[1];
 };
 
+test.each(['Tesvik', 'YeniTesvik'])('%s S.Tarih girilen makine danışman ve firma listelerinde görünmez', async (tesvikModel) => {
+  const Model = tesvikModel === 'Tesvik' ? Tesvik : YeniTesvik;
+  const token = 'silinen-makine-portal-' + tesvikModel;
+  const listeler = ['yerli', 'ithal'];
+  const liste = (tip) => [16, 13, 14].map((siraNo) => ({
+    rowId: tip + siraNo, siraNo, adiVeOzelligi: tip + siraNo, toplamTutariTl: 10, toplamTutarFobUsd: 20,
+    ...(siraNo === 13 && { silinmeTarihi: new Date('2026-12-01') })
+  }));
+  const { insertedId: tesvikId } = await Model.collection.insertOne({
+    musteriPortal: { token }, belgeYonetimi: { belgeNo: token },
+    makineListeleri: { yerli: liste('yerli'), ithal: liste('ithal') }
+  });
+  try {
+    const veri = await portal.portalVerisi(token);
+    const personelVerisi = await mps.listForCertificate({ tesvikModel, tesvikId });
+    for (const tip of listeler) {
+      const listType = tip === 'yerli' ? 'local' : 'import';
+      const beklenen = [tip + 14, tip + 16];
+      expect(veri.belge.makineListeleri[tip].map((r) => r.rowId)).toEqual(beklenen);
+      expect(veri.makineler[tip].map((r) => r.rowId)).toEqual(beklenen);
+      expect(personelVerisi.rows.filter((r) => r.listType === listType).map((r) => r.rowId)).toEqual(beklenen);
+      await expect(portal.firmaKalemiEkle(token, { listType, rowId: tip + 13 })).rejects.toMatchObject({ code: 'ROW_NOT_FOUND' });
+    }
+    const ctrl = require('../../controllers/tesvikMakineController');
+    const res = { json: jest.fn() };
+    await ctrl.listCertificates({ query: { belgeNo: token } }, res);
+    expect(res.json.mock.calls[0][0].data[0]).toMatchObject({ localCount: 2, importCount: 2, localTotal: 20, importTotalUsd: 40 });
+    const kayit = await Model.findById(tesvikId).lean();
+    expect(kayit.makineListeleri.yerli.map((r) => r.siraNo)).toEqual([16, 13, 14]);
+    await Model.updateOne({ _id: tesvikId }, { $set: { 'makineListeleri.yerli.1.silinmeTarihi': null } });
+    expect((await portal.portalVerisi(token)).makineler.yerli.map((r) => r.siraNo)).toEqual([13, 14, 16]);
+  } finally {
+    await Model.collection.deleteOne({ _id: tesvikId });
+  }
+});
+
 test.each(['Tesvik', 'YeniTesvik'])('%s gerçekleşen listeleri FK şirketini güncel makine satırından okur', async (model) => {
   const Model = model === 'Tesvik' ? Tesvik : YeniTesvik;
   const token = `finansal-kiralama-token-${model}`;

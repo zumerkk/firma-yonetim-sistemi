@@ -78,8 +78,10 @@ const machineProcessSchema = new mongoose.Schema({
       kaynak: { type: String, enum: ['personel', 'firma'], default: 'personel' },
       girenAdi: { type: String, trim: true, default: '', maxlength: 120 },
       girisTarihi: { type: Date },
+      // Evraksız girişler de aynı istek tekrarlandığında tek kalem olarak kalır.
+      istekOzeti: { type: String, select: false },
       evraklar: { type: [faturaEvrakSchema], default: [] }
-    }, { _id: true })],
+    }, { _id: true, toJSON: { transform: (_doc, ret) => { delete ret.istekOzeti; return ret; } } })],
     default: []
   },
   silinenFaturaKalemleri: {

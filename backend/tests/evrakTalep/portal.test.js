@@ -495,12 +495,13 @@ test('açıklamalı gönderimle yarışan yeni not, sürümü değiştirerek esk
 
 const pasif = (id, deger) => admin('patch', `${BASE}/talepler/${id}/pasif`).send({ pasif: deger });
 
-test('pasif talep başlığı görünür, tüm içerik işlemleri kapanır; yeniden aktiflik dosya/not/gönderimi aynen korur', async () => {
+test('pasif talep okunabilir ve indirilebilir, değiştirilemez; yeniden aktiflik dosya/not/gönderimi aynen korur', async () => {
  const record = await create();
  const up = await admin('post', `${BASE}/talepler/${record._id}/ekler`).field('aciklama', 'Korunan ek').attach('dosyalar', Buffer.from('saved-attachment'), { filename: 'korunan.txt', contentType: 'text/plain' });
  expect(up.status).toBe(200); const ek = up.body.data.ekler[0];
  await publish(record._id); const t = await token(); const child = (await open(t, record._id)).body.data.uploadToken;
- for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id);
+ const stored = await storage.saveBuffer({ folderRel: 'pasif', originalName: 'vergi.txt', buffer: Buffer.from('saved-customer-file') });
+ for (const e of record.istenenEvraklar) await dosyaEkle(record._id, e._id, { filePath: stored.relPath, mimeType: 'text/plain' });
  await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Saklanacak açıklama' });
  expect((await gonder(t, record._id)).status).toBe(200);
  await DosyaTakip.updateOne({ _id: caseId }, { $set: { anaAsama: 'MURACAAT_ONCESI', 'muraacatOncesi.muraacatHazirlayanPersonel': user._id } });
@@ -508,12 +509,13 @@ test('pasif talep başlığı görünür, tüm içerik işlemleri kapanır; yeni
  expect((await request(app).patch(`${BASE}/talepler/${record._id}/pasif`).send({ pasif: true })).status).toBe(401);
  expect((await request(app).patch(`${BASE}/talepler/${record._id}/pasif`).set('x-role', 'readonly').send({ pasif: true })).status).toBe(403);
  const frozen = await pasif(record._id, true); expect(frozen.status).toBe(200); expect(frozen.body.data).toMatchObject({ _id: record._id, pasif: true, yayinda: true });
- expect(frozen.body.data.metin).toBeUndefined(); expect(frozen.body.data.istenenEvraklar).toBeUndefined(); expect(frozen.body.data.ekler).toBeUndefined();
+ expect(frozen.body.data.metin).toBe(record.metin); expect(frozen.body.data.istenenEvraklar).toHaveLength(2); expect(frozen.body.data.ekler).toHaveLength(1);
  const after = await IslemTalebi.findById(record._id).lean();
  for (const key of ['istenenEvraklar', 'yuklenenEvraklar', 'mailEkleri', 'durum', 'evrakTalepGonderimTarihi', 'evrakTalepGonderilenYanitSurumu', 'evrakTalepGonderilenYayinSurumu', 'evrakTalepYanitSurumu']) expect(after[key]).toEqual(before[key]);
  expect(after.aktif).toBe(true); expect(after.uploadToken).toBeUndefined(); expect(fs.existsSync(path.join(testDir, ek.filePath))).toBe(true);
  const headers = (await admin('get', `${BASE}/dosyalar/${caseId}`)).body.data.talepler;
- expect(headers).toHaveLength(1); expect(headers[0].pasif).toBe(true); expect(headers[0].metin).toBeUndefined();
+ expect(headers).toHaveLength(1); expect(headers[0].pasif).toBe(true); expect(headers[0].metin).toBe(record.metin);
+ expect(headers[0].istenenEvraklar[0].yuklenememeNedeni).toBe('Saklanacak açıklama');
  const index = (await request(app).get(`${BASE}/public/${t}`)).body.data.talepler;
  expect(index).toHaveLength(1); expect(index[0]).toMatchObject({ _id: record._id, pasif: true }); expect(index[0].metin).toBeUndefined();
  const board = (await admin('get', `${BASE}/dashboard`)).body.data;
@@ -521,9 +523,7 @@ test('pasif talep başlığı görünür, tüm içerik işlemleri kapanır; yeni
  for (const [method, url, body] of [
   ['patch', `${BASE}/talepler/${record._id}`, { metin: 'İzin verilmeyen değişiklik' }],
   ['post', `${BASE}/talepler/${record._id}/yayinla`, {}],
-  ['get', `${BASE}/talepler/${record._id}/ekler/${ek._id}/indir`],
   ['get', `/api/islem-evrak/talepler/${record._id}`],
-  ['get', `/api/islem-evrak/talepler/${record._id}/dosya/${after.yuklenenEvraklar[0]._id}/indir`],
   ['post', `/api/islem-evrak/talepler/${record._id}/varyant`, { varyantKod: '' }],
   ['patch', `${BASE}/talepler/${record._id}/ekler/${ek._id}`, { aciklama: 'Değişmesin' }],
   ['delete', `${BASE}/talepler/${record._id}/ekler/${ek._id}`]
@@ -531,12 +531,28 @@ test('pasif talep başlığı görünür, tüm içerik işlemleri kapanır; yeni
  const kaydet = jest.spyOn(eski, 'dosyaKaydet');
  expect((await admin('post', `${BASE}/talepler/${record._id}/ekler`).attach('dosyalar', Buffer.from('blocked'), { filename: 'x.txt', contentType: 'text/plain' })).status).toBe(409);
  expect(kaydet).not.toHaveBeenCalled();
- expect((await open(t, record._id)).status).toBe(404); expect((await gonder(t, record._id)).status).toBe(404);
+ const yuklenenId = after.yuklenenEvraklar[0]._id;
+ expect((await admin('get', `${BASE}/talepler/${record._id}/ekler/${ek._id}/indir`)).text).toBe('saved-attachment');
+ expect((await admin('get', `/api/islem-evrak/talepler/${record._id}/dosya/${yuklenenId}/indir`)).text).toBe('saved-customer-file');
+ const detail = await open(t, record._id);
+ expect(detail.status).toBe(200); expect(detail.body.data).toMatchObject({ pasif: true, metin: record.metin, gonderimeHazir: false });
+ expect(detail.body.data.uploadToken).toBeUndefined(); expect((await IslemTalebi.findById(record._id)).uploadToken).toBeUndefined();
+ expect(detail.body.data.istenenEvraklar[0].yuklenememeNedeni).toBe('Saklanacak açıklama');
+ expect(detail.body.data.yuklenenEvraklar).toHaveLength(2);
+ expect(JSON.stringify(detail.body.data)).not.toMatch(/filePath|fileUrl|sonIp|mailAlicilar/);
+ const indir = (link, yol) => request(app).get(`${BASE}/public/${link}/talepler/${record._id}/pasif-dosya/${yol}`);
+ expect((await indir(t, `yuklenen/${yuklenenId}`)).text).toBe('saved-customer-file');
+ expect((await indir(t, `ek/${ek._id}`)).text).toBe('saved-attachment');
+ const diger = await token(otherCaseId);
+ expect((await indir(diger, `ek/${ek._id}`)).status).toBe(404);
+ expect((await open(diger, record._id)).status).toBe(404);
+ expect((await gonder(t, record._id)).status).toBe(404);
  expect((await request(app).get(`/api/islem-evrak/public/${child}`)).status).toBe(404);
  expect((await request(app).get(`/api/islem-evrak/public/${child}/mail-eki/${ek._id}`)).status).toBe(404);
  expect((await request(app).get(`/api/islem-evrak/public/${child}/ornek/${record.istenenEvraklar[0]._id}`)).status).toBe(404);
  expect((await request(app).post(`/api/islem-evrak/public/${child}/neden`).send({ istenenEvrakId: record.istenenEvraklar[0]._id, neden: 'Yazılmasın' })).status).toBe(404);
  const restored = await pasif(record._id, false); expect(restored.status).toBe(200);
+ expect((await indir(t, `yuklenen/${yuklenenId}`)).status).toBe(404);
  expect(restored.body.data).toMatchObject({ pasif: false, gonderildi: true, gonderimTarihi: before.evrakTalepGonderimTarihi.toISOString(), metin: record.metin });
  expect(restored.body.data.yuklenenEvraklar).toHaveLength(2); expect(restored.body.data.ekler).toHaveLength(1);
  const fresh = await open(t, record._id); expect(fresh.status).toBe(200); expect(fresh.body.data.uploadToken).not.toBe(child); expect(fresh.body.data.gonderildi).toBe(true);
@@ -549,6 +565,7 @@ test('pasif taslak özel kalır, yönetimden kaldırılabilir ve geçersiz pasif
  expect((await pasif(record._id, 'true')).status).toBe(400);
  expect((await pasif(record._id, true)).status).toBe(200);
  expect((await request(app).get(`${BASE}/public/${t}`)).body.data.talepler).toEqual([]);
+ expect((await open(t, record._id)).status).toBe(404);
  expect((await admin('get', `${BASE}/dosyalar/${caseId}`)).body.data.talepler[0].pasif).toBe(true);
  expect((await admin('delete', `${BASE}/talepler/${record._id}`)).status).toBe(200);
  expect((await IslemTalebi.findById(record._id)).aktif).toBe(false);

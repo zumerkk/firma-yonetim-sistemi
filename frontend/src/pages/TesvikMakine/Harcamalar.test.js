@@ -84,13 +84,11 @@ test('kalem ile üç türde çoklu evrak tek istekte kaydedilir ve kendi grubunu
   expect(screen.queryByLabelText(/Fatura Tarihi/)).toBeNull();
   turSec('Kur Farkı Giderleri');
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-13' } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'F-002' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'F-002' } });
   fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: ' 00042 ' } });
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: '2026-11-17' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '246,25' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF');
-  expect(svc.harcamaEkle).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Fatura PDF')).not.toBeRequired();
   dosyalariSec();
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const ekPenceresi = within(await screen.findByRole('dialog', { name: 'F-002 Evrakları' }));
@@ -143,11 +141,15 @@ test('müşteri yevmiye bilgisiyle harcama ekler ve kaydı düzenleyebilir', asy
   fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
   turSec('Montaj Giderleri');
   fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-13' } });
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'F-001' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'F-001' } });
   fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: '00042' } });
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: '2026-11-17' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1250,75' } });
   fireEvent.change(screen.getByLabelText(/Adınız Soyadınız/), { target: { value: 'Test Kullanıcısı' } });
+  expect(screen.getByLabelText('Fatura PDF')).toBeRequired();
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF');
+  expect(svc.musteriHarcamaEkle).not.toHaveBeenCalled();
   dosyalariSec();
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   const ekPenceresi = within(await screen.findByRole('dialog', { name: 'F-001 Evrakları' }));
@@ -187,7 +189,7 @@ test.each([
   fireEvent.click(await screen.findByRole('button', { name: 'F-001 düzenle' }));
   expect(screen.getByLabelText('Kalem İçeriği')).toHaveValue('İlk fatura açıklaması');
   expect(screen.getByLabelText('Yevmiye No')).toHaveValue('00042');
-  fireEvent.change(screen.getByLabelText(/Fatura Sayısı/), { target: { value: 'F-003' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: 'F-003' } });
   fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1.500,50' } });
   fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: '00043' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
@@ -224,9 +226,7 @@ test('eski eksik kalem yalnız eksik evrakla tamamlanır, başarısız istekte b
   harcamalariAc();
   fireEvent.click(await screen.findByRole('button', { name: 'F-001 düzenle' }));
   fireEvent.change(screen.getByLabelText('Kalem İçeriği'), { target: { value: 'Korunan açıklama' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Yevmiye Kayıt PDF yükleyin.');
-  expect(svc.harcamaGuncelle).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Yevmiye Kayıt PDF')).not.toBeRequired();
   fireEvent.change(screen.getByLabelText('Yevmiye Kayıt PDF'), { target: { files: [new File(['PDF'], 'eksik.pdf')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   expect(await screen.findByText('Yükleme tamamlanamadı.')).toBeInTheDocument();
@@ -252,4 +252,37 @@ test.each(['firma', 'personel'])('müşteri %s kaynağından görünen harcamay�
   fireEvent.click(screen.getByRole('button', { name: 'Sil' }));
   await waitFor(() => expect(screen.queryByRole('cell', { name: 'F-001' })).toBeNull());
   expect(svc.musteriHarcamaSil).toHaveBeenLastCalledWith('musteri-linki', '1', expect.objectContaining({ signal: expect.anything() }));
+});
+
+test.each(['arazi', 'bina', 'diger'])('danışman %s giderini dosya seçmeden kaydeder', async (kategori) => {
+  const kayit = { ...ilk, kategori, evraklar: [] };
+  svc.harcamalariGetir.mockResolvedValue({ kategoriler: { [kategori]: kategoriler.diger }, kalemler: [] });
+  svc.harcamaEkle.mockResolvedValue(kayit);
+  render(<Harcamalar tesvikModel="Tesvik" tesvikId="belge-1" kategori={kategori} baslik="Harcamalar" duzenlenebilir />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Kalem Gir' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  turSec('Montaj Giderleri');
+  fireEvent.change(screen.getByLabelText(/Fatura Tarihi/), { target: { value: '2026-11-13' } });
+  fireEvent.change(screen.getByLabelText(/Fatura No/), { target: { value: kayit.no } });
+  fireEvent.change(screen.getByLabelText(/Kalem Tutarı/), { target: { value: '1250,75' } });
+  expect(screen.getByLabelText('Fatura PDF')).not.toBeRequired();
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await screen.findByRole('button', { name: 'F-001 evrakları' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(svc.harcamaEkle.mock.calls[0][2]).toMatchObject({ kategori, no: 'F-001', istekId: expect.any(String) });
+});
+
+test('kaldırılan gider türü mevcut faturalarda okunur ama yeni girişte seçilemez', async () => {
+  const eski = { id: 'harcamaBelgesi', etiket: 'Harcama Belgesi Giderleri (eski kayıt)' };
+  svc.harcamalariGetir.mockResolvedValue({
+    kategoriler: { diger: { ...kategoriler.diger, eskiAltKategoriler: [eski] } },
+    kalemler: [{ ...ilk, altKategori: eski.id }]
+  });
+  harcamalariAc();
+  expect(await screen.findByText(eski.etiket)).toBeInTheDocument();
+  expect(screen.getByText('F-001')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Kalem Gir' }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Harcama Türü/ }));
+  expect(screen.queryByRole('option', { name: eski.etiket })).not.toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Kur Farkı Giderleri' })).toBeInTheDocument();
 });

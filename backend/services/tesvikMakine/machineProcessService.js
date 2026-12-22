@@ -28,7 +28,7 @@ const { yevmiyeKaydiniOku } = require('../../utils/yevmiyeKaydi');
 const { zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
 
 const { MACHINE_STATUS } = status;
-const FATURA_EVRAK_OZEL_ALANLARI = '+faturalar.evraklar.depo +faturalar.evraklar.istekId +faturalar.evraklar.istekOzeti +silinenFaturaKalemleri';
+const FATURA_EVRAK_OZEL_ALANLARI = '+faturalar.istekOzeti +faturalar.evraklar.depo +faturalar.evraklar.istekId +faturalar.evraklar.istekOzeti +silinenFaturaKalemleri';
 
 // ───────────────────────── Yardımcılar ─────────────────────────
 function reminderDays() {
@@ -453,7 +453,7 @@ async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel',
     ...girdi, ...yevmiyeKaydiniOku(girdi), finansalKiralamaMi, _id: kalemId, kaynak, tutarParaBirimi, malBedeliTl: undefined, girisTarihi: new Date(),
     girenAdi: girenAdi || (user && user.adSoyad) || ''
   });
-  if (!kalem) throw faturaHatasi('Fatura tarihi, sayısı, içeriği veya tutarından en az birini girin.');
+  if (!kalem) throw faturaHatasi('Fatura tarihi, numarası, içeriği veya tutarından en az birini girin.');
   if (kalem.tutar < 0 || kalem.adet < 0) throw faturaHatasi('Tutar ve adet eksi olamaz.');
   const kim = kaynak === 'firma' ? `Firma${kalem.girenAdi ? ` — ${kalem.girenAdi}` : ''}` : '';
   return faturaKaydiniBitir(proc, (p) => {
@@ -462,11 +462,11 @@ async function faturaKalemiEkle(proc, girdi, { user = null, kaynak = 'personel',
     }
     const mevcut = kalemId && p.faturalar.id(kalemId);
     if (mevcut) {
-      if (!istekOzeti || mevcut.evraklar[0]?.istekOzeti !== istekOzeti) throw faturaHatasi('Bu kayıt kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
+      if (!istekOzeti || (mevcut.istekOzeti || mevcut.evraklar[0]?.istekOzeti) !== istekOzeti) throw faturaHatasi('Bu kayıt kimliği farklı bir kalem için kullanılmış.', 'FATURA_CAKISMA');
       return;
     }
     if (zorunluEvrak) zorunluEvraklariDogrula(p.listType, evraklar, { finansalKiralamaMi });
-    p.faturalar.push({ ...kalem, evraklar });
+    p.faturalar.push({ ...kalem, evraklar, istekOzeti });
   }, `Fatura kalemi eklendi${kalem.no ? `: ${kalem.no}` : ''}${kim ? ` (${kim})` : ''}`, user, kim, undefined, yetkiyiDogrula);
 }
 

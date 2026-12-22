@@ -89,12 +89,13 @@ test('gerçekleşme tablosu aktif TL kalemleri toplar ve kur farkını genel top
 
   const { body: { data } } = await oku().expect(200);
   const [arazi, bina, diger] = data.gruplar;
-  expect(data.gruplar.map(({ id, toplam }) => [id, toplam])).toEqual([['arazi', 12.70], ['bina', 53.55], ['diger', 21.53]]);
+  expect(data.gruplar.map(({ id, toplam }) => [id, toplam])).toEqual([['arazi', 15.20], ['bina', 55.05], ['diger', 22.03]]);
   expect(arazi.satirlar.find((satir) => satir.id === 'faizKarPayi').tutar).toBe(0.20);
-  expect(bina.satirlar.find((satir) => satir.id === 'yerAltiGalerileri').tutar).toBe(3.30);
+  expect(bina.satirlar.find((satir) => satir.id === 'eskiGiderler').tutar).toBe(3.30);
   expect(diger.satirlar.find((satir) => satir.id === 'montaj').tutar).toBe(10.30);
   expect(diger.satirlar.find((satir) => satir.id === 'ithalatGumrukleme').tutar).toBe(0);
-  expect(data.gruplar.flatMap(({ satirlar }) => satirlar).some(({ id }) => id === 'kurFarki')).toBe(false);
+  expect(data.gruplar.map(({ satirlar }) => satirlar.find(({ id }) => id === 'kurFarki').tutar)).toEqual([2.50, 1.50, 0.50]);
+  expect(diger.satirlar.find(({ id }) => id === 'eskiGiderler').tutar).toBe(10);
   expect(data).toMatchObject({ yerli: 111.45, ithal: 202.50, kurFarki: 4.50, toplam: 406.23, cevrilmemisIthalKalemSayisi: 2 });
   expect(data.kalemler.reduce((toplam, { tutar }) => toplam + Math.round(tutar * 100), 0)).toBe(40623);
   expect(data.kalemler).toContainEqual({

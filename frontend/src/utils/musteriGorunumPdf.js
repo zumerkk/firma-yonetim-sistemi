@@ -14,6 +14,7 @@
 
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { aktifMakineler } from './makineSirasi';
 import { birimEtiketi, finansalKiralamaEtiketi, kullanilmisEtiketi } from './makineFormat';
 import { disaAktarimAdi, etiketNormalle } from './disaAktarimAdi';
 import { kunyeBolumleri } from './belgeKunye';
@@ -260,7 +261,7 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     });
     bilgiTablosu(govde);
   };
-  const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik);
+  const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik, secenek.tur);
   bolum('6. Finansal Bilgiler'); y += 6;
   finansalTablo(finSol);
   finansalTablo(finSag);
@@ -303,7 +304,7 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
   // ── Makine listeleri: HER BİRİ YENİ SAYFADA, BAŞLIKLI ───────────────────
   // Müşterinin asıl şikayeti buydu: Excel'den PDF'e çevirince listelerin
   // hangisi yerli hangisi ithal olduğu anlaşılmıyordu.
-  const yerli = tesvik.makineListeleri?.yerli || [];
+  const yerli = aktifMakineler(tesvik.makineListeleri?.yerli || []);
   const yerliSilinen = secenek.silinenler?.yerli || [];
   const yerliSatir = (m) => [
     str(m.siraNo), str(m.makineId), str(m.adiVeOzelligi),
@@ -325,7 +326,7 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     );
   }
 
-  const ithal = tesvik.makineListeleri?.ithal || [];
+  const ithal = aktifMakineler(tesvik.makineListeleri?.ithal || []);
   const ithalSilinen = secenek.silinenler?.ithal || [];
   const ithalSatir = (m) => [
     str(m.siraNo), str(m.gtipKodu), str(m.adiVeOzelligi), num(m.miktar),

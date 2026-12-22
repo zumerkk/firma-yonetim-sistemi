@@ -68,11 +68,13 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
   }, [tesvikModel, tesvikId, musteriToken, yenileme, yeniden]);
 
   const altKategoriler = veri?.kategoriler?.[kategori]?.altKategoriler || [];
+  const eskiTurler = veri?.kategoriler?.[kategori]?.eskiAltKategoriler || [];
   const kalemler = (veri?.kalemler || []).filter((k) => k.kategori === kategori);
   const kalemSiralari = new Map(kalemler.map((k, i) => [k._id, i + 1]));
   const secili = kalemler.find((k) => k._id === pencere?.id);
+  const formTurleri = [...altKategoriler, ...eskiTurler.filter(({ id }) => secili?.altKategori === id)];
   const tutarGecerli = form.tutar >= 0.01 && /^\d{1,13}(?:\.\d{1,2})?$/.test(String(form.tutar));
-  const formGecerli = altKategoriler.some(({ id }) => id === form.altKategori)
+  const formGecerli = formTurleri.some(({ id }) => id === form.altKategori)
     && form.tarih && form.no.trim() && tutarGecerli && Number(form.adet) >= 0 && (!musteriToken || secili || giren.trim());
 
   const formHatasiniTemizle = () => {
@@ -136,7 +138,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
   const kaydet = (event) => {
     event.preventDefault();
     if (!kalemEklenebilir || !formGecerli || (secili && !kalemDuzenlenebilir(secili))) return;
-    const eksik = eksikEvrakMesaji({ dosyalar, evraklar: secili?.evraklar });
+    const eksik = musteriToken && eksikEvrakMesaji({ dosyalar, evraklar: secili?.evraklar });
     if (eksik) { setPencereHatasi(eksik); return; }
     const yeniDosyaVar = Object.values(dosyalar).some((liste) => liste.length);
     islemYap('kalem', async (signal) => {
@@ -181,7 +183,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
       }
       if (signal.aborted) return;
       kalemiYansit(sonuc);
-      if (evrakEklenebilir(sonuc)) pencereAc('evrak', sonuc);
+      if (evrakEklenebilir(sonuc) && (musteriToken || sonuc.evraklar?.length)) pencereAc('evrak', sonuc);
       else setPencere(null);
     }, setPencereHatasi, 'Harcama kalemi kaydedilemedi.');
   };
@@ -227,13 +229,13 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
         <Table size="small" aria-label={`${baslik} kalemleri`} sx={{ minWidth: 860 }}>
           <TableHead>
             <TableRow>
-              <TableCell>Sıra</TableCell><TableCell>Fatura Tarihi</TableCell><TableCell>Fatura Sayısı</TableCell>
+              <TableCell>Sıra</TableCell><TableCell>Fatura Tarihi</TableCell><TableCell>Fatura No</TableCell>
               <TableCell>Yevmiye No</TableCell><TableCell>Yevmiye Tarihi</TableCell>
               <TableCell>Kalem İçeriği</TableCell><TableCell align="right">Adet</TableCell>
               <TableCell align="right">Kalem Tutarı (TL)</TableCell><TableCell>İşlemler</TableCell>
             </TableRow>
           </TableHead>
-          {altKategoriler.map(({ id, etiket }) => {
+          {[...altKategoriler, ...eskiTurler].map(({ id, etiket }) => {
             const satirlar = kalemler.filter((k) => k.altKategori === id);
             if (!satirlar.length) return null;
             return <TableBody key={id}>
@@ -282,12 +284,12 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
           <DialogContent dividers>
             <TextField select fullWidth required size="small" label="Harcama Türü" value={form.altKategori} disabled={!!islem}
               onChange={(event) => formAlani('altKategori', event.target.value)}>
-              {altKategoriler.map(({ id, etiket }) => <MenuItem key={id} value={id}>{etiket}</MenuItem>)}
+              {formTurleri.map(({ id, etiket }) => <MenuItem key={id} value={id}>{etiket}</MenuItem>)}
             </TextField>
             {form.altKategori && <Grid container spacing={2} sx={{ mt: 0.5 }}>
               <Grid item xs={12} sm={6}><TextField type="date" label="Fatura Tarihi" size="small" fullWidth required
                 InputLabelProps={{ shrink: true }} value={form.tarih} disabled={!!islem} onChange={(e) => formAlani('tarih', e.target.value)} /></Grid>
-              <Grid item xs={12} sm={6}><TextField label="Fatura Sayısı" size="small" fullWidth required inputProps={{ maxLength: 100 }}
+              <Grid item xs={12} sm={6}><TextField label="Fatura No" size="small" fullWidth required inputProps={{ maxLength: 100 }}
                 value={form.no} disabled={!!islem} onChange={(e) => formAlani('no', e.target.value)} /></Grid>
               <Grid item xs={12} sm={6}><TextField label="Yevmiye No" size="small" fullWidth inputProps={{ maxLength: 100 }}
                 value={form.yevmiyeNo} disabled={!!islem} onChange={(e) => formAlani('yevmiyeNo', e.target.value)} /></Grid>
@@ -307,7 +309,7 @@ export default function Harcamalar({ tesvikModel, tesvikId, musteriToken, katego
                   value={giren} disabled={!!islem} autoComplete="off" onChange={(e) => { setGiren(e.target.value); formHatasiniTemizle(); }} />
               </Grid>}
               <Grid item xs={12}>
-                <KalemEvrakGirdileri dosyalar={dosyalar} evraklar={secili?.evraklar} disabled={!!islem}
+                <KalemEvrakGirdileri dosyalar={dosyalar} evraklar={secili?.evraklar} disabled={!!islem} zorunlu={!!musteriToken}
                   onChange={(secim) => { setDosyalar(secim); formHatasiniTemizle(); }} />
               </Grid>
             </Grid>}

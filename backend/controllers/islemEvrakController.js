@@ -472,7 +472,7 @@ exports.talepOrnekDosyaYukle = wrap(async (req, res) => {
 // backend'e değil; SPA catch-all index.html döndürünce dosya yerine HTML iniyordu.
 // Çözüm, kardeş modüldeki (tesvikMakine) desenin aynısı: auth'lu indirme ucu + blob.
 exports.talepDosyaIndir = wrap(async (req, res) => {
-  const talep = await talepBul(req.params.id);
+  const talep = await talepBul(req.params.id, { pasifDahil: true });
   const { dosyaId } = req.params;
 
   // Aynı uç hem firmanın yüklediği evrakları hem de örnek/şablon dosyaları verir
@@ -504,7 +504,7 @@ exports.talepDosyaIndir = wrap(async (req, res) => {
 // ekleyebilirsek çok işimize yarar." Dosyalar istenen evrak adına göre klasörlenir. Alınamayan dosya
 // ZIP'i düşürmez: adı ALINAMAYAN_DOSYALAR.txt içine yazılır (kullanıcı eksik olduğunu görsün).
 exports.talepTopluIndir = wrap(async (req, res) => {
-  const talep = await talepBul(req.params.id);
+  const talep = await talepBul(req.params.id, { pasifDahil: true });
   const dosyalar = talep.yuklenenEvraklar || [];
   if (!dosyalar.length) { const e = new Error('İndirilecek evrak yok.'); e.code = 'BAD_INPUT'; throw e; }
   await svc.topluZipYaz(talep, res);
@@ -600,57 +600,59 @@ exports.talepLinkUret = wrap(async (req, res) => {
 // Firmanın bir talebe ekleyebileceği belge sayısı (yükleme sayfasındaki "+ Ek belge")
 const EK_BELGE_SINIRI = 20;
 
+function publicTalepVerisi(talep) {
+  const yanitDurumlari = talep.evrakTalepSistemi ? new Map(require('../utils/evrakTalepDurumu').evrakTalepYanitlari(talep)
+    .map(({ evrak, dosyaGeldi, aciklamaGecerli }) => [String(evrak._id), { dosyaGeldi, aciklamaGecerli }])) : null;
+  // Eski kayıttaki mailGovdesi gönderimden sonra değişmiş bir taslak olabilir.
+  // Yalnız SMTP tarafından kabul edilen gönderimin ayrı kopyası paylaşılır.
+  const gonderilenMail = !talep.evrakTalepSistemi && talep.sonGonderilenMail?.tarih ? talep.sonGonderilenMail : null;
+  // Alıcılar, personel notları ve SMTP kayıtları public cevaba dahil edilmez.
+  return {
+    firmaAdi: talep.firmaAdi,
+    islemAdi: talep.islemTuruAdi,
+    varyantAd: talep.varyantAd || '',
+    ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
+      talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
+      ...require('../utils/evrakTalepDurumu').evrakTalepOzeti(talep),
+      ekler: (talep.mailEkleri || []).map((e) => ({ id: e._id, _id: e._id, dosyaAdi: e.dosyaAdi,
+        aciklama: e.aciklama || '', mimeType: e.mimeType, fileSize: e.fileSize })) }),
+    gonderilenMail: gonderilenMail ? {
+      konu: gonderilenMail.konu || '',
+      govde: htmlMi(gonderilenMail.govde) ? htmlTemizle(gonderilenMail.govde) : (gonderilenMail.govde || ''),
+      tarih: gonderilenMail.tarih
+    } : null,
+    // Bütün gönderilmiş mailler (en yeni önce) ve her birinin linke konmuş ekleri — müşteri (23.10.2026)
+    gonderilenMailler: talep.evrakTalepSistemi ? [] : svc.firmaIcinGonderilenMailler(talep),
+    // Maile yazılmayan evrak firmaya da gösterilmez: aksi halde firma, mailde
+    // hiç bahsedilmeyen bir belgeyi portalde görüp kafası karışıyordu.
+    istenenEvraklar: (talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e) => ({
+      id: e._id, ad: e.ad, aciklama: e.aciklama, zorunlu: e.zorunlu, geldiMi: e.geldiMi, yuklenememeNedeni: e.yuklenememeNedeni || '',
+      ...(yanitDurumlari && yanitDurumlari.get(String(e._id))),
+      // Personel "eksik / hatalı" dediyse firma bunu ve notunu görür; yeni dosya gelene kadar bekler
+      tekrarIstendi: !!e.tekrarIstemeTarihi && !e.geldiMi,
+      tekrarIstemeNotu: e.tekrarIstemeTarihi ? (e.tekrarIstemeNotu || '') : '',
+      ornekDosyaVar: svc.ornekDosyalari(e).length > 0,
+      ornekDosyaAdi: svc.ornekDosyalari(e)[0]?.dosyaAdi || '',
+      ornekDosyalar: svc.ornekDosyalari(e).map((o, indeks) => ({ indeks, dosyaAdi: o.dosyaAdi || 'Örnek dosya' }))
+    })),
+    // Firmanın kendi eklediği belgeler — yalnız bu talepte görünür
+    ekBelgeler: (talep.firmaEkBelgeleri || []).map((b) => ({
+      id: b._id, ad: b.ad,
+      geldiMi: (talep.yuklenenEvraklar || []).some((y) => String(y.istenenEvrakId || '') === String(b._id))
+    })),
+    ekBelgeSiniri: EK_BELGE_SINIRI,
+    maxUploadMB: Number(process.env.MAX_UPLOAD_MB) || 100
+  };
+}
+exports.publicTalepVerisi = publicTalepVerisi;
+
 exports.publicBilgi = async (req, res) => {
   try {
     const sonuc = await svc.resolveByToken(req.params.token);
     if (!sonuc) return res.status(404).json({ success: false, message: 'Bağlantı bulunamadı veya geçersiz.' });
     if (sonuc.expired) return res.status(410).json({ success: false, message: 'Bağlantının süresi dolmuş. Lütfen yetkiliyle iletişime geçin.' });
     const { talep } = sonuc;
-    const yanitDurumlari = talep.evrakTalepSistemi ? new Map(require('../utils/evrakTalepDurumu').evrakTalepYanitlari(talep)
-      .map(({ evrak, dosyaGeldi, aciklamaGecerli }) => [String(evrak._id), { dosyaGeldi, aciklamaGecerli }])) : null;
-    // Eski kayıttaki mailGovdesi gönderimden sonra değişmiş bir taslak olabilir.
-    // Yalnız SMTP tarafından kabul edilen gönderimin ayrı kopyası paylaşılır.
-    const gonderilenMail = !talep.evrakTalepSistemi && talep.sonGonderilenMail?.tarih ? talep.sonGonderilenMail : null;
-    // Alıcılar, personel notları ve SMTP kayıtları public cevaba dahil edilmez.
-    res.json({
-      success: true,
-      data: {
-        firmaAdi: talep.firmaAdi,
-        islemAdi: talep.islemTuruAdi,
-        varyantAd: talep.varyantAd || '',
-        ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
-          talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
-          ...require('../utils/evrakTalepDurumu').evrakTalepOzeti(talep),
-          ekler: (talep.mailEkleri || []).map((e) => ({ id: e._id, _id: e._id, dosyaAdi: e.dosyaAdi,
-            aciklama: e.aciklama || '', mimeType: e.mimeType, fileSize: e.fileSize })) }),
-        gonderilenMail: gonderilenMail ? {
-          konu: gonderilenMail.konu || '',
-          govde: htmlMi(gonderilenMail.govde) ? htmlTemizle(gonderilenMail.govde) : (gonderilenMail.govde || ''),
-          tarih: gonderilenMail.tarih
-        } : null,
-        // Bütün gönderilmiş mailler (en yeni önce) ve her birinin linke konmuş ekleri — müşteri (23.10.2026)
-        gonderilenMailler: talep.evrakTalepSistemi ? [] : svc.firmaIcinGonderilenMailler(talep),
-        // Maile yazılmayan evrak firmaya da gösterilmez: aksi halde firma, mailde
-        // hiç bahsedilmeyen bir belgeyi portalde görüp kafası karışıyordu.
-        istenenEvraklar: (talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e) => ({
-          id: e._id, ad: e.ad, aciklama: e.aciklama, zorunlu: e.zorunlu, geldiMi: e.geldiMi, yuklenememeNedeni: e.yuklenememeNedeni || '',
-          ...(yanitDurumlari && yanitDurumlari.get(String(e._id))),
-          // Personel "eksik / hatalı" dediyse firma bunu ve notunu görür; yeni dosya gelene kadar bekler
-          tekrarIstendi: !!e.tekrarIstemeTarihi && !e.geldiMi,
-          tekrarIstemeNotu: e.tekrarIstemeTarihi ? (e.tekrarIstemeNotu || '') : '',
-          ornekDosyaVar: svc.ornekDosyalari(e).length > 0,
-          ornekDosyaAdi: svc.ornekDosyalari(e)[0]?.dosyaAdi || '',
-          ornekDosyalar: svc.ornekDosyalari(e).map((o, indeks) => ({ indeks, dosyaAdi: o.dosyaAdi || 'Örnek dosya' }))
-        })),
-        // Firmanın kendi eklediği belgeler — yalnız bu talepte görünür
-        ekBelgeler: (talep.firmaEkBelgeleri || []).map((b) => ({
-          id: b._id, ad: b.ad,
-          geldiMi: (talep.yuklenenEvraklar || []).some((y) => String(y.istenenEvrakId || '') === String(b._id))
-        })),
-        ekBelgeSiniri: EK_BELGE_SINIRI,
-        maxUploadMB: Number(process.env.MAX_UPLOAD_MB) || 100
-      }
-    });
+    res.json({ success: true, data: publicTalepVerisi(talep) });
   } catch (err) {
     console.error('🚨 [islemEvrak] publicBilgi:', err && err.message);
     res.status(500).json({ success: false, message: 'Bilgi alınamadı.' });

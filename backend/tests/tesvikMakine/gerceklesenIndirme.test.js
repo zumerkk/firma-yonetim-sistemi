@@ -119,7 +119,7 @@ test.each(['Tesvik', 'YeniTesvik'])('%s: yerli orijinal 6 ve 8 sırası, tüm ka
   const ws = wb.getWorksheet('Gerçekleşen Liste');
   expect(values(ws, 'Sıra No')).toEqual([6, 6, 8]);
   expect(values(ws, 'Klasör')).toEqual(['000601576169', '000601576169', '000801576169']);
-  expect(values(ws, 'Fatura Sayısı')).toEqual(['=HYPERLINK("evil")', 'F-6-2', 'F-8']);
+  expect(values(ws, 'Fatura No')).toEqual(['=HYPERLINK("evil")', 'F-6-2', 'F-8']);
   expect(values(ws, 'Yevmiye No')).toEqual(['00027', '00027', '00027']);
   expect(values(ws, 'Tutar TL')).toEqual([1250.75, 1250.75, 1250.75]);
   expect(values(ws, 'Finansal Kiralama')).toEqual(['Evet', 'Hayır', 'Hayır']);
@@ -170,7 +170,7 @@ test.each([['diger', '03', ['montaj', 'etutProje']], ['bina', '04', ['anaBina', 
   const zip = new AdmZip((await indir(liste).expect(200)).body);
   const ws = (await workbook(zip)).getWorksheet('Gerçekleşen Liste');
   expect(values(ws, 'Klasör')).toEqual([`0001${code}576169`, `0002${code}576169`]);
-  expect(values(ws, 'Fatura Sayısı')).toEqual(['G-1', 'G-2']);
+  expect(values(ws, 'Fatura No')).toEqual(['G-1', 'G-2']);
   datesAreExcelDates(ws, 'Fatura Tarihi', ['2026-11-01', '2025-01-01']);
   datesAreExcelDates(ws, 'Yevmiye Tarihi', ['2026-11-02', '2026-11-02']);
   expect(zip.getEntries().filter((e) => !e.isDirectory)).toHaveLength(7);

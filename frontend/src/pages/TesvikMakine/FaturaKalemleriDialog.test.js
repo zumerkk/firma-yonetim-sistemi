@@ -75,7 +75,22 @@ test('salt okunur yerli fatura kaleminin birden çok evrakı türüne göre gör
   expect(screen.getByRole('button', { name: 'baska.xml indir' })).toBeInTheDocument();
 });
 
-test('yerli kalem kaydetmeden önce üç tür evrak ister; seçilen çoklu dosyalar tek istekte gider', async () => {
+test.each([['local', 'Fatura No', 'Fatura PDF'], ['import', 'Beyanname No', 'Beyanname PDF']])(
+  '%s kalemi danışman tarafından evraksız kaydedilebilir', async (listType, etiket, dosyaEtiketi) => {
+    kur({ makine: { ...makine, listType } });
+    await screen.findByRole('button', { name: 'F-3 evrakları' });
+    expect(screen.getByLabelText(dosyaEtiketi)).not.toBeRequired();
+    expect(screen.queryByText('Zorunlu Evraklar')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(etiket), { target: { value: 'EVRAKSIZ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await screen.findByText('Kalem kaydedildi');
+    expect(api.post).toHaveBeenLastCalledWith('/tesvik-makine/process/surec-1/fatura-kalemleri',
+      expect.objectContaining({ no: 'EVRAKSIZ', istekId: expect.any(String) }));
+    expect(uploadPost).not.toHaveBeenCalled();
+  }
+);
+
+test('yerli kalem için seçilen çoklu dosyalar tek istekte gider', async () => {
   const yeni = { _id: 'yeni', no: 'F-YENI', kaynak: 'personel', yevmiyeNo: '000041', yevmiyeTarihi: '2026-11-12' };
   const dosyaGruplari = [
     ['Fatura PDF', 'faturaPdf', 'fatura_pdf', ['fatura-1.pdf', 'fatura-2.pdf']],
@@ -86,13 +101,9 @@ test('yerli kalem kaydetmeden önce üç tür evrak ister; seçilen çoklu dosya
   uploadPost.mockResolvedValueOnce({ data: { data: { yeniKalemId: yeni._id, faturalar: [...surec.faturalar, { ...yeni, evraklar }] } } });
   kur();
   await screen.findByRole('button', { name: 'F-3 evrakları' });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Fatura Sayısı' }), { target: { value: yeni.no } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Fatura No' }), { target: { value: yeni.no } });
   fireEvent.change(screen.getByLabelText('Yevmiye No'), { target: { value: yeni.yevmiyeNo } });
   fireEvent.change(screen.getByLabelText('Yevmiye Tarihi'), { target: { value: yeni.yevmiyeTarihi } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura PDF, Fatura XML, Yevmiye Kayıt PDF');
-  expect(api.post).toHaveBeenCalledTimes(1);
-  expect(uploadPost).not.toHaveBeenCalled();
   dosyaGruplari.forEach(([etiket, , , adlar]) => {
     const input = screen.getByLabelText(etiket);
     expect(input).toHaveAttribute('multiple');
@@ -228,7 +239,7 @@ test('pencere kapandığında bekleyen evrak iptal olur ve geç yanıt açılmaz
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 
-test('ithal TL kalemi üç zorunlu evrak türüyle birlikte tek istekte kaydedilir', async () => {
+test('ithal TL kalemi üç evrak türüyle birlikte tek istekte kaydedilir', async () => {
   const eski = { _id: 'eski', no: 'B-ESKI', tutar: 75, tutarParaBirimi: 'EUR', kaynak: 'personel' , evraklar: ithalEkler };
   const yeni = { _id: 'yeni', no: 'B-YENI', tutar: 1250.25, tutarParaBirimi: 'TRY', kaynak: 'personel', evraklar: ithalEkler };
   api.post.mockResolvedValueOnce({ data: { data: { _id: 'surec-1', currency: 'EUR', faturalar: [eski] } } });
@@ -238,9 +249,6 @@ test('ithal TL kalemi üç zorunlu evrak türüyle birlikte tek istekte kaydedil
   expect(screen.getByText('4 ADET')).toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: 'Beyanname No' }), { target: { value: 'B-YENI' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Kalem Tutarı – Mal Bedeli TL' }), { target: { value: '1.250,25' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Beyanname PDF, Yurt Dışı Fatura PDF, Yevmiye Kaydı PDF');
-  expect(uploadPost).not.toHaveBeenCalled();
   for (const etiket of ['Beyanname PDF', 'Yurt Dışı Fatura PDF', 'Yevmiye Kaydı PDF']) {
     fireEvent.change(screen.getByLabelText(etiket), { target: { files: [new File(['sentetik'], `${etiket}.pdf`)] } });
   }
@@ -310,9 +318,7 @@ test('eksik eski kalem dosyasıyla düzenlenir, yükleme hatasında bilgiler ve 
   kur();
   fireEvent.click(await screen.findByRole('button', { name: 'F-ESKI düzelt' }));
   fireEvent.change(screen.getByLabelText('Kalem İçeriği'), { target: { value: 'Korunacak açıklama' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Yevmiye Kayıt PDF yükleyin.');
-  expect(api.patch).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Yevmiye Kayıt PDF')).not.toBeRequired();
   fireEvent.change(screen.getByLabelText('Yevmiye Kayıt PDF'), { target: { files: [new File(['PDF'], 'tamamla.pdf')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   expect(await screen.findByText('Depolama hatası')).toBeInTheDocument();
@@ -332,10 +338,9 @@ test('personel finansal kiralama onayıyla XML olmadan yerli kalem kaydeder ve d
   uploadPost.mockResolvedValueOnce({ data: { data: { faturalar: [kiralama] } } });
   kur();
   await screen.findByRole('cell', { name: 'F-1' });
-  fireEvent.change(screen.getByLabelText('Fatura Sayısı'), { target: { value: 'FK-1' } });
+  fireEvent.change(screen.getByLabelText('Fatura No'), { target: { value: 'FK-1' } });
   for (const etiket of ['Fatura PDF', 'Yevmiye Kayıt PDF']) fireEvent.change(screen.getByLabelText(etiket), { target: { files: [new File(['PDF'], 'ek.pdf')] } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura XML');
+  expect(screen.getByLabelText('Fatura XML')).not.toBeRequired();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' }));
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
   await screen.findByRole('cell', { name: 'FK-1' });
@@ -346,7 +351,9 @@ test('personel finansal kiralama onayıyla XML olmadan yerli kalem kaydeder ve d
   const onay = screen.getByRole('checkbox', { name: 'Finansal Kiralama İse' });
   expect(onay).toBeChecked();
   fireEvent.click(onay);
+  api.patch.mockResolvedValueOnce({ data: { data: { faturalar: [{ ...kiralama, finansalKiralamaMi: false }] } } });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Eksik evraklar: Fatura XML');
-  expect(api.patch).not.toHaveBeenCalled();
+  await screen.findByText('Kalem güncellendi');
+  expect(api.patch).toHaveBeenCalledWith('/tesvik-makine/process/surec-1/fatura-kalemleri/kiralama',
+    expect.objectContaining({ finansalKiralamaMi: false }));
 });

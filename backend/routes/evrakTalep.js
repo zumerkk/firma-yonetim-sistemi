@@ -9,6 +9,7 @@ router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store');
 
 router.get('/public/:token', ctrl.publicListe);
 router.post('/public/:token/talepler/:id/ac', ctrl.publicAc);
+router.get('/public/:token/talepler/:id/pasif-dosya/:tur/:dosyaId', ctrl.publicPasifDosya);
 router.post('/public/:token/talepler/:id/gonder', ctrl.publicGonder);
 router.use(authenticate);
 router.get('/dashboard', ctrl.dashboard);

@@ -211,13 +211,13 @@ test('silme ve yükleme aktif tokenın belge sınırlarında kalır', async () =
   expect((await HarcamaKalemi.findById(gider.id)).tutar).toBe(125);
 });
 
-test.each(['Tesvik', 'YeniTesvik'])('%s: yerli finansal kiralama yalnız XML ekinden muaftır, seçim kaydolur ve kaldırılırken XML gerekir', async (model) => {
+test.each(['Tesvik', 'YeniTesvik'])('%s: finansal kiralamada müşteri için yalnız XML muafiyeti uygulanır, danışman için ekler isteğe bağlıdır', async (model) => {
   for (const staff of [false, true]) {
     const proc = await mps.ensureProcess({ tesvikModel: model, tesvikId: belgeId, rowId: 'Y1', listType: 'local' });
     const yol = staff ? `/api/tesvik-makine/process/${proc.id}/fatura-kalemleri` : `${publicYol(model)}/fatura-kalemi`;
     const data = { ...veri, rowId: 'Y1', listType: 'local', finansalKiralamaMi: true, istekId: `kiralama-${staff}-istek` };
-    const eksik = await giris('post', yol, data, { staff, alanlar: ['faturaPdf'] }).expect(400);
-    expect(eksik.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['yevmiye_pdf']);
+    const eksik = await giris('post', yol, { ...data, istekId: 'kiralama-eksik-evrak' }, { staff, alanlar: ['faturaPdf'] }).expect(staff ? 200 : 400);
+    if (!staff) expect(eksik.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['yevmiye_pdf']);
     const ilk = await giris('post', yol, data, { staff, alanlar: ['faturaPdf', 'yevmiyePdf'] }).expect(200);
     const id = ilk.body.data.yeniKalemId;
     const kayitlariAl = (cevap) => staff ? cevap.body.data.faturalar : cevap.body.data.kalemler;
@@ -226,9 +226,9 @@ test.each(['Tesvik', 'YeniTesvik'])('%s: yerli finansal kiralama yalnız XML eki
     const duzelt = staff ? `${yol}/${id}` : `${publicYol(model)}/fatura-kalemi/${id}`;
     const patch = (govde) => { const req = request(sunucu).patch(duzelt); return (staff ? req.auth(staffToken, { type: 'bearer' }) : req).send({ rowId: 'Y1', listType: 'local', ...govde }); };
     expect(kayitlariAl(await patch({ tutar: 200 }).expect(200)).find((k) => k._id === id)).toMatchObject({ finansalKiralamaMi: true, tutar: 200 });
-    const kaldir = await patch({ finansalKiralamaMi: false }).expect(400);
-    expect(kaldir.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['fatura_xml']);
-    expect((await MachineProcess.findById(proc.id)).faturalar.id(id).finansalKiralamaMi).toBe(true);
+    const kaldir = await patch({ finansalKiralamaMi: false }).expect(staff ? 200 : 400);
+    if (!staff) expect(kaldir.body.eksikEvraklar.map(({ tur }) => tur)).toEqual(['fatura_xml']);
+    expect((await MachineProcess.findById(proc.id)).faturalar.id(id).finansalKiralamaMi).toBe(!staff);
     await giris('patch', duzelt, { rowId: 'Y1', listType: 'local', finansalKiralamaMi: false, istekId: `kiralama-kaldir-${staff}` }, { staff, alanlar: ['faturaXml'] }).expect(200);
     const son = (await MachineProcess.findById(proc.id)).faturalar.id(id);
     expect(son.finansalKiralamaMi).toBe(false);

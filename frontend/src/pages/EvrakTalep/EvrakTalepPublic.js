@@ -15,6 +15,31 @@ import { hataMesaji } from '../../utils/hataMesaji';
 const kimlik = (v) => String(v?._id || v?.id || v || '');
 const tarih = (d) => d ? new Date(d).toLocaleString('tr-TR') : '';
 
+function PasifEvraklar({ detay, dosyaAc }) {
+  const dosyaDugmeleri = (dosya, tur, id) => <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
+    <Button startIcon={<VisibilityIcon />} size="small" onClick={() => dosyaAc(detay, dosya, true, tur, id)}>{dosya.dosyaAdi}</Button>
+    <Button startIcon={<DownloadIcon />} size="small" aria-label={`${dosya.dosyaAdi} indir`}
+      onClick={() => dosyaAc(detay, dosya, false, tur, id)}>İndir</Button>
+  </Stack>;
+  return <Paper variant="outlined" sx={{ p: 2, overflowWrap: 'anywhere' }}>
+    <Typography variant="subtitle2" fontWeight={700}>İstenen Evraklar</Typography>
+    {(detay.istenenEvraklar || []).map((e) => <Box key={e.id} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
+      <Typography variant="body2" fontWeight={600}>{e.ad}</Typography>
+      {e.aciklama && <Typography variant="body2" color="text.secondary">{e.aciklama}</Typography>}
+      {e.yuklenememeNedeni && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>Bilgi notu: {e.yuklenememeNedeni}</Typography>}
+      {e.tekrarIstemeNotu && <Typography variant="body2">Tekrar isteme notu: {e.tekrarIstemeNotu}</Typography>}
+      {(e.ornekDosyalar || []).map((o) => <Box key={o.indeks}>{dosyaDugmeleri(o, 'ornek', e.id)}</Box>)}
+    </Box>)}
+    {!!detay.ekBelgeler?.length && <Typography variant="subtitle2" fontWeight={700} sx={{ mt: 2 }}>Ek Belgeler</Typography>}
+    {(detay.ekBelgeler || []).map((e) => <Typography key={e.id} variant="body2">{e.ad}</Typography>)}
+    <Typography variant="subtitle2" fontWeight={700} sx={{ mt: 2 }}>Yüklediğiniz Evraklar ({detay.yuklenenEvraklar?.length || 0})</Typography>
+    {(detay.yuklenenEvraklar || []).map((d) => <Box key={d.id} sx={{ py: 1 }}>
+      <Typography variant="body2">{d.istenenEvrakAdi}</Typography>
+      {dosyaDugmeleri(d, 'yuklenen', d.id)}
+    </Box>)}
+  </Paper>;
+}
+
 export default function EvrakTalepPublic() {
   const { token } = useParams();
   const [veri, setVeri] = useState(null);
@@ -46,15 +71,17 @@ export default function EvrakTalepPublic() {
   }, [acik, detaylar]);
 
   const talebiAc = async (talepId, expanded) => {
-    if (busy || veri?.talepler?.find((t) => kimlik(t) === talepId)?.pasif) return;
+    if (busy) return;
     if (!expanded) { setAcik(false); return; }
+    // Yeniden açarken önceki yetkiyle yükleme formunu geçici olarak bile gösterme.
+    setDetaylar({});
     setAcik(talepId); setHata(''); setYuklemeDurumlari((d) => ({ ...d, [talepId]: true }));
     const controller = new AbortController(); istek.current = controller; setBusy(talepId);
     try {
       const r = await svc.publicAc(token, talepId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setDetaylar((d) => ({ ...d, [talepId]: r }));
-      setVeri((v) => ({ ...v, talepler: v.talepler.map((t) => kimlik(t) === talepId ? { ...t, yeni: false } : t) }));
+      setVeri((v) => ({ ...v, talepler: v.talepler.map((t) => kimlik(t) === talepId ? { ...t, pasif: r.pasif ?? t.pasif, yeni: false } : t) }));
     } catch (e) {
       if (!controller.signal.aborted) { setHata(e?.response?.data?.message || 'Talep açılamadı.'); setAcik(false); }
     } finally {
@@ -74,7 +101,7 @@ export default function EvrakTalepPublic() {
   };
 
   const gonder = async (talepId) => {
-    if (busy || yuklemeDurumlari[talepId]) return;
+    if (busy || detaylar[talepId]?.pasif || yuklemeDurumlari[talepId]) return;
     const hazirlik = gonderimHazirliklari.current[talepId];
     if (hazirlik && !hazirlik.taslakHazir) return;
     const controller = new AbortController(); istek.current = controller; setBusy(talepId); setHata('');
@@ -99,19 +126,19 @@ export default function EvrakTalepPublic() {
     }
   };
 
-  const ekiAc = async (detay, ek, onizle) => {
+  const dosyaAc = async (detay, dosya, onizle, tur = 'ek', id = kimlik(dosya)) => {
+    const yukle = (signal) => {
+      if (detay.pasif) return svc.publicPasifDosya(token, acik, tur, id, { signal, ornek: dosya.indeks });
+      return signal ? eskiSvc.publicMailEkiIndir(detay.uploadToken, id, { signal }) : eskiSvc.publicMailEkiIndir(detay.uploadToken, id);
+    };
     if (onizle) {
-      setOnizleme({
-        ad: ek.dosyaAdi || 'Ek', mimeType: ek.mimeType,
-        yukle: (signal) => eskiSvc.publicMailEkiIndir(detay.uploadToken, kimlik(ek), { signal })
-      });
+      setOnizleme({ ad: dosya.dosyaAdi || 'Ek', mimeType: dosya.mimeType, yukle });
       return;
     }
     setHata('');
     try {
-      const response = await eskiSvc.publicMailEkiIndir(detay.uploadToken, kimlik(ek));
-      dosyayiGoster(response, ek);
-    } catch (e) { setHata(await hataMesaji(e, 'Ek açılamadı.')); }
+      dosyayiGoster(await yukle(), dosya);
+    } catch (e) { setHata(await hataMesaji(e, 'Dosya açılamadı.')); }
   };
 
   return <Box sx={{ bgcolor: '#f1f5f9', minHeight: '100vh', p: { xs: 1.5, md: 3 } }}>
@@ -127,15 +154,15 @@ export default function EvrakTalepPublic() {
       {hata && <Alert severity="error" sx={{ mb: 2 }}>{hata}</Alert>}
       {!veri && !hata && <CircularProgress aria-label="Evrak talepleri yükleniyor" size={28} />}
       {veri && !veri.talepler?.length && <Paper sx={{ p: 3 }}><Typography>Henüz paylaşılmış evrak talebi bulunmuyor.</Typography></Paper>}
-      {veri?.talepler?.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>İçeriği ve evrak yükleme alanlarını açmak için ilgili talebi seçin.</Typography>}
+      {veri?.talepler?.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>İçeriği görmek için ilgili talebi seçin.</Typography>}
       {(veri?.talepler || []).map((t) => {
         const talepId = kimlik(t); const detay = detaylar[talepId];
         const taslak = taslakDurumlari[talepId];
         const gonderildi = detay?.gonderildi === true && !taslak?.degisiklikVar;
         const hazir = taslak ? taslak.taslakHazir : detay?.gonderimeHazir === true;
-        return <Accordion key={talepId} expanded={!t.pasif && acik === talepId} disabled={!!t.pasif || (!!busy && busy !== talepId)}
+        return <Accordion key={talepId} expanded={acik === talepId} disabled={!!busy && busy !== talepId}
           ref={(el) => { satirlar.current[talepId] = el; }} onChange={(_, expanded) => talebiAc(talepId, expanded)} disableGutters sx={{ mb: 1, scrollMarginTop: 16, '&.Mui-disabled': { opacity: 1 } }}>
-          <AccordionSummary expandIcon={t.pasif ? null : busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}
+          <AccordionSummary expandIcon={busy === talepId ? <CircularProgress size={20} /> : <ExpandMoreIcon />} id={`talep-${talepId}`} aria-controls={`talep-icerik-${talepId}`}
             sx={t.pasif ? { bgcolor: '#979797', color: '#111827', '&.Mui-disabled': { opacity: 1 } } : undefined}>
             <Stack direction="row" spacing={1.5} alignItems="center" useFlexGap flexWrap="wrap">
               <Typography variant="subtitle1" fontWeight={700}>Talep No: {t.talepNo}</Typography>
@@ -145,33 +172,35 @@ export default function EvrakTalepPublic() {
             </Stack>
           </AccordionSummary>
           <AccordionDetails id={`talep-icerik-${talepId}`}>
-            {!t.pasif && acik === talepId && detay && <>
+            {acik === talepId && detay && <>
+              {t.pasif && <Alert severity="info" sx={{ mb: 2 }}>Bu talep pasif. İçeriği okuyabilir ve dosyaları indirebilirsiniz.</Alert>}
               <Box component="section" aria-label={`Talep ${t.talepNo} metni`} sx={{ overflowWrap: 'anywhere', '& p': { my: 1 }, mb: 2 }}
                 dangerouslySetInnerHTML={{ __html: htmlTemizle(editoreHazirla(detay.metin || '')) }} />
               <Box component="section" aria-label={`Talep ${t.talepNo} ekleri`} sx={{ mb: 2 }}>
                 <Typography variant="subtitle2" fontWeight={700}>Ekler</Typography>
                 {(detay.ekler || detay.mailEkleri || []).map((ek) => <Stack key={kimlik(ek)} direction="row" alignItems="center" useFlexGap flexWrap="wrap" spacing={1} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
                   <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '7cm', maxWidth: '100%' }}>
-                    <Button title={ek.dosyaAdi} size="small" sx={{ width: '2cm', minWidth: 0 }} onClick={() => ekiAc(detay, ek, true)}><Typography variant="caption" noWrap>{ek.dosyaAdi}</Typography></Button>
-                    <Typography variant="body2" color="text.secondary" noWrap title={ek.aciklama} sx={{ flex: 1, minWidth: 0 }}>{ek.aciklama}</Typography>
+                    <Button title={ek.dosyaAdi} size="small" sx={{ width: '2cm', minWidth: 0 }} onClick={() => dosyaAc(detay, ek, true)}><Typography variant="caption" noWrap>{ek.dosyaAdi}</Typography></Button>
+                    <Typography variant="body2" color="text.secondary" noWrap={!t.pasif} title={ek.aciklama} sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{ek.aciklama}</Typography>
                   </Stack>
-                  <Button size="small" startIcon={<VisibilityIcon />} onClick={() => ekiAc(detay, ek, true)}>Önizle</Button>
-                  <Button size="small" startIcon={<DownloadIcon />} onClick={() => ekiAc(detay, ek, false)}>İndir</Button>
+                  <Button size="small" startIcon={<VisibilityIcon />} onClick={() => dosyaAc(detay, ek, true)}>Önizle</Button>
+                  <Button size="small" startIcon={<DownloadIcon />} onClick={() => dosyaAc(detay, ek, false)}>İndir</Button>
                 </Stack>)}
                 {!(detay.ekler || detay.mailEkleri || []).length && <Typography variant="body2" color="text.secondary">Bu talebe ek konulmamış.</Typography>}
               </Box>
-              <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu
+              {t.pasif ? <PasifEvraklar detay={detay} dosyaAc={dosyaAc} /> : <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu
                 gonderimSuruyor={busy === talepId}
                 onBilgi={(bilgi) => durumGuncelle(talepId, bilgi)} onIslemDurumu={(suruyor) => setYuklemeDurumlari((d) => ({ ...d, [talepId]: suruyor }))}
                 onGonderimHazirligi={(durum) => {
                   gonderimHazirliklari.current[talepId] = durum;
                   setTaslakDurumlari((d) => ({ ...d, [talepId]: durum ? { taslakHazir: durum.taslakHazir, degisiklikVar: durum.degisiklikVar } : null }));
-                }} />
+                }} />}
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap', mt: 2 }}>
-                <Typography variant="body2" color="text.secondary">İstenen evrakların tamamını yükleyin. Yükleyemediğiniz evrakların yanına açıklama yazınız.</Typography>
+                {!t.pasif && <Typography variant="body2" color="text.secondary">İstenen evrakların tamamını yükleyin. Yükleyemediğiniz evrakların yanına açıklama yazınız.</Typography>}
                 {gonderildi && <Typography role="status" variant="body2" color="text.secondary">Evraklarınız gönderildi{detay.gonderimTarihi ? `: ${tarih(detay.gonderimTarihi)}` : '.'}</Typography>}
-                <Button variant="contained" color="error" onClick={() => gonder(talepId)} disabled={gonderildi || !hazir || !!busy || !!yuklemeDurumlari[talepId]}
-                  sx={{ width: '4cm', minHeight: '1.5cm', maxWidth: '100%', fontWeight: 700, fontSize: 16 }}>
+                <Button variant="contained" color="error" onClick={() => gonder(talepId)} disabled={!!t.pasif || gonderildi || !hazir || !!busy || !!yuklemeDurumlari[talepId]}
+                  sx={{ width: '4cm', minHeight: '1.5cm', maxWidth: '100%', fontWeight: 700, fontSize: 16,
+                    ...(t.pasif && { '&.Mui-disabled': { bgcolor: '#979797', color: '#111827' } }) }}>
                   {gonderildi ? 'Gönderildi' : busy === talepId ? 'Gönderiliyor…' : 'GÖNDER'}
                 </Button>
               </Box>

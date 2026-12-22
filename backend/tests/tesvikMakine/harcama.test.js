@@ -73,7 +73,7 @@ test('iki belge modeli ayrı harcama listeleri döndürür, kalemler giriş sır
   expect(bos.body.data.kalemler).toEqual([]);
   expect(Object.keys(bos.body.data.kategoriler)).toEqual(['diger', 'bina', 'arazi']);
   expect(bos.body.data.kategoriler.bina.altKategoriler).toEqual(expect.arrayContaining([
-    { id: 'idareBinalari', etiket: 'İdare Binaları' }, { id: 'yerAltiGalerileri', etiket: 'Yeraltı Galerileri' }
+    { id: 'idareBinalari', etiket: 'İdare Binaları' }, { id: 'kurFarki', etiket: 'Kur Farkı Giderleri' }
   ]));
   await request(app).post(adres()).auth(okuyucu, { type: 'bearer' }).send(veri).expect(403);
   const ilk = (await ekle().expect(201)).body.data;

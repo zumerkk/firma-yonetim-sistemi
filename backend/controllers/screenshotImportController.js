@@ -1,3 +1,5 @@
+const { yeniFinansEtkin, yeniFinansiAktar } = require('../utils/yeniFinansalAlanlar');
+const { sayiyaCevir } = require('../utils/sayiFormat');
 const { yeniBelgeAlanlari } = require('../services/makineRevizyonDeposu');
 /**
  * 📸 Screenshot Import Controller
@@ -343,6 +345,19 @@ exports.commit = async (req, res) => {
 
     // Belge verisi hazırla
     const belgeData = buildBelgeData(mergedData, firmaDoc, userId, parseDate);
+    const finansal = mergedData.finansal;
+    const diger = finansal?.digerYatirimHarcamalari;
+    if (isYeni && yeniFinansEtkin(belgeData.belgeYonetimi.belgeNo) && finansal &&
+        (diger?.faizKarPayi != null || diger?.kurFarki != null || diger?.maddiOlmayanVarlik != null ||
+          sayiyaCevir(finansal.binaInsaatGiderleri?.idareBinalari) !== 0)) {
+      yeniFinansiAktar(belgeData.maliHesaplamalar, {
+        idareBinalari: sayiyaCevir(finansal.binaInsaatGiderleri?.idareBinalari),
+        faizKarPayi: sayiyaCevir(diger?.faizKarPayi),
+        kurFarki: sayiyaCevir(diger?.kurFarki),
+        maddiOlmayanVarlik: sayiyaCevir(diger?.maddiOlmayanVarlik),
+        toplamSabitYatirim: sayiyaCevir(finansal.toplamSabitYatirimTutari)
+      });
+    }
 
     // Mükerrer (Duplicate) Belge Kontrolü
     const bId = belgeData.belgeYonetimi.belgeId?.trim();

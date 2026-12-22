@@ -1143,7 +1143,7 @@ const YeniTesvikDetail = () => {
                 )}
 
                 {/* 6 · Finansal Bilgiler */}
-                {aktifBolum === 'finansal' && <FinansalPaneli tesvik={tesvik} />}
+                {aktifBolum === 'finansal' && <FinansalPaneli tesvik={tesvik} tur="yeni" />}
 
                 {aktifBolum === 'sart' && <OzelSartTablosu tesvik={tesvik} />}
 

@@ -137,6 +137,38 @@ describe.each([
   ['eski', MakineYonetimi, tesvikService],
   ['yeni', YeniMakineYonetimi, yeniTesvikService],
 ])('%s belge makine fiyatı', (_ad, Component, service) => {
+test('S.Tarih doğru satırı işaretler, sıra değişimi kayıt kimliğini ve diziyi korur', async () => {
+  const satir = kayitliBelge.makineListeleri.yerli[0];
+  kayitliBelge.makineListeleri.yerli = [16, 2, 18].map((siraNo) => ({
+    ...satir, siraNo, rowId: 'y' + siraNo, adiVeOzelligi: 'Makine ' + siraNo,
+    silinmeTarihi: siraNo === 16 ? '2026-12-01' : null
+  }));
+  await revizeyiAc(Component);
+  expect(hucre(0, 'adi')).toHaveTextContent('Makine 2');
+  expect(hucre(1, 'adi').closest('[role=row]')).toHaveClass('makine-silinmis');
+  const sira = within(hucre(2, 'siraNo')).getByRole('spinbutton');
+  fireEvent.change(sira, { target: { value: '14' } });
+  fireEvent.blur(sira);
+  await waitFor(() => expect(hucre(1, 'adi')).toHaveTextContent('Makine 18'));
+  const duzenle = (indeks, deger) => {
+    const tarih = hucre(indeks, 'silinmeTarihi').querySelector('input');
+    fireEvent.change(tarih, { target: { value: deger } });
+    fireEvent.blur(tarih);
+  };
+  duzenle(1, '2026-12-21');
+  duzenle(2, '');
+  expect(hucre(1, 'adi').closest('[role=row]')).toHaveClass('makine-silinmis');
+  expect(hucre(2, 'adi').closest('[role=row]')).not.toHaveClass('makine-silinmis');
+  fireEvent.click(within(screen.getByLabelText('Satır Ekle')).getByRole('button'));
+  expect(within(hucre(3, 'siraNo')).getByRole('spinbutton')).toHaveValue(17);
+  fireEvent.click(screen.getByRole('button', { name: 'Bitir' }));
+  await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+  const kayit = service.finalizeMakineRevizyon.mock.calls[0][1].yerli;
+  expect(kayit.map((r) => [r.rowId, r.siraNo]).slice(0, 3)).toEqual([['y16', 16], ['y2', 2], ['y18', 14]]);
+  expect(kayit[0].silinmeTarihi).toBeNull();
+  expect(new Date(kayit[2].silinmeTarihi).toISOString()).toBe('2026-12-21T00:00:00.000Z');
+});
+
 test('son makinenin fiyatı hücreden doğrudan Bitir seçildiğinde toplamıyla kaydedilir', async () => {
   const birimFiyat = await sonYerliFiyatiniDuzenle(Component);
   expect(birimFiyat).toHaveFocus();
@@ -249,7 +281,7 @@ test('yeni belgede Ctrl+S odaktaki fiyatı kaydeder ve revize açık kalır', as
 async function hizliListeyiAc(Component, ithal = false) {
   await revizeyiAc(Component);
   fireEvent.click(screen.getByRole('button', { name: 'Hızlı' }));
-  if (ithal) fireEvent.click(screen.getAllByRole('button', { name: 'İthal (1)' }).slice(-1)[0]);
+  if (ithal) fireEvent.click(screen.getAllByRole('button', { name: `İthal (${kayitliBelge.makineListeleri.ithal.length})` }).slice(-1)[0]);
 }
 
 async function cokHucreYapistir(etiket, metin) {
@@ -268,6 +300,38 @@ describe.each([
   ['eski', MakineYonetimi, tesvikService],
   ['yeni', YeniMakineYonetimi, yeniTesvikService],
 ])('%s hızlı yapıştırma bütünlüğü', (_ad, Component, service) => {
+  test('hızlı girişte sıra değişince odaklı hücreye yapıştırma aynı kimlikten başlar', async () => {
+    const satir = kayitliBelge.makineListeleri.yerli[0];
+    kayitliBelge.makineListeleri.yerli = [13, 16].map((siraNo) => ({ ...satir, siraNo, rowId: 'y' + siraNo }));
+    await hizliListeyiAc(Component);
+    const girdi = screen.getByLabelText('16. Sıra');
+    await act(async () => { userEvent.click(girdi); });
+    fireEvent.change(girdi, { target: { value: '12' } });
+    fireEvent.keyDown(girdi, { key: 'Enter' });
+    await waitFor(() => expect(girdi).toHaveAccessibleName('12. Sıra'));
+    fireEvent.paste(girdi, { clipboardData: { getData: () => '12\tYENİ-ID' } });
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.yerli.map((r) => [r.rowId, r.siraNo, r.makineId]))
+      .toEqual([['y13', 13, ''], ['y16', 12, 'YENİ-ID']]);
+  });
+
+  test('hızlı ithal girişinde S.Tarih ve yapıştırma görünen sıraya göre doğru makineyi hedefler', async () => {
+    const satir = kayitliBelge.makineListeleri.ithal[0];
+    kayitliBelge.makineListeleri.ithal = [16, 14].map((siraNo) => ({
+      ...satir, siraNo, rowId: 'i' + siraNo, silinmeTarihi: siraNo === 14 ? '2026-12-01' : null
+    }));
+    await hizliListeyiAc(Component, true);
+    const adlar = screen.getAllByRole('textbox', { name: /\. Adı$/ });
+    expect(adlar[0]).toHaveAccessibleName('14. Adı');
+    expect(adlar[0].closest('tr')).toHaveClass('makine-silinmis');
+    await cokHucreYapistir('14. Adı', 'ÖNCE\nSONRA');
+    await hizliBitir();
+    await waitFor(() => expect(service.finalizeMakineRevizyon).toHaveBeenCalledTimes(1));
+    expect(kayitliBelge.makineListeleri.ithal.map((r) => [r.rowId, r.adiVeOzelligi]))
+      .toEqual([['i16', 'SONRA'], ['i14', 'ÖNCE']]);
+  });
+
   test('yerli mevcut ve yeni satırın miktarı ve fiyatı odak bırakılmadan birlikte kaydedilir', async () => {
     await hizliListeyiAc(Component);
     await cokHucreYapistir('1. Adet', '3\t142\t150\n4\t142\t200');

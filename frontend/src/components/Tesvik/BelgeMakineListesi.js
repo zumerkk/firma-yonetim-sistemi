@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, TablePagination } from '@mui/material';
+import { aktifMakineler } from '../../utils/makineSirasi';
 import { VeriTablosu } from '../../tasarim';
 import { birimEtiketi, kullanilmisEtiketi } from '../../utils/makineFormat';
 
@@ -8,9 +9,10 @@ const para = (v, kod) => `${sayi(v)} ${kod}`;
 
 // Yalnız görünen sayfayı çizer; yüzlerce makine belge ekranını yavaşlatmaz.
 export default function BelgeMakineListesi({ satirlar = [], ithal = false }) {
+  const gorunen = useMemo(() => aktifMakineler(satirlar), [satirlar]);
   const [sayfa, setSayfa] = useState(0);
   const [adet, setAdet] = useState(10);
-  const sonSayfa = Math.max(0, Math.ceil(satirlar.length / adet) - 1);
+  const sonSayfa = Math.max(0, Math.ceil(gorunen.length / adet) - 1);
   const etkinSayfa = Math.min(sayfa, sonSayfa);
   const sutunlar = [
     { anahtar: 'siraNo', baslik: 'Sıra', genislik: 55 },
@@ -27,10 +29,10 @@ export default function BelgeMakineListesi({ satirlar = [], ithal = false }) {
   ];
   return (
     <Box>
-      <VeriTablosu satirlar={satirlar.slice(etkinSayfa * adet, (etkinSayfa + 1) * adet)} sutunlar={sutunlar}
+      <VeriTablosu satirlar={gorunen.slice(etkinSayfa * adet, (etkinSayfa + 1) * adet)} sutunlar={sutunlar}
         anahtarAl={(r, i) => r.rowId || r._id || i} enAzGenislik={900}
         bosMetin={ithal ? 'Bu belgede ithal makine yok.' : 'Bu belgede yerli makine yok.'} />
-      <TablePagination component="div" count={satirlar.length} page={etkinSayfa} rowsPerPage={adet}
+      <TablePagination component="div" count={gorunen.length} page={etkinSayfa} rowsPerPage={adet}
         onPageChange={(_, yeni) => setSayfa(yeni)} rowsPerPageOptions={[10, 25, 50]}
         onRowsPerPageChange={(e) => { setAdet(Number(e.target.value)); setSayfa(0); }}
         labelRowsPerPage="Sayfada" labelDisplayedRows={({ from, to, count }) => `${from}–${to} / ${count}`}

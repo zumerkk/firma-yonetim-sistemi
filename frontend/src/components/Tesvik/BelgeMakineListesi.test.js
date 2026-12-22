@@ -28,3 +28,15 @@ test('ithal liste GTİP ve kaynak dövizini gösterir', () => {
   expect(screen.getByText('2.750 USD')).toBeInTheDocument();
   expect(screen.getByText('Yeni Makine')).toBeInTheDocument();
 });
+
+test.each([false, true])('S.Tarih dolu satır sayfalamadan önce çıkar ve manuel sıra numaraları korunur (ithal=%s)', (ithal) => {
+  const satirlar = [16, 13, 2, 14, 15].map((siraNo) => ({
+    rowId: 'r' + siraNo, siraNo: String(siraNo), adiVeOzelligi: 'Makine ' + siraNo,
+    silinmeTarihi: siraNo === 13 ? '2026-12-01' : null
+  }));
+  render(<BelgeMakineListesi ithal={ithal} satirlar={satirlar} />);
+  expect(screen.getAllByText(/^Makine [0-9]+$/).map((r) => r.textContent))
+    .toEqual(['Makine 2', 'Makine 14', 'Makine 15', 'Makine 16']);
+  expect(screen.getByText('1–4 / 4')).toBeInTheDocument();
+  expect(satirlar.map((r) => r.siraNo)).toEqual(['16', '13', '2', '14', '15']);
+});

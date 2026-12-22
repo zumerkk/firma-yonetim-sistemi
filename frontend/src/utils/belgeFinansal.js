@@ -10,7 +10,7 @@
 //  • İthal makine $ tutarı `makinaTechizat.yeniMakine` adıyla okunuyordu; şemadaki ad
 //    `yeniMakina`. Görünümde "Yeni Makine ($)" her belgede $0 çıkıyordu.
 
-import { digerHarcamalariOku } from './digerHarcamalar';
+import { digerHarcamalariOku, yeniFinansalAlanlar } from './digerHarcamalar';
 
 const sayi = (v) => {
   const n = Number(v);
@@ -32,7 +32,7 @@ export const finansalDegerYaz = ({ deger, tur }) => {
   return `₺${n}`;
 };
 
-export const finansalBolumleri = (tesvik = {}) => {
+export const finansalBolumleri = (tesvik = {}, tur = 'eski') => {
   const mali = tesvik.maliHesaplamalar || {};
   const mt = mali.makinaTechizat || {};
   const bina = mali.binaInsaatGideri || {};
@@ -41,10 +41,12 @@ export const finansalBolumleri = (tesvik = {}) => {
 
   const araziBedeli = sayi(mali.araciArsaBedeli) || sayi(arsa.sn);
   const anaBina = sayi(bina.anaBinaGideri);
-  const yardimciBina = sayi(bina.yardimciBinaGideri);
-  const binaToplam = sayi(bina.toplamBinaGideri) || anaBina + yardimciBina;
+  const yeni = yeniFinansalAlanlar(tur, tesvik.belgeYonetimi?.belgeNo, bina.yardimciBinaGideri, mali.yatirimHesaplamalari?.et);
+  const yardimciBina = sayi(yeni ? bina.yardimciBinaVeTesisleri : bina.yardimciBinaGideri);
+  const idare = yeni ? sayi(bina.idareBinalari) : 0;
+  const binaToplam = sayi(bina.toplamBinaGideri) || anaBina + yardimciBina + idare;
 
-  const diger = digerHarcamalariOku(mali.yatirimHesaplamalari);
+  const diger = digerHarcamalariOku(mali.yatirimHesaplamalari, yeni);
 
   const ithalTl = sayi(mt.ithalMakina);
   const yerliTl = sayi(mt.yerliMakina);
@@ -68,8 +70,8 @@ export const finansalBolumleri = (tesvik = {}) => {
     { baslik: 'Bina İnşaat Gideri', satirlar: [
       satir('Bina-İnşaat Giderleri Açıklama', bina.aciklama, 'metin'),
       satir('Ana bina ve tesisleri', anaBina),
-      // Formda tek kutu: "Yardımcı İş. Bina ve İdare Binaları" — ayrı idare binası tutarı tutulmuyor
-      satir('Yardımcı işletmeler ve idare binaları', yardimciBina),
+      satir(yeni ? 'Yardımcı işletmeler bina ve tesisleri' : 'Yardımcı işletmeler ve idare binaları', yardimciBina),
+      ...(yeni ? [satir('İdare binaları', idare)] : []),
       satir('Toplam Bina İnşaat Giderleri', binaToplam, 'tl', true)
     ] },
     { baslik: 'Diğer Yatırım Harcamaları', satirlar: [

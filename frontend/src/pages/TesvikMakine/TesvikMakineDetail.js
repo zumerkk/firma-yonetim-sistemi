@@ -213,7 +213,7 @@ export default function TesvikMakineDetail() {
     },
     { field: 'invoiceRealizedQty', headerName: ithal ? 'Gümrük Gerçekleşen Adet' : 'Fatura Gerçekleşen Adet', width: 180, cellClassName: 'fatura-cell', type: 'number' },
     { field: 'kalemSayisi', headerName: 'Kalem', width: 80, cellClassName: 'fatura-cell', type: 'number', valueGetter: (p) => (p.row.faturalar || []).length },
-    { field: 'invoiceNo', headerName: ithal ? 'Beyanname No' : 'Fatura Sayısı', width: 160, cellClassName: 'fatura-cell', valueGetter: (p) => p.row.invoiceNo || '-' },
+    { field: 'invoiceNo', headerName: ithal ? 'Beyanname No' : 'Fatura No', width: 160, cellClassName: 'fatura-cell', valueGetter: (p) => p.row.invoiceNo || '-' },
     { field: 'invoiceDate', headerName: ithal ? 'Beyanname Tarihi' : 'Fatura Tarihi', width: 130, cellClassName: 'fatura-cell', valueGetter: (p) => formatDate(p.row.invoiceDate) },
     { field: 'kalemIslemi', headerName: 'İşlem', width: 140, sortable: false, filterable: false,
       renderCell: ({ row }) => <Button size="small" variant="outlined" onClick={() => setFaturaMakinesi(row)}>

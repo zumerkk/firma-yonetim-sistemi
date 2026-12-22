@@ -3,6 +3,8 @@
 // Bonus hesaplamaları + yeni alanlar + mali hesaplamalar + durum yönetimi
 
 const YeniTesvik = require('../models/YeniTesvik');
+const { ekGiderler, yeniFinansEtkin, finansalKayitUygun } = require('../utils/yeniFinansalAlanlar');
+const finansalUyusmazlik = { success: false, message: 'Finansal alanlar mevcut belgeyle uyuşmuyor. Sayfayı yenileyin ve eski bina veya makine tutarlarını kontrol edin.' };
 const { BELGE_DURUMLARI, OTO_SENKRON_DISI_DURUMLAR, TOPLU_KORUNAN_DURUMLAR, durumRengi } = require('../constants/belgeDurumlari');
 const firmaPasifBelgeleri = require('../services/tesvik/firmaPasifBelgeleri');
 const { tesvikListeFiltresi } = require('../services/tesvik/tesvikListesi');
@@ -85,6 +87,7 @@ const createTesvik = async (req, res) => {
 
     const tesvikData = Object.fromEntries(Object.entries(req.body)
       .filter(([key]) => key !== 'musteriPortal' && !key.startsWith('musteriPortal.')));
+    if (!finansalKayitUygun(tesvikData)) return res.status(409).json(finansalUyusmazlik);
     // Makine listelerinde boş satırları ayıkla ve sayısal alanları normalize et
     if (tesvikData.makineListeleri) {
       const normalizeYerli = (arr = []) => arr
@@ -462,6 +465,8 @@ const updateTesvik = async (req, res) => {
         message: 'Teşvik bulunamadı'
       });
     }
+
+    if (!finansalKayitUygun(updateData, tesvik)) return res.status(409).json(finansalUyusmazlik);
 
     // 📊 PROFESSIONAL CHANGE DETECTION SYSTEM
     console.log('🔍 Change tracking başlıyor...');
@@ -846,6 +851,9 @@ const detectDetailedChanges = async (eskiVeri, yeniVeri) => {
     // Bina İnşaat Giderleri - DOĞRU FIELD PATHS
     'maliHesaplamalar.binaInsaatGideri.anaBinaGideri': 'Ana Bina Gideri',
     'maliHesaplamalar.binaInsaatGideri.yardimciBinaGideri': 'Yardımcı Bina Gideri',
+    'maliHesaplamalar.binaInsaatGideri.yardimciBinaVeTesisleri': 'Yardımcı İşletmeler Bina ve Tesisleri',
+    'maliHesaplamalar.binaInsaatGideri.idareBinalari': 'İdare Binaları',
+    ...Object.fromEntries(Object.entries(ekGiderler).map(([k, ad]) => ['maliHesaplamalar.yatirimHesaplamalari.' + k, ad])),
     'maliHesaplamalar.binaInsaatGideri.toplamBinaGideri': 'Toplam Bina Gideri',
     'binaInsaatGideri': 'Bina İnşaat Gideri',
 
@@ -3173,13 +3181,14 @@ const exportRevizyonExcel = async (req, res) => {
     // 📊 PHASE 2: CSV SÜTUN KONTROLÜ VE DOĞRULAMA
     console.log(`⏱️  [${exportId}] Phase 2: CSV sütun yapısı doğrulama başladı`);
 
-    const csvStructure = await validateAndBuildCsvStructure();
+    const yeniFinans = yeniFinansEtkin(tesvik.belgeYonetimi?.belgeNo, tesvik.maliHesaplamalar);
+    const csvStructure = await validateAndBuildCsvStructure(yeniFinans);
     console.log(`✅ [${exportId}] CSV yapısı doğrulandı: ${csvStructure.totalColumns} sütun`);
 
     // 📊 PHASE 3: REVİZYON TRAKİNG ALGORİTMASI  
     console.log(`⏱️  [${exportId}] Phase 3: Revizyon tracking algoritması başladı`);
 
-    const revisionData = await buildRevisionTrackingData(tesvik);
+    const revisionData = await buildRevisionTrackingData(tesvik, yeniFinans);
 
     // 🔒 Null/undefined güvenlik kontrolü
     const safeRevisionData = Array.isArray(revisionData) ? revisionData : [];
@@ -3343,7 +3352,7 @@ const getCompleteTesvikData = async (id) => {
   }
 };
 // 📊 PHASE 2: CSV STRUCTURE VALIDATION
-const validateAndBuildCsvStructure = async () => {
+const validateAndBuildCsvStructure = async (yeniFinans) => {
   try {
     console.log(`📊 CSV sütun yapısı doğrulanıyor...`);
 
@@ -3425,6 +3434,8 @@ const validateAndBuildCsvStructure = async () => {
       ]
     };
 
+    // Revizyonlarda ET geçmişini ve sabit sütun konumlarını koru.
+    if (yeniFinans) csvStructure.level4.push(...Object.values(ekGiderler));
     csvStructure.totalColumns = csvStructure.level4.length;
 
     console.log(`✅ CSV yapısı doğrulandı: ${csvStructure.totalColumns} sütun`);
@@ -3437,7 +3448,7 @@ const validateAndBuildCsvStructure = async () => {
 };
 
 // 📊 PHASE 3: PROFESSIONAL REVISION TRACKING ALGORITHM - FIXED!
-const buildRevisionTrackingData = async (tesvik) => {
+const buildRevisionTrackingData = async (tesvik, yeniFinans) => {
   console.log(`📊 PROFESSIONAL Revizyon tracking algoritması başlıyor...`);
 
   const revisionData = [];
@@ -3496,7 +3507,7 @@ const buildRevisionTrackingData = async (tesvik) => {
   }
   delete initialSnapshot.revizyonlar; // İlk halde revizyon yok
 
-  const initialRow = await buildCsvDataRowWithSnapshot(initialSnapshot, null, 0);
+  const initialRow = await buildCsvDataRowWithSnapshot(initialSnapshot, null, 0, yeniFinans);
   revisionData.push({
     rowData: initialRow,
     revisionNo: 0,
@@ -3624,7 +3635,7 @@ const buildRevisionTrackingData = async (tesvik) => {
       }
 
       // CSV satırı oluştur
-      const revizyonRow = await buildCsvDataRowWithSnapshot(revizyonSnapshot, revizyon, i + 1);
+      const revizyonRow = await buildCsvDataRowWithSnapshot(revizyonSnapshot, revizyon, i + 1, yeniFinans);
 
       // Önceki satırla değişiklikleri karşılaştır
       const previousRow = revisionData[revisionData.length - 1].rowData;
@@ -3687,7 +3698,7 @@ const buildRevisionTrackingData = async (tesvik) => {
 
 };
 // 🏗️ CSV DATA ROW BUILDER WITH SNAPSHOT - PROFESSIONAL DEBUG VERSION
-const buildCsvDataRowWithSnapshot = async (snapshot, revizyon = null, revizyonNo = 0) => {
+const buildCsvDataRowWithSnapshot = async (snapshot, revizyon = null, revizyonNo = 0, yeniFinans = false) => {
   try {
     console.log(`🔍 [DEBUG] CSV Builder başladı - Revizyon: ${revizyonNo}`);
     console.log(`📊 [DEBUG] Snapshot keys:`, Object.keys(snapshot));
@@ -3952,9 +3963,8 @@ const buildCsvDataRowWithSnapshot = async (snapshot, revizyon = null, revizyonNo
     const bina = finansal.binaInsaatGideri || finansal.binaInsaatGiderleri || {};
     row.push(bina.aciklama || '');                                // Bina İnşaat Gideri Açıklama
     row.push(bina.anaBinaGideri || bina.anaBinaVeTesisleri || 0);                       // Ana Bina ve Tesisleri
-    row.push(bina.yardimciBinaGideri || bina.yardimciIsBinaVeTesisleri || 0);                // Yardımcı İş. Bina ve Tesisleri
-    // 🔧 FIX: idareBinalari alanı modelde yok, doğru alan: bina.so
-    row.push(bina.so || bina.idareBinalari || 0);                    // İdare Binaları
+    row.push(bina.yardimciBinaVeTesisleri ?? (bina.yardimciBinaGideri || bina.yardimciIsBinaVeTesisleri || 0));
+    row.push(bina.idareBinalari ?? (bina.so || 0));
     row.push(bina.toplamBinaGideri || bina.toplamBinaInsaatGideri || 0);                   // TOPLAM BİNA İNŞAAT GİDERİ
 
     // Diğer Yatırım Harcamaları (7 sütun) - MODEL'E UYGUN
@@ -4002,6 +4012,7 @@ const buildCsvDataRowWithSnapshot = async (snapshot, revizyon = null, revizyonNo
     // 🆕 SONUÇ TARİHİ - Revizyonun sonuç/karar tarihi
     const sonucTarihi = revizyon?.sonucTarihi || revizyon?.kararTarihi || snapshot.sonucTarihi || '';
     row.push(formatTurkishDateTime(sonucTarihi));
+    if (yeniFinans) row.push(...Object.keys(ekGiderler).map(k => sayiyaCevir(yatirimHesap[k] || 0)));
 
     console.log(`📊 CSV satırı oluşturuldu: ${row.length} sütun, Revizyon: ${revizyonNo}`);
 
@@ -4060,6 +4071,7 @@ const detectDetailedChangesInCsvRows = (previousRow, currentRow) => {
       'TALEP TARİHİ', 'SONUÇ TARİHİ'
     );
 
+    csvColumnNames.push(...Object.values(ekGiderler));
     // Satır uzunluğu kontrolü
     const maxLength = Math.max(previousRow?.length || 0, currentRow?.length || 0);
 
@@ -4184,8 +4196,8 @@ const buildCsvDataRow = async (tesvik, revizyon = null, revizyonNo = 0) => {
     row.push(tesvik.maliHesaplamalar?.araciArsaBedeli || 0); // Schema'da 'araciArsaBedeli'
     row.push(mali.binaInsaatGideri?.aciklama || ''); // Bina İnşaat Gideri Açıklama
     row.push(tesvik.maliHesaplamalar?.binaInsaatGideri?.anaBinaGideri || 0); // Schema'da nested
-    row.push(tesvik.maliHesaplamalar?.binaInsaatGideri?.yardimciBinaGideri || 0); // Schema'da nested
-    row.push(0); // İdare Binaları (formda yardımcı binalarla tek kutu — ayrı tutulmuyor)
+    row.push(mali.binaInsaatGideri?.yardimciBinaVeTesisleri ?? mali.binaInsaatGideri?.yardimciBinaGideri ?? 0);
+    row.push(mali.binaInsaatGideri?.idareBinalari || 0);
     row.push(tesvik.maliHesaplamalar?.binaInsaatGideri?.toplamBinaGideri || 0); // Schema'da nested
     row.push(yh.et || 0); // Yardımcı İşl. Mak. Teç. Gid.
     row.push(yh.eu || 0); // İthalat ve Güm.Giderleri
@@ -4895,7 +4907,7 @@ const createProfessionalWorkbook = async (csvStructure, revisionData, includeCol
       else if (colNum >= 37 && colNum <= 90) columnStyle = professionalStyles.urun.column;
       else if (colNum >= 91 && colNum <= 106) columnStyle = professionalStyles.destek.column;
       else if (colNum >= 107 && colNum <= 134) columnStyle = professionalStyles.ozel.column;
-      else if (colNum >= 135 && colNum <= 161) columnStyle = professionalStyles.finansal.column;
+      else if (colNum >= 135 && (colNum <= 161 || colNum > 163)) columnStyle = professionalStyles.finansal.column;
 
       cell.style = columnStyle;
 
@@ -5043,7 +5055,7 @@ const createProfessionalWorkbook = async (csvStructure, revisionData, includeCol
 
     // Kalan sütunlar için
     for (let i = columnWidths.length; i < csvStructure.totalColumns; i++) {
-      columnWidths.push(12);
+      columnWidths.push(i >= 163 ? 28 : 12);
     }
 
     columnWidths.forEach((width, index) => {
@@ -6468,21 +6480,28 @@ module.exports = {
       mainSheet.getCell(`A${row}`).style = headerStyle;
 
       row++;
+      const mali = tesvik.maliHesaplamalar;
+      const yeniFinans = yeniFinansEtkin(tesvik.belgeYonetimi?.belgeNo, mali);
       const finansalFields = [
         ['Toplam Sabit Yatırım:', tesvik.maliHesaplamalar?.toplamSabitYatirim || 0],
         ['Arazi/Arsa Bedeli:', tesvik.maliHesaplamalar?.araciArsaBedeli || 0],
         ['Bina İnşaat Giderleri:', tesvik.maliHesaplamalar?.binaInsaatGideri?.toplamBinaGideri || 0],
+        ...(yeniFinans ? [
+          ['Ana Bina ve Tesisleri:', mali?.binaInsaatGideri?.anaBinaGideri || 0],
+          ['Yardımcı İşletmeler Bina ve Tesisleri:', mali?.binaInsaatGideri?.yardimciBinaVeTesisleri || 0],
+          ['İdare Binaları:', mali?.binaInsaatGideri?.idareBinalari || 0]
+        ] : []),
         ['Yerli Makine (TL):', tesvik.maliHesaplamalar?.makinaTechizat?.yerliMakina || 0],
         ['İthal Makine (TL):', tesvik.maliHesaplamalar?.makinaTechizat?.ithalMakina || 0],
         ['İthal Makine (USD):', tesvik.maliHesaplamalar?.makinaTechizat?.toplamYeniMakina || tesvik.maliHesaplamalar?.makinaTechizat?.yeniMakina || 0],
         ['--- DİĞER YATIRIM HARCAMALARI ---', ''],
         // E-TUYS sırası ET..EY — içe aktarmalarla aynı (frontend/src/utils/digerHarcamalar.js).
-        // "Faiz" satırı EU'yu (ithalat) okuyordu; faiz/kur farkı/maddi olmayan için alan yok.
-        ['Yardımcı İşletme Makine Teçhizat Giderleri:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.et || 0],
+        ...(yeniFinans ? [] : [['Yardımcı İşletme Makine Teçhizat Giderleri:', mali?.yatirimHesaplamalari?.et || 0]]),
         ['İthalat ve Gümrükleme Giderleri:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.eu || 0],
         ['Taşıma ve Sigorta Giderleri:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.ev || 0],
         ['Montaj Giderleri:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.ew || 0],
         ['Etüd ve Proje Giderleri:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.ex || 0],
+        ...(yeniFinans ? Object.entries(ekGiderler).map(([k, ad]) => [ad + ':', mali?.yatirimHesaplamalari?.[k] || 0]) : []),
         ['Diğer Giderler:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.ey || 0],
         ['Toplam Diğer Yatırım Harcamaları:', tesvik.maliHesaplamalar?.yatirimHesaplamalari?.ez || 0]
       ];

@@ -43,15 +43,23 @@ function rowIdHaritasi(mevcut) {
 function rowIdleriKoru(gelen, mevcut) {
   const liste = Array.isArray(gelen) ? gelen : [];
   const harita = rowIdHaritasi(mevcut);
+  // Eski istemci veya içe aktarma S.Tarih göndermeyebilir. Sadece aynı satırın
+  // tarihini devral, kullanıcı açıkça null gönderirse yeniden etkinleştir.
+  const tarihler = new Map((mevcut || []).filter((r) => r?.rowId && r.silinmeTarihi)
+    .map((r) => [anahtar(r.rowId), r.silinmeTarihi]));
+  const tarihiKoru = (r) => {
+    const tarih = tarihler.get(anahtar(r.rowId));
+    return tarih && r.silinmeTarihi === undefined ? { ...r, silinmeTarihi: tarih } : r;
+  };
   const kullanilan = new Set(liste.map((r) => anahtar(r?.rowId)).filter(Boolean));
   let korunan = 0;
   const satirlar = liste.map((r) => {
-    if (anahtar(r?.rowId)) return r;
+    if (anahtar(r?.rowId)) return tarihiKoru(r);
     const eski = harita.get(anahtar(r?.makineId));
     if (!eski || kullanilan.has(eski)) return r;
     kullanilan.add(eski);
     korunan += 1;
-    return { ...r, rowId: eski };
+    return tarihiKoru({ ...r, rowId: eski });
   });
   return { satirlar, korunan };
 }

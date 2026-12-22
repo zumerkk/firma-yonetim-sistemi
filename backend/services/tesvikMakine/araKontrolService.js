@@ -99,8 +99,8 @@ async function composeAraKontrol({ tesvikModel, tesvikId, ekVar = false }) {
     uploadLink,
     firmaAdi: data.firmaAdi,
     belgeNo: data.belgeNo,
-    yerliSayisi: resolver.listFor(cert, 'local').length,
-    ithalSayisi: resolver.listFor(cert, 'import').length,
+    yerliSayisi: resolver.activeRowsFor(cert, 'local').length,
+    ithalSayisi: resolver.activeRowsFor(cert, 'import').length,
     belgeSuresi: belgeSuresiDurumu(cert),
     smtpConfigured: mailService.isConfigured()
   };
@@ -111,7 +111,7 @@ async function composeAraKontrol({ tesvikModel, tesvikId, ekVar = false }) {
 async function buildMakineListesiXlsx(tesvikModel, tesvikId) {
   const cert = await loadCert(tesvikModel, tesvikId);
   const identity = resolver.extractCertIdentity(cert);
-  const yerli = resolver.listFor(cert, 'local').map((r) => resolver.extractMachineFields(r, 'local'));
+  const yerli = resolver.activeRowsFor(cert, 'local').map((r) => resolver.extractMachineFields(r, 'local'));
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'GM Planlama';

@@ -1,0 +1,10 @@
+/* Standart ve hızlı girişte hücrelerin kendi renkleri silinme işaretini örtmesin. */
+.MuiDataGrid-row.makine-silinmis .MuiDataGrid-cell,
+tr.makine-silinmis td,
+.makine-silinmis :is(input, select, span) {
+  background-color: #fee2e2 !important;
+  color: #991b1b !important;
+}
+.MuiDataGrid-row.makine-silinmis.Mui-selected .MuiDataGrid-cell {
+  border-bottom: 2px solid #dc2626;
+}

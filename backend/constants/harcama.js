@@ -4,9 +4,12 @@ const ortakKategoriler = {
   maddiOlmayanVarlik: 'Maddi Olmayan Varlık Giderleri'
 };
 
-const kategori = (etiket, altKategoriler) => ({
+const liste = (turler) => Object.entries(turler).map(([id, etiket]) => ({ id, etiket }));
+const kategori = (etiket, altKategoriler, eski = {}) => ({
   etiket,
-  altKategoriler: Object.entries(altKategoriler).map(([id, ad]) => ({ id, etiket: ad }))
+  altKategoriler: liste(altKategoriler),
+  // Artık seçilemeyen türlerdeki eski faturalar listede ve toplamda korunur.
+  eskiAltKategoriler: liste(eski)
 });
 
 const HARCAMA_KATEGORILERI = {
@@ -19,8 +22,9 @@ const HARCAMA_KATEGORILERI = {
     maddiOlmayanVarlik: ortakKategoriler.maddiOlmayanVarlik,
     montaj: 'Montaj Giderleri',
     tasimaSigorta: 'Taşıma ve Sigorta Giderleri',
-    yardimciMakine: 'Yardımcı Makine Teçhizat Giderleri',
-    harcamaBelgesi: 'Harcama Belgesi'
+    yardimciMakine: 'Yardımcı Makine Teçhizat Giderleri'
+  }, {
+    harcamaBelgesi: 'Harcama Belgesi Giderleri (eski kayıt)'
   }),
   bina: kategori('Bina İnşaat Giderleri', {
     anaBina: 'Ana Bina ve Tesisleri',
@@ -28,8 +32,9 @@ const HARCAMA_KATEGORILERI = {
     idareBinalari: 'İdare Binaları',
     kurFarki: ortakKategoriler.kurFarki,
     maddiOlmayanVarlik: ortakKategoriler.maddiOlmayanVarlik,
-    yardimciIsletmeler: 'Yardımcı İşletmeler Bina ve Tesisleri',
-    yerAltiGalerileri: 'Yeraltı Galerileri'
+    yardimciIsletmeler: 'Yardımcı İşletmeler Bina ve Tesisleri'
+  }, {
+    yerAltiGalerileri: 'Yeraltı Ana Galerileri (eski kayıt)'
   }),
   arazi: kategori('Arazi - Arsa', {
     arazi: 'Arazi Giderleri',
@@ -37,4 +42,11 @@ const HARCAMA_KATEGORILERI = {
   })
 };
 
-module.exports = { HARCAMA_KATEGORILERI };
+function harcamaTuru(kategori, altKategori, eskiDahil = false) {
+  if (!Object.hasOwn(HARCAMA_KATEGORILERI, kategori)) return undefined;
+  const grup = HARCAMA_KATEGORILERI[kategori];
+  return grup.altKategoriler.find(({ id }) => id === altKategori)
+    || (eskiDahil ? grup.eskiAltKategoriler.find(({ id }) => id === altKategori) : undefined);
+}
+
+module.exports = { HARCAMA_KATEGORILERI, harcamaTuru };

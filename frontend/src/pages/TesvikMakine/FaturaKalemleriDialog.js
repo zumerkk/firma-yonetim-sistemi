@@ -22,7 +22,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli, { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from '../../components/Tesvik/KalemEvrakPaneli';
-import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
+import KalemEvrakGirdileri, { evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { birimEtiketi } from '../../utils/makineFormat';
@@ -68,7 +68,7 @@ function evrakiGoster(veri, evrak, pencere) {
 
 export const kalemEtiketleri = (listType) => (listType === 'import'
   ? { tarih: 'Beyanname Tarihi', no: 'Beyanname No', baslik: 'Beyanname Kalemleri' }
-  : { tarih: 'Fatura Tarihi', no: 'Fatura Sayısı', baslik: 'Fatura Kalemleri' });
+  : { tarih: 'Fatura Tarihi', no: 'Fatura No', baslik: 'Fatura Kalemleri' });
 
 export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesvikId, makine, onChanged, duzenlenebilir = true }) {
   const [proc, setProc] = useState(null);
@@ -153,8 +153,6 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
 
   const kaydet = async () => {
     if (!proc || kilitli || !duzenlenebilir || malBedeliHatasi) return;
-    const eksik = eksikEvrakMesaji({ ithal, finansalKiralamaMi: form.finansalKiralamaMi, dosyalar, evraklar: duzenlenenKalem?.evraklar });
-    if (eksik) { setHata(eksik); setBilgi(''); return; }
     setMesgul(true); setHata(''); setBilgi('');
     const govde = {
       tarih: form.tarih || null, no: form.no, icerik: form.icerik,
@@ -179,7 +177,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
         ? await svc.faturaKalemiGuncelle(proc._id, duzenlenen, gonderilecek)
         : await svc.faturaKalemiEkle(proc._id, gonderilecek);
       sonuc(data, duzenlenen ? 'Kalem güncellendi' : 'Kalem kaydedildi');
-      if (evrakEklenebilir && !duzenlenen && data?.yeniKalemId) setEvrakiAcikKalem(data.yeniKalemId);
+      if (evrakEklenebilir && !duzenlenen && yeniDosyaVar && data?.yeniKalemId) setEvrakiAcikKalem(data.yeniKalemId);
     } catch (e) {
       setHata(await hataMesaji(e, 'Kalem ve evrakları kaydedilemedi.'));
     } finally { setMesgul(false); }
@@ -422,7 +420,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
                     onChange={(v) => setForm((f) => ({ ...f, malBedeliTl: v }))} disabled={kilitli} />
                 </Grid>}
                 <Grid item xs={12}>
-                  <KalemEvrakGirdileri key={duzenlenen || 'yeni'} ithal={ithal} dosyalar={dosyalar}
+                  <KalemEvrakGirdileri key={duzenlenen || 'yeni'} ithal={ithal} dosyalar={dosyalar} zorunlu={false}
                     finansalKiralamaMi={form.finansalKiralamaMi}
                     onFinansalKiralamaChange={(v) => { setForm((f) => ({ ...f, finansalKiralamaMi: v })); setHata(''); }}
                     evraklar={duzenlenenKalem?.evraklar} disabled={kilitli}

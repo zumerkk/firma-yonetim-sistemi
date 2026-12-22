@@ -23,12 +23,17 @@ test('yeni belge listesi varsayılan uzatım sırası ve başlıkla iki yönlü 
   const params = () => new URLSearchParams(api.get.mock.calls.at(-1)[0].split('?')[1]);
   expect(params().get('siraBy')).toBe('belgeYonetimi.uzatimTarihi');
   expect(params().get('siraSekli')).toBe('asc');
+  expect(params().get('limit')).toBe('25');
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Sayfa başına kayıt' }));
+  fireEvent.click(screen.getByRole('option', { name: '100' }));
+  await waitFor(() => expect(params().get('limit')).toBe('100'));
 
   fireEvent.click(screen.getByText('Belge Bitiş Tarihi'));
   await waitFor(() => expect(params().get('siraBy')).toBe('belgeYonetimi.belgeBitisTarihi'));
   expect(params().get('siraSekli')).toBe('asc');
   fireEvent.click(screen.getByText('Belge Bitiş Tarihi'));
   await waitFor(() => expect(params().get('siraSekli')).toBe('desc'));
+  expect(params().get('limit')).toBe('100');
 });
 
 test('kapama aşamaları açık belge listesinde sıralı görünür ve filtreye iletilir', async () => {
@@ -63,7 +68,7 @@ test('Yeni Teşvik belgesinden dönünce Hüner araması, arşiv, filtreler, sı
     return { data: { success: true, data: {
       tesvikler: eslesti ? [{ _id: `belge-${sayfa}`, yatirimciUnvan: `Hüner Yatırım (${sayfa})`,
         durumBilgileri: { genelDurum: 'kapandi' } }] : [],
-      pagination: { currentPage: sayfa, totalPages: eslesti ? 3 : 1, totalCount: eslesti ? 41 : 0 }
+      pagination: { currentPage: sayfa, totalPages: eslesti ? 3 : 1, totalCount: eslesti ? 51 : 0 }
     } } };
   });
 
@@ -105,7 +110,7 @@ test('son sayfadaki tek belge silinince önceki dolu sayfa ve toplam yüklenir',
       ? [{ _id: 'ilk-belge', yatirimciUnvan: 'İlk sayfadaki belge' }]
       : (silindi ? [] : [{ _id: 'son-belge', yatirimciUnvan: 'Son sayfadaki belge' }]);
     return { data: { success: true, data: {
-      tesvikler, pagination: { currentPage: sayfa, totalPages: silindi ? 1 : 2, totalCount: silindi ? 20 : 21 }
+      tesvikler, pagination: { currentPage: sayfa, totalPages: silindi ? 1 : 2, totalCount: silindi ? 25 : 26 }
     } } };
   });
   api.delete.mockImplementation(async () => {
@@ -114,12 +119,12 @@ test('son sayfadaki tek belge silinince önceki dolu sayfa ve toplam yüklenir',
   });
   render(<MemoryRouter><YeniTesvikList /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: /go to page 2/i }));
-  const satir = await screen.findByText('Son sayfadaki belge');
-  fireEvent.click(within(satir.closest('tr')).getByRole('button', { name: 'Sil' }));
+  const satir = await screen.findByRole('row', { name: /Son sayfadaki belge/ });
+  fireEvent.click(within(satir).getByRole('button', { name: 'Sil' }));
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sil' }));
 
   expect(await screen.findByText('İlk sayfadaki belge')).toBeInTheDocument();
-  expect(screen.getByText(/Toplam 20 yeni kayıt/)).toBeInTheDocument();
+  expect(screen.getByText(/Toplam 25 yeni kayıt/)).toBeInTheDocument();
   expect(api.delete).toHaveBeenCalledWith('/yeni-tesvik/son-belge');
   expect(new URL(api.get.mock.calls.at(-1)[0], 'http://localhost').searchParams.get('sayfa')).toBe('1');
 });

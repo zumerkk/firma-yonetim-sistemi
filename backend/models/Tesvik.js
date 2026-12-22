@@ -102,6 +102,7 @@ const makinaKalemiYerliSchema = new mongoose.Schema({
   rowId: { type: String, default: () => new mongoose.Types.ObjectId().toString() },
   // 🆕 Sıra numarası (otomatik atanır, manuel düzenlenebilir)
   siraNo: { type: Number, default: 0 },
+  silinmeTarihi: { type: Date },
   // 🆕 Bakanlık Makine ID (Bakanlık portalından gelen benzersiz makine kimliği)
   makineId: { type: String, trim: true, maxlength: 20, default: '' },
   gtipKodu: { type: String, trim: true, maxlength: 20 },
@@ -147,6 +148,7 @@ const makinaKalemiIthalSchema = new mongoose.Schema({
   rowId: { type: String, default: () => new mongoose.Types.ObjectId().toString() },
   // 🆕 Sıra numarası (otomatik atanır, manuel düzenlenebilir)
   siraNo: { type: Number, default: 0 },
+  silinmeTarihi: { type: Date },
   // 🆕 Bakanlık Makine ID (Bakanlık portalından gelen benzersiz makine kimliği)
   makineId: { type: String, trim: true, maxlength: 20, default: '' },
   gtipKodu: { type: String, trim: true, maxlength: 20 },

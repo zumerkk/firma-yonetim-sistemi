@@ -206,7 +206,7 @@ function MakineListesi({ ithal, satirlar, onSec }) {
 function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
   const ithal = makine.listType === 'import';
   const kod = ithal ? 'USD' : 'TRY';
-  const etiket = ithal ? { tarih: 'Beyanname Tarihi', no: 'Beyanname No' } : { tarih: 'Fatura Tarihi', no: 'Fatura Sayısı' };
+  const etiket = ithal ? { tarih: 'Beyanname Tarihi', no: 'Beyanname No' } : { tarih: 'Fatura Tarihi', no: 'Fatura No' };
   const [form, setForm] = useState(BOS_KALEM);
   const [dosyalar, setDosyalar] = useState({});
   const [duzenlenen, setDuzenlenen] = useState(null);

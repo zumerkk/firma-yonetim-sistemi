@@ -22,7 +22,10 @@ function ozetBolumleri(ozet) {
     baslik,
     satirlar: [...satirlar, { id: 'toplam', etiket: toplamEtiketi, tutar: toplam, toplam: true }]
   }));
-  return [...gruplar, ...sonBolumler.map(([id, baslik, etiket]) => ({
+  // Eski API'de kur farkı grup dışında geliyordu. Yeni yanıtta iki kez göstermeyelim.
+  const grubaDahil = gruplar.some(({ satirlar }) => satirlar.some(({ id }) => id === 'kurFarki'));
+  const ekler = sonBolumler.filter(([id]) => id !== 'kurFarki' || !grubaDahil);
+  return [...gruplar, ...ekler.map(([id, baslik, etiket]) => ({
     id,
     baslik,
     satirlar: [{ id, etiket, tutar: ozet[id], toplam: true }]

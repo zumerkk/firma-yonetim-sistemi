@@ -83,8 +83,18 @@ function listFor(cert, listType) {
   return Array.isArray(ml[listKey(listType)]) ? ml[listKey(listType)] : [];
 }
 
+// S.Tarih dolu satırlar belgede ve revizyonlarda saklanır. Harcama ve müşteri
+// ekranları için bir kopya süzülür. Kaydın dizideki asıl konumu değişmez.
+const activeRow = (row) => row && !row.silinmeTarihi;
+const sequenceNumber = (row) => Number(row.siraNo) || Number.MAX_SAFE_INTEGER;
+const bySequence = (a, b) => sequenceNumber(a) - sequenceNumber(b);
+
+function activeRowsFor(cert, listType) {
+  return listFor(cert, listType).filter(activeRow).sort(bySequence);
+}
+
 function findMachineRow(cert, listType, rowId) {
-  return listFor(cert, listType).find((r) => String(r.rowId) === String(rowId)) || null;
+  return listFor(cert, listType).find((r) => activeRow(r) && String(r.rowId) === String(rowId)) || null;
 }
 
 // Gömülü satırı süreç-katmanı alanlarına eşitle (yerli/ithal farkları normalize)
@@ -114,10 +124,10 @@ function listAllMachines(cert) {
   const out = [];
   for (const lt of ['local', 'import']) {
     for (const row of listFor(cert, lt)) {
-      out.push(extractMachineFields(row, lt));
+      if (activeRow(row)) out.push(extractMachineFields(row, lt));
     }
   }
-  return out.sort((a, b) => (a.siraNo - b.siraNo));
+  return out.sort(bySequence);
 }
 
 // MachineProcess snapshot'ı için birleşik nesne
@@ -220,6 +230,7 @@ module.exports = {
   dedupeCertificateRows,
   extractCertIdentity,
   listFor,
+  activeRowsFor,
   findMachineRow,
   extractMachineFields,
   listAllMachines,

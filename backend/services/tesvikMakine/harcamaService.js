@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const mongoose = require('mongoose');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
-const { HARCAMA_KATEGORILERI } = require('../../constants/harcama');
+const { harcamaTuru } = require('../../constants/harcama');
 const { yevmiyeKaydiniOku } = require('../../utils/yevmiyeKaydi');
 const { kalemeEvrakYukle, evraklarlaKaydet, istekIdDogrula } = require('./faturaEvrakService');
 const { zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
@@ -54,13 +54,13 @@ function kalemVerisi(govde, mevcut = {}) {
   const alan = (ad) => Object.hasOwn(govde, ad) ? govde[ad] : mevcut[ad];
   const kategori = alan('kategori');
   const altKategori = alan('altKategori');
-  if (typeof kategori !== 'string' || !Object.hasOwn(HARCAMA_KATEGORILERI, kategori)
-      || !HARCAMA_KATEGORILERI[kategori].altKategoriler.some(({ id }) => id === altKategori)) {
+  const turKorunuyor = mevcut.kategori === kategori && mevcut.altKategori === altKategori;
+  if (typeof kategori !== 'string' || !harcamaTuru(kategori, altKategori, turKorunuyor)) {
     throw hata(400, 'Bu harcama grubu için bir gider türü seçin.');
   }
   const tarih = tarihOku(alan('tarih'));
-  const no = metin(alan('no') ?? '', 'Fatura sayısı', 100);
-  if (!no) throw hata(400, 'Fatura sayısını girin.');
+  const no = metin(alan('no') ?? '', 'Fatura numarası', 100);
+  if (!no) throw hata(400, 'Fatura numarasını girin.');
   const icerik = metin(alan('icerik') ?? '', 'Kalem içeriği', 500);
   const tutarHatasi = 'TL tutarını sıfırdan büyük ve en fazla iki ondalık hane ile girin.';
   const tutar = sayiOku(alan('tutar'), /^\d{1,13}(?:\.\d{1,2})?$/, tutarHatasi);
@@ -156,13 +156,14 @@ async function evrakliKaydet({ belge, govde, user, filtre, yetkiyiDogrula, duzen
   const mevcut = filtre ? await HarcamaKalemi.findOne(filtre) : null;
   if (filtre && !mevcut) throw kalemYok();
   const sonucFiltre = filtre || { ...belge, olusturanKullanici: user?._id ?? null, istekId: govde.istekId, silinmeTarihi: null };
+  const zorunluEvrak = !user?._id;
   return evraklarlaKaydet({
-    listType: 'local', mevcutEvraklar: mevcut?.evraklar, dosyalar,
+    listType: 'local', mevcutEvraklar: mevcut?.evraklar, dosyalar, zorunluEvrak,
     kaydet: (evraklar, dosyaImzasi) => {
       if (!filtre && !govde.istekId) throw hata(400, 'Kayıt kimliği eksik. Formu yeniden açın.');
       const istekOzeti = createHash('sha256').update(JSON.stringify([Object.fromEntries(KALEM_ALANLARI.filter((a) => Object.hasOwn(govde, a)).map((a) => [a, govde[a]])), dosyaImzasi])).digest('hex');
       const ekler = evraklar.map((e) => ({ ...e, ...(govde.istekId && { istekId: govde.istekId }), istekOzeti }));
-      const secenekler = { yetkiyiDogrula, duzenleyenAdi, evraklar: ekler, dosyaImzasi, kalemId: id, zorunluEvrak: true, istekOzeti };
+      const secenekler = { yetkiyiDogrula, duzenleyenAdi, evraklar: ekler, dosyaImzasi, kalemId: id, zorunluEvrak, istekOzeti };
       if (filtre) return guncelle(filtre, govde, user, secenekler);
       if (user) return ekle(belge, govde, user, secenekler);
       return firmaKalemiEkle(belge, govde, yetkiyiDogrula, secenekler);

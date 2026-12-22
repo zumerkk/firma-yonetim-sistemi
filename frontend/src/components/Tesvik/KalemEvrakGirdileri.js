@@ -23,7 +23,7 @@ export function evrakliFormData(veri, dosyalar = {}) {
   return form;
 }
 
-export default function KalemEvrakGirdileri({ ithal = false, finansalKiralamaMi = false, onFinansalKiralamaChange, dosyalar = {}, onChange, disabled = false, evraklar = [] }) {
+export default function KalemEvrakGirdileri({ ithal = false, zorunlu = true, finansalKiralamaMi = false, onFinansalKiralamaChange, dosyalar = {}, onChange, disabled = false, evraklar = [] }) {
   const [hata, setHata] = useState('');
   const adet = Object.values(dosyalar).reduce((toplam, liste) => toplam + liste.length, 0);
   const sec = (tur, event) => {
@@ -48,24 +48,26 @@ export default function KalemEvrakGirdileri({ ithal = false, finansalKiralamaMi 
   };
 
   return <Box component="section" aria-label="Kalem evrakları" sx={{ mt: 2 }}>
-    <Typography variant="subtitle2" fontWeight={700}>Zorunlu Evraklar</Typography>
+    <Typography variant="subtitle2" fontWeight={700}>{zorunlu ? 'Zorunlu Evraklar' : 'Evraklar (isteğe bağlı)'}</Typography>
     <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
-      {finansalKiralamaMi && !ithal ? 'Finansal kiralamada Fatura XML isteğe bağlıdır; Fatura PDF ve Yevmiye Kayıt PDF gerekir.' : 'Kaydetmek için her türden en az bir evrak gerekir.'} Kayıtlı evraklar geçerlidir.
-      Her tür için birden fazla dosya seçebilirsiniz; bir seferde en fazla 6 dosya, dosya başına 10 MB.
+      {!zorunlu ? 'Evrak eklemeden de kaydedebilirsiniz.' : finansalKiralamaMi && !ithal
+        ? 'Finansal kiralamada Fatura PDF ve Yevmiye Kayıt PDF gerekir. Fatura XML isteğe bağlıdır.'
+        : 'Kaydetmek için her türden en az bir evrak gerekir.'}
+      {zorunlu && ' Kayıtlı evraklar geçerlidir.'} Her tür için birden fazla dosya seçebilirsiniz. Bir seferde en fazla 6 dosya, dosya başına 10 MB.
     </Typography>
     <Grid container spacing={1}>
       {turler(ithal).map((tur) => {
         const kayitli = (evraklar || []).filter((evrak) => evrak.tur === tur.tur);
         const secilen = dosyalar[tur.alan] || [];
-        const xmlMuaf = !ithal && tur.tur === 'fatura_xml' && finansalKiralamaMi;
+        const gerekli = zorunlu && !(!ithal && tur.tur === 'fatura_xml' && finansalKiralamaMi);
         return <Grid item xs={12} sm={4} key={tur.alan}>
           <Button component="label" variant="outlined" size="small" startIcon={<AttachFileIcon />} disabled={disabled}>
             {tur.etiket}
             <input hidden type="file" multiple accept={tur.uzanti} aria-label={tur.etiket}
-              aria-required={!kayitli.length && !xmlMuaf} disabled={disabled} onChange={(event) => sec(tur, event)} />
+              aria-required={gerekli && !kayitli.length} disabled={disabled} onChange={(event) => sec(tur, event)} />
           </Button>
           <Typography variant="caption" display="block" color={kayitli.length || secilen.length ? 'success.main' : 'text.secondary'}>
-            {kayitli.length ? `${kayitli.length} kayıtlı` : secilen.length ? `${secilen.length} seçildi` : xmlMuaf ? 'İsteğe bağlı' : 'Dosya seçilmesi gerekiyor'}
+            {kayitli.length ? `${kayitli.length} kayıtlı` : secilen.length ? `${secilen.length} seçildi` : gerekli ? 'Dosya seçilmesi gerekiyor' : 'İsteğe bağlı'}
           </Typography>
           {!ithal && tur.tur === 'fatura_xml' && onFinansalKiralamaChange && <FormControlLabel
             control={<Checkbox size="small" checked={finansalKiralamaMi} disabled={disabled}

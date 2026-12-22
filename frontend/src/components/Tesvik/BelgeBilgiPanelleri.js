@@ -45,8 +45,8 @@ const FinansalGruplar = ({ gruplar }) => gruplar.map((g) => (
   </React.Fragment>
 ));
 
-export const FinansalPaneli = ({ tesvik }) => {
-  const { sol, sag } = finansalBolumleri(tesvik);
+export const FinansalPaneli = ({ tesvik, tur }) => {
+  const { sol, sag } = finansalBolumleri(tesvik, tur);
   return (
     <Box sx={IKI_SUTUN}>
       <Box><FinansalGruplar gruplar={sol} /></Box>

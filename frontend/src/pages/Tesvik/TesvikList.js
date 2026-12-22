@@ -56,6 +56,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import axios from '../../utils/axios';
 import { BELGE_DURUM_SECENEKLERI } from '../../utils/belgeDurum';
 import BelgeDurumSecici from '../../components/Tesvik/BelgeDurumSecici';
+import SayfaBoyutuSecici from '../../components/Tesvik/SayfaBoyutuSecici';
 import UstKaydirmaCubugu from '../../components/common/UstKaydirmaCubugu';
 import useTesvikListeGorunumu from '../../hooks/useTesvikListeGorunumu';
 
@@ -70,8 +71,8 @@ const TesvikList = () => {
   const yukleniyor = loading || islemYukleniyor;
   const [error, setError] = useState(null);
   const {
-    filters, sistemFiltre, siralama, sayfa, anaAlanRef, tabloRef,
-    filtreleriGuncelle, siralamayaGec, sistemeGec, sayfayaGec, listedenGit
+    filters, sistemFiltre, siralama, sayfa, sayfaBoyutu, anaAlanRef, tabloRef,
+    filtreleriGuncelle, siralamayaGec, sistemeGec, sayfayaGec, sayfaBoyutunuDegistir, listedenGit
   } = useTesvikListeGorunumu(loading, true);
   const arsivModu = filters.arsiv === '1';
   const sonListeIstegi = useRef(0);
@@ -181,19 +182,19 @@ const TesvikList = () => {
           params: {
             q: aramaTerimi, il: filters.il || undefined, sistem: sistemFiltre || undefined,
             sureDurumu: filters.sureDurumu || undefined, durum: filters.durum || undefined, arsiv: filters.arsiv,
-            sayfa, limit: 20, siraBy: siralama.alan, siraSekli: siralama.yon
+            sayfa, limit: sayfaBoyutu, siraBy: siralama.alan, siraSekli: siralama.yon
           }
         });
         varsayilanSistem = '';
       } else if (sistemFiltre === 'Yeni') {
         // müşteri: "Yeni" filtresi arama yokken de çalışsın (eskiden boş dönüyordu)
-        const params = new URLSearchParams({ sayfa, limit: 20, ...filters, siraBy: siralama.alan, siraSekli: siralama.yon });
+        const params = new URLSearchParams({ sayfa, limit: sayfaBoyutu, ...filters, siraBy: siralama.alan, siraSekli: siralama.yon });
         response = await axios.get(`/yeni-tesvik?${params}`);
         varsayilanSistem = 'Yeni';
       } else {
         const params = new URLSearchParams({
           sayfa,
-          limit: 20,
+          limit: sayfaBoyutu,
           ...filters, siraBy: siralama.alan, siraSekli: siralama.yon
         });
         response = await axios.get(`/tesvik?${params}`);
@@ -220,7 +221,7 @@ const TesvikList = () => {
     } finally {
       if (istek === sonListeIstegi.current && !sayfaDegisti) setLoading(false);
     }
-  }, [filters, sistemFiltre, siralama, sayfa, sayfayaGec]);
+  }, [filters, sistemFiltre, siralama, sayfa, sayfaBoyutu, sayfayaGec]);
 
   useEffect(() => {
     loadTesvikler();
@@ -573,6 +574,9 @@ const TesvikList = () => {
                     <MenuItem value="hakki_yok">Geçenler — süre uzatım hakkı YOK (kullanılmış)</MenuItem>
                   </TextField>
                 </Grid>
+                <Grid item xs={12} md={3}>
+                  <SayfaBoyutuSecici value={sayfaBoyutu} onChange={sayfaBoyutunuDegistir} />
+                </Grid>
               </Grid>
             </CardContent>
           </Card>
@@ -581,7 +585,7 @@ const TesvikList = () => {
           <Card>
             {/* müşteri: yatay kaydırma çubuğunun bir eşi tablonun üstünde de olsun */}
             <UstKaydirmaCubugu>
-            <TableContainer component={Paper} ref={tabloRef}>
+            <TableContainer component={Paper} ref={tabloRef} role="region" aria-label="Teşvik kayıtları">
               <Table>
                 <TableHead>
                   <TableRow>

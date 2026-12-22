@@ -18,6 +18,8 @@ import { Add as AddIcon, Delete as DeleteIcon, FileUpload as ImportIcon, Downloa
 import { useNavigate, useLocation } from 'react-router-dom';
 import { FixedSizeList as List } from 'react-window';
 import { kullanilmisMi, birimEtiketi, KULLANILMIS_KODLARI, kullanilmisKoduNormalle } from '../../utils/makineFormat';
+import { siraliMakineler, sonrakiMakineSirasi } from '../../utils/makineSirasi';
+import '../../components/Tesvik/MakineSatiri.css';
 import IzgaraTarihHucresi from '../../components/Tesvik/IzgaraTarihHucresi';
 import { BirimHucresi, GirdiHucresi, HafifDugme, HafifMetinDugme, MetinHucresi, Rozet, SecimHucresi } from '../../components/Tesvik/HafifHucreler';
 import { makineSatiriCoz, iceAktarimBirlestir, excelSatirlariniOku, csvSatirlariniOku } from '../../utils/makineSablonu';
@@ -278,7 +280,7 @@ const MakineYonetimi = () => {
   const [viewMode, setViewMode] = useState('standard');
   const [quickTab, setQuickTab] = useState(tab);
   const quickScrollRef = useRef({ top: 0, left: 0 });
-  const lastFocusedCellRef = useRef({ rowIdx: 0, colIdx: 0 });
+  const lastFocusedCellRef = useRef({ rowId: null, colIdx: 0 });
   const revizeFinalizingRef = useRef(false); // Çift tıklama engeli
   const [bitirilecekBelgeId, setBitirilecekBelgeId] = useState(null);
   const gridApiRef = useGridApiRef();
@@ -508,6 +510,7 @@ const MakineYonetimi = () => {
           etuysSecili: !!r.etuysSecili,
           talep: r.talep,
           karar: r.karar,
+          silinmeTarihi: r.silinmeTarihi || null,
           dosyalar: r.dosyalar || []
         }));
         const ithal = backendIthal.map((r, idx) => ({
@@ -548,6 +551,7 @@ const MakineYonetimi = () => {
           etuysSecili: !!r.etuysSecili,
           talep: r.talep,
           karar: r.karar,
+          silinmeTarihi: r.silinmeTarihi || null,
           dosyalar: r.dosyalar || []
         }));
         setYerliRows(yerli);
@@ -870,16 +874,18 @@ const MakineYonetimi = () => {
   const ithalToplamUsd = useMemo(() => gorunenIthalRows.reduce((s, r) => s + numberOrZero(r.toplamUsd), 0), [gorunenIthalRows]);
   const ithalToplamTl = useMemo(() => gorunenIthalRows.reduce((s, r) => s + numberOrZero(r.toplamTl), 0), [gorunenIthalRows]);
 
+  const siraliYerli = useMemo(() => siraliMakineler(yerliRows), [yerliRows]);
   const filteredYerliRows = useMemo(() => {
     const q = (filterText || '').toLowerCase();
-    if (!q) return yerliRows;
-    return yerliRows.filter(r => (r.adi||'').toLowerCase().includes(q) || (r.gtipKodu||'').toLowerCase().includes(q));
-  }, [yerliRows, filterText]);
+    if (!q) return siraliYerli;
+    return siraliYerli.filter(r => (r.adi||'').toLowerCase().includes(q) || (r.gtipKodu||'').toLowerCase().includes(q));
+  }, [siraliYerli, filterText]);
+  const siraliIthal = useMemo(() => siraliMakineler(ithalRows), [ithalRows]);
   const filteredIthalRows = useMemo(() => {
     const q = (filterText || '').toLowerCase();
-    if (!q) return ithalRows;
-    return ithalRows.filter(r => (r.adi||'').toLowerCase().includes(q) || (r.gtipKodu||'').toLowerCase().includes(q));
-  }, [ithalRows, filterText]);
+    if (!q) return siraliIthal;
+    return siraliIthal.filter(r => (r.adi||'').toLowerCase().includes(q) || (r.gtipKodu||'').toLowerCase().includes(q));
+  }, [siraliIthal, filterText]);
 
   const totals = {
     yerli: {
@@ -1151,8 +1157,8 @@ const MakineYonetimi = () => {
       openToast('warning', 'Satır eklemek için önce revize talebi başlatmanız gerekmektedir.');
       return;
     }
-    if (tab === 'yerli') setYerliRows(rows => { const nextSira = (rows[rows.length-1]?.siraNo || rows.length) + 1; return [...rows, { ...emptyYerli(), siraNo: nextSira }]; });
-    else setIthalRows(rows => { const nextSira = (rows[rows.length-1]?.siraNo || rows.length) + 1; return [...rows, { ...emptyIthal(), siraNo: nextSira }]; });
+    if (tab === 'yerli') setYerliRows(rows => [...rows, { ...emptyYerli(), siraNo: sonrakiMakineSirasi(rows) }]);
+    else setIthalRows(rows => [...rows, { ...emptyIthal(), siraNo: sonrakiMakineSirasi(rows) }]);
   };
   const delRow = (id) => {
     if (tab === 'yerli') setYerliRows(rows => { const row = rows.find(r=> r.id===id); if (row && isReviseMode) { setDeletedRows(list=> { const next = [{ type:'yerli', row, date:new Date() }, ...list].slice(0,200); if(selectedTesvik?._id){ saveLS(`mk_deleted_${selectedTesvik._id}`, next); } return next; }); setActivityLog(log=> { const next = [{ type:'sil', list:'yerli', row, payload:null, date:new Date() }, ...log].slice(0,200); if(selectedTesvik?._id){ saveLS(`mk_activity_${selectedTesvik._id}`, next); } return next; }); } return rows.filter(r => r.id !== id); });
@@ -1384,7 +1390,7 @@ const MakineYonetimi = () => {
     const yerliKararKoduCol = yerliColumns.findIndex(c => c.key === 'kararKodu') + 1;
     const yerliKararDurumuCol = yerliColumns.findIndex(c => c.key === 'kararDurumu') + 1;
     
-    yerliRows.forEach((r) => {
+    siraliYerli.forEach((r) => {
       // Karar kodunu hesapla
       const kararKodu = getKararKodu(r.karar);
       const kararAdi = getKararAdi(r.karar);
@@ -1504,7 +1510,7 @@ const MakineYonetimi = () => {
     const ithalKararKoduCol = ithalColumns.findIndex(c => c.key === 'kararKodu') + 1;
     const ithalKararDurumuCol = ithalColumns.findIndex(c => c.key === 'kararDurumu') + 1;
     
-    ithalRows.forEach((r) => {
+    siraliIthal.forEach((r) => {
       // Manuel kur durumunu ve uygulanan kuru hesapla
       let uygulanankur = 0;
       if (r.kurManuel && r.kurManuelDeger > 0) {
@@ -1749,10 +1755,10 @@ const MakineYonetimi = () => {
     const hasKdv = destekList.some(d => (d?.destekUnsuru || '').toLowerCase() === 'kdv istisnası' || (d?.destekUnsuru || '').toLowerCase() === 'kdv i̇stisnası');
     setGumrukMuaf(!!hasGumruk);
     setKdvMuaf(!!hasKdv);
-    const yerli = (data?.makineListeleri?.yerli || []).map(r => ({
+    const yerli = (data?.makineListeleri?.yerli || []).map((r, idx) => ({
       id: r.rowId || Math.random().toString(36).slice(2),
       rowId: r.rowId,
-      siraNo: r.siraNo || 0,
+      siraNo: r.siraNo || (idx + 1),
       makineId: r.makineId || '',
       gtipKodu: r.gtipKodu || '',
       gtipAciklama: r.gtipAciklamasi || '',
@@ -1776,10 +1782,10 @@ const MakineYonetimi = () => {
       karar: r.karar || null,
       etuysSecili: !!r.etuysSecili
     }));
-    const ithal = (data?.makineListeleri?.ithal || []).map(r => ({
+    const ithal = (data?.makineListeleri?.ithal || []).map((r, idx) => ({
       id: r.rowId || Math.random().toString(36).slice(2),
       rowId: r.rowId,
-      siraNo: r.siraNo || 0,
+      siraNo: r.siraNo || (idx + 1),
       makineId: r.makineId || '',
       gtipKodu: r.gtipKodu || '',
       gtipAciklama: r.gtipAciklamasi || '',
@@ -1816,31 +1822,10 @@ const MakineYonetimi = () => {
       etuysSecili: !!r.etuysSecili
     }));
     
-    // 🔧 LocalStorage'dan kaydedilmiş siraNo ve makineId değerlerini al ve birleştir
-    const lsYerli = loadLS(`mk_${tesvikId}_yerli`, []);
-    const lsIthal = loadLS(`mk_${tesvikId}_ithal`, []);
-    
-    // Veritabanı verisini localStorage ile birleştir (siraNo ve makineId için localStorage öncelikli)
-    const mergedYerli = yerli.map((row, idx) => {
-      const lsRow = lsYerli.find(ls => ls.rowId === row.rowId || ls.gtipKodu === row.gtipKodu);
-      return {
-        ...row,
-        siraNo: lsRow?.siraNo || row.siraNo || (idx + 1), // localStorage > DB > index+1
-        makineId: lsRow?.makineId || row.makineId || ''
-      };
-    });
-    
-    const mergedIthal = ithal.map((row, idx) => {
-      const lsRow = lsIthal.find(ls => ls.rowId === row.rowId || ls.gtipKodu === row.gtipKodu);
-      return {
-        ...row,
-        siraNo: lsRow?.siraNo || row.siraNo || (idx + 1), // localStorage > DB > index+1
-        makineId: lsRow?.makineId || row.makineId || ''
-      };
-    });
-    
-    setYerliRows(mergedYerli);
-    setIthalRows(mergedIthal);
+    // Aynı GTİP birden fazla satıra ait olabilir. Önbellekteki eski sıra
+    // numaraları ve makine kimlikleri kaydedilen revizyonun üzerine yazılmamalı.
+    setYerliRows(yerli);
+    setIthalRows(ithal);
   };
 
   const searchTesvik = async (q) => {
@@ -1957,8 +1942,8 @@ const MakineYonetimi = () => {
     }
   };
   const insertTemplate = (tpl) => {
-    if (tab==='yerli') setYerliRows(rows => [...rows, calcYerli({ id: Math.random().toString(36).slice(2), ...tpl })]);
-    else setIthalRows(rows => [...rows, calcIthal({ id: Math.random().toString(36).slice(2), ...tpl })]);
+    if (tab==='yerli') setYerliRows(rows => [...rows, calcYerli({ id: Math.random().toString(36).slice(2), ...tpl, siraNo: sonrakiMakineSirasi(rows) })]);
+    else setIthalRows(rows => [...rows, calcIthal({ id: Math.random().toString(36).slice(2), ...tpl, siraNo: sonrakiMakineSirasi(rows) })]);
   };
 
   // Madde 10: "toplu işlem - toplu tarih vs girebilelim".
@@ -2152,7 +2137,7 @@ const MakineYonetimi = () => {
     const cols = [
       // Sıra no 40px'e sıkıştırılmış bir input'tu, rakam okunmuyordu (müşteri şikayeti).
       // Revize modunda düzenlenebilir input; dışında düz, okunur metin.
-      { field: 'siraNo', headerName: 'Sıra', description: 'Sıra No', width: 62,
+      { field: 'siraNo', type: 'number', headerName: 'Sıra', description: 'Sıra No', width: 62,
         renderCell: (p) => (
           // Sıra no okunur kalsın (müşteri şikayeti); revizede düzenlenir, alandan çıkınca kaydedilir
           <GirdiHucresi deger={p.row.siraNo || ''} duzenlenebilir={isReviseMode} tip="number" hizala="center" vurgula yaziBoyutu="0.78rem"
@@ -2323,7 +2308,7 @@ const MakineYonetimi = () => {
                 updateYerli(p.row.id, { rowId: rid, karar });          }}
         />
       ) },
-      { field: 'silinmeTarihi', headerName: 'S.Tarih', description: 'Silinme Tarihi', width: 90, sortable: false, renderCell: (p) => (
+      { field: 'silinmeTarihi', headerName: 'S.Tarih', description: 'Silinme Tarihi', width: 112, sortable: false, renderCell: (p) => (
         // Hücre içinde bileşen TANIMLANMAZ (her çizimde söküp kuruluyordu) — ortak tarih hücresi
         <IzgaraTarihHucresi
           deger={p.row.silinmeTarihi}
@@ -2341,6 +2326,7 @@ const MakineYonetimi = () => {
         <DataGrid 
         apiRef={gridApiRef}
         onCellModesModelChange={hucreModlariDegisti}
+        getRowClassName={({ row }) => row.silinmeTarihi ? 'makine-silinmis' : ''}
         rows={filteredYerliRows} 
         columns={cols} 
         getRowId={(row) => row.id}
@@ -2429,7 +2415,7 @@ const MakineYonetimi = () => {
       // Birim Açıklaması kolonu kaldırıldı (müşteri istemiyor)
       // Sıra no 40px'e sıkıştırılmış bir input'tu, rakam okunmuyordu (müşteri şikayeti).
       // Revize modunda düzenlenebilir input; dışında düz, okunur metin.
-      { field: 'siraNo', headerName: 'Sıra', description: 'Sıra No', width: 62,
+      { field: 'siraNo', type: 'number', headerName: 'Sıra', description: 'Sıra No', width: 62,
         renderCell: (p) => (
           // Sıra no okunur kalsın (müşteri şikayeti); revizede düzenlenir, alandan çıkınca kaydedilir
           <GirdiHucresi deger={p.row.siraNo || ''} duzenlenebilir={isReviseMode} tip="number" hizala="center" vurgula yaziBoyutu="0.78rem"
@@ -2651,7 +2637,7 @@ const MakineYonetimi = () => {
                 updateIthal(p.row.id, { rowId: rid, karar });          }}
         />
       ) },
-      { field: 'silinmeTarihi', headerName: 'S.Tarih', description: 'Silinme Tarihi', width: 90, sortable: false, renderCell: (p) => (
+      { field: 'silinmeTarihi', headerName: 'S.Tarih', description: 'Silinme Tarihi', width: 112, sortable: false, renderCell: (p) => (
         // Hücre içinde bileşen TANIMLANMAZ (her çizimde söküp kuruluyordu) — ortak tarih hücresi
         <IzgaraTarihHucresi
           deger={p.row.silinmeTarihi}
@@ -2669,6 +2655,7 @@ const MakineYonetimi = () => {
         <DataGrid 
         apiRef={gridApiRef}
         onCellModesModelChange={hucreModlariDegisti}
+        getRowClassName={({ row }) => row.silinmeTarihi ? 'makine-silinmis' : ''}
         rows={filteredIthalRows} 
         columns={cols} 
         getRowId={(row) => row.id}
@@ -2760,7 +2747,7 @@ const MakineYonetimi = () => {
   // Hızlı grid'in hook'ları her çizimde aynı sırada çalışır. Parent içinde yeni
   // component tipi oluşturulmaz; canlı toplam değişirken odaktaki girdi korunur.
   const useQuickExcelGrid = () => {
-    const rows = quickTab === 'yerli' ? yerliRows : ithalRows;
+    const rows = quickTab === 'yerli' ? siraliYerli : siraliIthal;
     const setRows = quickTab === 'yerli' ? setYerliRows : setIthalRows;
     const emptyRowFn = quickTab === 'yerli' ? emptyYerli : emptyIthal;
     const calcFn = quickTab === 'yerli' ? calcYerli : calcIthal;
@@ -2825,7 +2812,7 @@ const MakineYonetimi = () => {
       { key: 'talepTarihi', label: 'T.Tar', w: 65, type: 'date', getValue: (row) => row.talep?.talepTarihi, onUpdate: (rowId, val) => updater(rowId, { talep: { ...(rows.find(r=>r.id===rowId)?.talep || {}), talepTarihi: val } }) },
       { key: 'kararDurum', label: 'Karar', w: 50, options: kararDurumOptions, optionLabels: kararDurumLabels, getValue: (row) => row.karar?.kararDurumu || '', onUpdate: (rowId, val) => updater(rowId, { karar: { ...(rows.find(r=>r.id===rowId)?.karar || {}), kararDurumu: val } }) },
       { key: 'kararTarihi', label: 'Sonuç Tar.', w: 90, type: 'date', getValue: (row) => row.karar?.kararTarihi, onUpdate: (rowId, val) => updater(rowId, { karar: { ...(rows.find(r=>r.id===rowId)?.karar || {}), kararTarihi: val } }) },
-      { key: 'silinmeTarihi', label: 'S.Tar', w: 65, type: 'date' },
+      { key: 'silinmeTarihi', label: 'S.Tar', w: 90, type: 'date' },
     ];
     
     // Sütun tanımları - İthal (TÜM SÜTUNLAR)
@@ -2864,7 +2851,7 @@ const MakineYonetimi = () => {
       { key: 'talepTarihi', label: 'T.Tar', w: 60, type: 'date', getValue: (row) => row.talep?.talepTarihi, onUpdate: (rowId, val) => updater(rowId, { talep: { ...(rows.find(r=>r.id===rowId)?.talep || {}), talepTarihi: val } }) },
       { key: 'kararDurum', label: 'Karar', w: 50, options: kararDurumOptions, optionLabels: kararDurumLabels, getValue: (row) => row.karar?.kararDurumu || '', onUpdate: (rowId, val) => updater(rowId, { karar: { ...(rows.find(r=>r.id===rowId)?.karar || {}), kararDurumu: val } }) },
       { key: 'kararTarihi', label: 'Sonuç Tar.', w: 90, type: 'date', getValue: (row) => row.karar?.kararTarihi, onUpdate: (rowId, val) => updater(rowId, { karar: { ...(rows.find(r=>r.id===rowId)?.karar || {}), kararTarihi: val } }) },
-      { key: 'silinmeTarihi', label: 'S.Tar', w: 60, type: 'date' },
+      { key: 'silinmeTarihi', label: 'S.Tar', w: 90, type: 'date' },
     ];
     
     const cols = quickTab === 'yerli' ? yerliCols : ithalCols;
@@ -2888,16 +2875,17 @@ const MakineYonetimi = () => {
     // Satır ekleme
     const addRows = (count) => {
       if (!isReviseStarted) { openToast('warning', 'Önce Revize başlatın'); return; }
+      const ilkSira = sonrakiMakineSirasi(rows);
       const newRows = Array.from({ length: count }, (_, i) => {
         const row = emptyRowFn();
-        row.siraNo = rows.length + i + 1;
+        row.siraNo = ilkSira + i;
         return row;
       });
       setRows(prev => [...prev, ...newRows]);
     };
     
     // Hücre güncelleme
-    const updateCell = useCallback((rowId, field, value) => {
+    const updateCell = (rowId, field, value) => {
       if (!isReviseStarted) return;
       const col = cols.find(c => c.key === field);
       let finalValue = value;
@@ -2917,23 +2905,27 @@ const MakineYonetimi = () => {
         if (quickTab === 'yerli') processYerliRowUpdate(yeni, satir);
         else processIthalRowUpdate(yeni, satir);
       } else updater(rowId, { [field]: finalValue });
-    }, [cols, updater, isReviseStarted]);
+    };
     
     // Aynı satırın yapıştırılan hücreleri tek işlemde kaydedilir.
-    const handlePaste = useCallback((e) => {
+    const handlePaste = (e) => {
       if (!isReviseStarted) return;
       const text = e.clipboardData?.getData('text/plain');
       if (!text) return;
       const lines = text.split(/\r?\n/).filter((line) => line.trim());
       if (!lines.length) return;
       e.preventDefault();
-      const { rowIdx, colIdx } = lastFocusedCellRef.current;
+      // Sıra numarası Enter ile değiştiğinde odak aynı hücrede kalsa da satır yer değiştirebilir.
+      const { rowId, colIdx } = lastFocusedCellRef.current;
+      const rowIdx = rowId == null ? 0 : rows.findIndex((r) => r.id === rowId);
+      if (rowIdx < 0) return;
       const yeniSatirlar = [];
+      const ilkSira = sonrakiMakineSirasi(rows);
       const guncellemeler = lines.map((line, indeks) => {
         const onceki = rows[rowIdx + indeks] || emptyRowFn();
         const yeni = yapistirilanMakineSatiri(onceki, line.split('\t'), cols, colIdx, parseTrCurrency);
         if (rowIdx + indeks >= rows.length) {
-          yeni.siraNo = yeni.siraNo || rows.length + yeniSatirlar.length + 1;
+          yeni.siraNo = yeni.siraNo || ilkSira + yeniSatirlar.length;
           yeniSatirlar.push(quickTab === 'yerli' ? calcFn(yeni) : onceki);
         }
         return { onceki, yeni };
@@ -2945,7 +2937,7 @@ const MakineYonetimi = () => {
       });
       hucreTaslagiDegisti({ liste: quickTab, id: rows[rowIdx]?.id, field: cols[colIdx]?.key, temizle: true });
       openToast('success', `${lines.length} satır yapıştırıldı`);
-    }, [rows, cols, isReviseStarted, emptyRowFn, calcFn, setRows, quickTab]);
+    };
     
     // Klavye navigasyonu
     const handleKeyDown = useCallback((e, rowIdx, colIdx) => {
@@ -3118,7 +3110,7 @@ const MakineYonetimi = () => {
             {/* Body */}
             <tbody>
               {rows.map((row, rowIdx) => (
-                <tr key={row.id} style={{ background: rowIdx % 2 === 0 ? '#fff' : '#f9fafb' }}>
+                <tr key={row.id} className={row.silinmeTarihi ? 'makine-silinmis' : ''} style={{ background: rowIdx % 2 === 0 ? '#fff' : '#f9fafb' }}>
                   <td style={{ border: '1px solid #e5e7eb', padding: '1px', textAlign: 'center' }}>
                     <button 
                       onClick={() => deleteRow(row.id)} 
@@ -3142,7 +3134,7 @@ const MakineYonetimi = () => {
                     else if (displayVal === 'Yardımcı Makine') shortVal = 'Y';
                     
                     // 🔧 FIX: Hücre focus takibi - paste'in doğru hücreye gitmesi için
-                    const trackFocus = () => { lastFocusedCellRef.current = { rowIdx, colIdx }; };
+                    const trackFocus = () => { lastFocusedCellRef.current = { rowId: row.id, colIdx }; };
                     
                     // Tarih formatlama - date input için YYYY-MM-DD
                     if (col.type === 'date') {

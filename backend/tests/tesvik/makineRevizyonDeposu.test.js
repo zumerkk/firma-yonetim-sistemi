@@ -69,6 +69,27 @@ async function belgeKur(Model, ayri = true) {
 describe.each([
   ['eski belge', Tesvik, ctrlEski], ['yeni belge', YeniTesvik, ctrlYeni]
 ])('%s — ayrı makine geçmişi', (_label, Model, ctrl) => {
+  test('S.Tarih kaydet ve bitir işlemlerinde korunur, temizlenince geçmiş değişmez', async () => {
+    const { base } = await belgeKur(Model);
+    const listeler = ['yerli', 'ithal'];
+    const veriler = (ek) => Object.fromEntries(listeler.map((tip) => [tip, [
+      { ...base.makineListeleri[tip][0], ...ek }
+    ]]));
+    const isaretli = veriler({ silinmeTarihi: tarih.toISOString() });
+    expect((await cagir(ctrl.saveMakineListeleri, base._id, isaretli)).body.success).toBe(true);
+    const kayit = await Model.findById(base._id).lean();
+    for (const tip of listeler) expect(kayit.makineListeleri[tip][0].silinmeTarihi).toEqual(tarih);
+    // Silinme tarihini göndermeyen bir istemci, aynı makine için işareti kaldıramaz.
+    expect((await cagir(ctrl.finalizeMakineRevizyon, base._id, veriler({}))).body.success).toBe(true);
+    expect((await cagir(ctrl.finalizeMakineRevizyon, base._id, veriler({ silinmeTarihi: null }))).body.success).toBe(true);
+    const guncel = await Model.findById(base._id).lean();
+    const onceki = await Kayit.findOne({ tesvik: base._id, sira: 1 }).lean();
+    for (const tip of listeler) {
+      expect(onceki.snapshot[tip][0]).toMatchObject({ rowId: tip + '-sabit', silinmeTarihi: tarih });
+      expect(guncel.makineListeleri[tip][0]).toMatchObject({ rowId: tip + '-sabit', silinmeTarihi: null });
+    }
+  });
+
   test('uygulamadan oluşturulan yeni belgelerin ilk revizyonu doğrudan ayrı depoya yazılır', async () => {
     const firma = new mongoose.Types.ObjectId();
     const firmaId = `TEST-${new mongoose.Types.ObjectId()}`;

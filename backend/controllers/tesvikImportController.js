@@ -1,3 +1,4 @@
+const { ekGiderler, yeniFinansEtkin, yeniFinansiAktar } = require('../utils/yeniFinansalAlanlar');
 const { yeniBelgeAlanlari } = require('../services/makineRevizyonDeposu');
 // 📊 TEŞVİK IMPORT CONTROLLER - ENTERPRISE EDITION
 // Bakanlık formatındaki Excel/CSV dosyalarından otomatik YeniTesvik kaydı oluşturma
@@ -443,6 +444,23 @@ const mapExcelRowToTesvik = (row) => {
   
   // Mali Hesaplamalar
   result.maliHesaplamalar = parseMaliHesaplamalar(row);
+  if (yeniFinansEtkin(result.belgeYonetimi.belgeNo)) {
+    const basliklar = Object.keys(row);
+    const yeniBaslik = basliklar.some(k => /^(kur farkı|faiz |maddi olmayan)/i.test(k.toLocaleLowerCase('tr-TR')));
+    if (yeniBaslik || !Object.hasOwn(row, 'Yardımcı İşl. Mak. Teç. Gid.')) {
+      const tutar = (baslik, baslangic) => cleanTurkishNumber(row[baslik] ??
+        row[basliklar.find(k => k.toLocaleLowerCase('tr-TR').startsWith(baslangic))]);
+      const mali = result.maliHesaplamalar;
+      mali.binaInsaatGideri.yardimciBinaGideri = tutar('Yardımcı İş. Bina ve Tesisleri', 'yardımcı işletmeler bina');
+      yeniFinansiAktar(mali, {
+        idareBinalari: tutar('İdare Binaları', 'idare binaları'),
+        faizKarPayi: tutar(ekGiderler.faizKarPayi, 'faiz '),
+        kurFarki: tutar(ekGiderler.kurFarki, 'kur farkı'),
+        maddiOlmayanVarlik: tutar(ekGiderler.maddiOlmayanVarlik, 'maddi olmayan'),
+        toplamSabitYatirim: cleanTurkishNumber(row['TOPLAM SABİT YATIRIM TUTARI TL'])
+      });
+    }
+  }
   
   // 🔧 FALLBACK: Model'deki required alanlar için varsayılan değerler
   // Bu alanlar Excel'den boş gelebilir ama Mongoose validation geçmesi lazım

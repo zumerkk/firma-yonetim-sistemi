@@ -1,23 +1,23 @@
 const MachineProcess = require('../../models/MachineProcess');
 const HarcamaKalemi = require('../../models/HarcamaKalemi');
-const { HARCAMA_KATEGORILERI } = require('../../constants/harcama');
+const { HARCAMA_KATEGORILERI, harcamaTuru } = require('../../constants/harcama');
 const resolver = require('./certificateResolver');
 const mps = require('./machineProcessService');
 
 const HARCAMA_GRUPLARI = [
   {
     id: 'arazi', baslik: 'Arazi-Arsa Bedeli Gerçekleşme Bilgisi', toplamEtiketi: 'Toplam Arazi-Arsa Gerçekleşmesi',
-    satirlar: [['arazi', 'Arazi-Arsa Gerçekleşmesi'], ['faizKarPayi'], ['maddiOlmayanVarlik']]
+    satirlar: ['arazi', 'faizKarPayi', 'kurFarki', 'maddiOlmayanVarlik']
   },
   {
     id: 'bina', baslik: 'Bina-İnşaat Giderleri Gerçekleşme Bilgisi', toplamEtiketi: 'Toplam Bina Gerçekleşmesi',
-    satirlar: [['anaBina'], ['yardimciIsletmeler'], ['idareBinalari'], ['yerAltiGalerileri', 'Yeraltı Ana Galerileri'], ['faizKarPayi'], ['maddiOlmayanVarlik']]
+    satirlar: ['anaBina', 'yardimciIsletmeler', 'idareBinalari', 'faizKarPayi', 'kurFarki', 'maddiOlmayanVarlik']
   },
   {
     id: 'diger', baslik: 'Diğer Gerçekleşme Bilgisi', toplamEtiketi: 'Toplam Diğer Yatırım Giderleri',
     satirlar: [
-      ['yardimciMakine'], ['ithalatGumrukleme'], ['tasimaSigorta'], ['montaj'], ['etutProje'], ['diger'],
-      ['harcamaBelgesi', 'Harcama Belgesi Giderleri'], ['faizKarPayi'], ['maddiOlmayanVarlik']
+      'yardimciMakine', 'ithalatGumrukleme', 'tasimaSigorta', 'montaj', 'etutProje', 'diger',
+      'faizKarPayi', 'kurFarki', 'maddiOlmayanVarlik'
     ]
   }
 ];
@@ -70,15 +70,13 @@ function gerceklesmeyiHesapla(belge, surecler, harcamalar) {
 
   for (const harcama of harcamalar) {
     const grup = HARCAMA_KATEGORILERI[harcama.kategori];
-    const kategori = grup?.altKategoriler?.find(({ id }) => id === harcama.altKategori);
+    const kategori = harcamaTuru(harcama.kategori, harcama.altKategori, true);
     const kurus = kurusaCevir(harcama.tutar);
     if (!kategori || !kurus) continue;
-    if (kategori.id === 'kurFarki') {
-      kurFarki += kurus;
-    } else {
-      const anahtar = `${harcama.kategori}:${kategori.id}`;
-      harcamaToplamlari.set(anahtar, (harcamaToplamlari.get(anahtar) || 0) + kurus);
-    }
+    // Üst düzey kurFarki, eski istemciler için bilgi amaçlıdır. Tutar zaten kendi grubuna dahildir.
+    if (kategori.id === 'kurFarki') kurFarki += kurus;
+    const anahtar = `${harcama.kategori}:${kategori.id}`;
+    harcamaToplamlari.set(anahtar, (harcamaToplamlari.get(anahtar) || 0) + kurus);
     kalemler.push({
       grup: grup.etiket, kategori: kategori.etiket, tarih: harcama.tarih || null, no: harcama.no || '',
       icerik: harcama.icerik || '',
@@ -86,15 +84,20 @@ function gerceklesmeyiHesapla(belge, surecler, harcamalar) {
     });
   }
 
-  let toplam = yerli + ithal + kurFarki;
+  let toplam = yerli + ithal;
   const gruplar = HARCAMA_GRUPLARI.map(({ id, baslik, toplamEtiketi, satirlar }) => {
-    const altKategoriler = HARCAMA_KATEGORILERI[id].altKategoriler;
     let grupToplami = 0;
-    const giderler = satirlar.map(([altId, etiket]) => {
+    const giderler = satirlar.map((altId) => {
       const kurus = harcamaToplamlari.get(`${id}:${altId}`) || 0;
       grupToplami += kurus;
-      return { id: altId, etiket: etiket || altKategoriler.find((kategori) => kategori.id === altId).etiket, tutar: kurus / 100 };
+      return { id: altId, etiket: harcamaTuru(id, altId).etiket, tutar: kurus / 100 };
     });
+    const eskiTutar = HARCAMA_KATEGORILERI[id].eskiAltKategoriler.reduce((tutar, tur) =>
+      tutar + (harcamaToplamlari.get(`${id}:${tur.id}`) || 0), 0);
+    if (eskiTutar) {
+      giderler.push({ id: 'eskiGiderler', etiket: 'Kaldırılan gider türlerindeki eski kayıtlar', tutar: eskiTutar / 100 });
+      grupToplami += eskiTutar;
+    }
     toplam += grupToplami;
     return { id, baslik, toplamEtiketi, satirlar: giderler, toplam: grupToplami / 100 };
   });
@@ -119,4 +122,4 @@ async function belgeGerceklesmesi(tesvikModel, tesvikId) {
   return gerceklesmeyiHesapla(belge, surecler, harcamalar);
 }
 
-module.exports = { belgeGerceklesmesi };
+module.exports = { belgeGerceklesmesi, gerceklesmeyiHesapla };

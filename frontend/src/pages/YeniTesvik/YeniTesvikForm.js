@@ -67,7 +67,7 @@ import KayitliSecim, { kayitliSecenekler } from '../../components/common/Kayitli
 import RevisionTimeline from '../../components/RevisionTimeline';
 // 🏆 Öncelikli Yatırım Data Import
 import { oncelikliYatirimTurleri, oncelikliYatirimTuruEtiketi } from '../../data/oncelikliYatirimData';
-import { digerHarcamalariForma, digerHarcamalariKayda } from '../../utils/digerHarcamalar';
+import { digerHarcamalariForma, digerHarcamalariKayda, yeniFinansalAlanlar, YENI_HARCAMA_KALEMLERI } from '../../utils/digerHarcamalar';
 // 🔤 Türkçe Karakter Utils
 import { turkishIncludes } from '../../utils/turkishUtils';
 import { sayiyaCevir } from '../../utils/sayiFormat';
@@ -632,6 +632,11 @@ const YeniTesvikForm = () => {
     }
   });
 
+  const binaForm = formData.finansalBilgiler.binaInsaatGiderleri;
+  const giderForm = formData.finansalBilgiler.digerYatirimHarcamalari;
+  const yeniFinans = yeniFinansalAlanlar('yeni', formData.belgeYonetimi.belgeNo,
+    binaForm.yardimciIsBinaVeIcareBinalari, giderForm.yardimciIslMakTeçGid);
+
   // 📋 Template Data
   const [templateData, setTemplateData] = useState({
     firmalar: [],
@@ -933,6 +938,9 @@ const YeniTesvikForm = () => {
 
       if (response.data.success) {
         const backendData = response.data.data;
+        const bina = backendData.maliHesaplamalar?.binaInsaatGideri;
+        const giderler = backendData.maliHesaplamalar?.yatirimHesaplamalari;
+        const yeni = yeniFinansalAlanlar('yeni', backendData.belgeYonetimi?.belgeNo, bina?.yardimciBinaGideri, giderler?.et);
 
         // 🔄 Backend data'sını frontend formatına çevir
         const mappedData = {
@@ -995,6 +1003,7 @@ const YeniTesvikForm = () => {
               anaBinaVeTesisleri: backendData.maliHesaplamalar?.binaInsaatGideri?.anaBinaGideri || 0,
               yardimciIsBinaVeIcareBinalari: backendData.maliHesaplamalar?.binaInsaatGideri?.yardimciBinaGideri || 0,
               yeraltiAnaGalerileri: 0,
+              ...(yeni && { yardimciBinaVeTesisleri: bina?.yardimciBinaVeTesisleri || 0, idareBinalari: bina?.idareBinalari || 0 }),
               toplamBinaInsaatGideri: backendData.maliHesaplamalar?.binaInsaatGideri?.toplamBinaGideri || 0
             },
 
@@ -1012,7 +1021,7 @@ const YeniTesvikForm = () => {
             },
 
             // ET..EY eşlemesi utils/digerHarcamalar.js'te (E-TUYS sırası, içe aktarmalarla aynı)
-            digerYatirimHarcamalari: digerHarcamalariForma(backendData.maliHesaplamalar?.yatirimHesaplamalari)
+            digerYatirimHarcamalari: digerHarcamalariForma(giderler, yeni)
           },
 
           // Yatırım bilgilerini böl (backend'deki yatirimBilgileri → frontend'deki 2 bölüm)
@@ -2064,6 +2073,13 @@ const YeniTesvikForm = () => {
       setSaving(true);
       setError(null);
 
+      // Belge numarası değiştirilince görünmez hale gelen yeni tutarları silme.
+      if (!yeniFinans && (binaForm.yardimciBinaVeTesisleri || binaForm.idareBinalari ||
+          YENI_HARCAMA_KALEMLERI.some(k => giderForm[k.formAlani]))) {
+        setError('Yeni finansal alanlarda tutar var. Belge numarasını ve finansal bilgileri kontrol edin.');
+        return;
+      }
+
       // 🔧 Frontend to Backend data mapping
       const mappedData = {
         ...formData,
@@ -2128,7 +2144,9 @@ const YeniTesvikForm = () => {
           binaInsaatGideri: {
             aciklama: formData.finansalBilgiler?.binaInsaatGiderleri?.aciklama || '',
             anaBinaGideri: formData.finansalBilgiler?.binaInsaatGiderleri?.anaBinaVeTesisleri || 0,
-            yardimciBinaGideri: formData.finansalBilgiler?.binaInsaatGiderleri?.yardimciIsBinaVeIcareBinalari || 0,
+            ...(yeniFinans
+              ? { yardimciBinaVeTesisleri: binaForm.yardimciBinaVeTesisleri || 0, idareBinalari: binaForm.idareBinalari || 0 }
+              : { yardimciBinaGideri: binaForm.yardimciIsBinaVeIcareBinalari || 0 }),
             toplamBinaGideri: formData.finansalBilgiler?.binaInsaatGiderleri?.toplamBinaInsaatGideri || 0
           },
 
@@ -2143,7 +2161,7 @@ const YeniTesvikForm = () => {
           },
 
           // Yatırım Hesaplamaları (Diğer Yatırım Harcamaları)
-          yatirimHesaplamalari: digerHarcamalariKayda(formData.finansalBilgiler?.digerYatirimHarcamalari),
+          yatirimHesaplamalari: digerHarcamalariKayda(giderForm, yeniFinans),
 
           // Finansman
           finansman: {
@@ -4489,9 +4507,10 @@ const YeniTesvikForm = () => {
 
     // 2. Toplam Bina İnşaat Gideri hesapla
     const anaBina = toNumber(finansal.binaInsaatGiderleri?.anaBinaVeTesisleri);
-    const yardimciBina = toNumber(finansal.binaInsaatGiderleri?.yardimciIsBinaVeIcareBinalari);
-    const yeraltiBina = toNumber(finansal.binaInsaatGiderleri?.yeraltiAnaGalerileri);
-    const toplamBina = anaBina + yardimciBina + yeraltiBina;
+    const bina = finansal.binaInsaatGiderleri;
+    const toplamBina = anaBina + (yeniFinans
+      ? toNumber(bina?.yardimciBinaVeTesisleri) + toNumber(bina?.idareBinalari)
+      : toNumber(bina?.yardimciIsBinaVeIcareBinalari) + toNumber(bina?.yeraltiAnaGalerileri));
 
     // 3. Toplam Makine Teçhizat (TL) hesapla
     const makineIthal = toNumber(finansal.makineTeçhizatGiderleri?.tl?.ithal);
@@ -4504,14 +4523,7 @@ const YeniTesvikForm = () => {
     const toplamMakineDolar = makineYeni + makineKullanilmis;
 
     // 5. Toplam Diğer Yatırım Harcamaları hesapla
-    const yardimciIsl = toNumber(finansal.digerYatirimHarcamalari?.yardimciIslMakTeçGid);
-    const ithalatGum = toNumber(finansal.digerYatirimHarcamalari?.ithalatVeGumGiderleri);
-    const tasimaSignorta = toNumber(finansal.digerYatirimHarcamalari?.tasimaVeSigortaGiderleri);
-    const montajGid = toNumber(finansal.digerYatirimHarcamalari?.montajGiderleri);
-    const etudProje = toNumber(finansal.digerYatirimHarcamalari?.etudVeProjeGiderleri);
-    const digerGider = toNumber(finansal.digerYatirimHarcamalari?.digerGiderleri);
-    // Yardımcı işletme kutusu bu formda yok ama içe aktarılan değer toplamdan düşmesin
-    const toplamDiger = yardimciIsl + ithalatGum + tasimaSignorta + montajGid + etudProje + digerGider;
+    const toplamDiger = digerHarcamalariKayda(finansal.digerYatirimHarcamalari, yeniFinans).ez;
 
     // 6. TOPLAM SABİT YATIRIM TUTARI = Arazi + Bina + Makine(TL) + Diğer
     const toplamSabitYatirim = araziTotal + toplamBina + toplamMakineTL + toplamDiger;
@@ -4544,7 +4556,7 @@ const YeniTesvikForm = () => {
       toplamSabitYatirim,
       dengeDurumu // 🆕 Finansman dengesi
     };
-  }, [formData.finansalBilgiler]);
+  }, [formData.finansalBilgiler, yeniFinans]);
 
   // 🔧 Finansal hesaplamalar - INFINITE LOOP FIX
   useEffect(() => {
@@ -4564,6 +4576,11 @@ const YeniTesvikForm = () => {
 
       // Sadece anlamlı değişiklik varsa güncelle (1 TL tolerans)
       const hasChanged = (
+        (yeniFinans && (
+          binaForm.toplamBinaInsaatGideri !== calculations.toplamBina ||
+          giderForm.toplamDigerYatirimHarcamalari !== calculations.toplamDiger ||
+          currentCalculatedValues.toplamSabitYatirimTutari !== calculations.toplamSabitYatirim
+        )) ||
         Math.abs(currentCalculatedValues.araziTotal - calculations.araziTotal) > 1 ||
         Math.abs(currentCalculatedValues.toplamYabanciKaynak - calculations.toplamYabanciKaynak) > 1 ||
         Math.abs(currentCalculatedValues.ozkaynaklar - calculations.ozKaynakOtomatik) > 1 ||
@@ -4626,6 +4643,12 @@ const YeniTesvikForm = () => {
     formData.finansalBilgiler?.binaInsaatGiderleri?.anaBinaVeTesisleri,
     formData.finansalBilgiler?.binaInsaatGiderleri?.yardimciIsBinaVeIcareBinalari,
     formData.finansalBilgiler?.binaInsaatGiderleri?.yeraltiAnaGalerileri,
+    yeniFinans,
+    binaForm.yardimciBinaVeTesisleri,
+    binaForm.idareBinalari,
+    giderForm.faizKarPayi,
+    giderForm.kurFarki,
+    giderForm.maddiOlmayanVarlik,
     formData.finansalBilgiler?.makineTeçhizatGiderleri?.tl?.ithal,
     formData.finansalBilgiler?.makineTeçhizatGiderleri?.tl?.yerli,
     formData.finansalBilgiler?.makineTeçhizatGiderleri?.dolar?.yeniMakine,
@@ -4723,18 +4746,18 @@ const YeniTesvikForm = () => {
                   />
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>Yardımcı iş. bina ve tesisleri:</Typography>
+                  <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>{yeniFinans ? 'Yardımcı işletmeler bina ve tesisleri' : 'Yardımcı iş. bina ve tesisleri'}:</Typography>
                   <FinansalTutarAlani size="small" fullWidth
-                    value={formData.finansalBilgiler.binaInsaatGiderleri.yardimciIsBinaVeIcareBinalari}
-                    onDegis={(v) => handleNumberChange({ target: { value: v } }, 'finansalBilgiler.binaInsaatGiderleri.yardimciIsBinaVeIcareBinalari')}
+                    value={yeniFinans ? binaForm.yardimciBinaVeTesisleri ?? '' : binaForm.yardimciIsBinaVeIcareBinalari}
+                    onDegis={(v) => handleNumberChange({ target: { value: v } }, yeniFinans ? 'finansalBilgiler.binaInsaatGiderleri.yardimciBinaVeTesisleri' : 'finansalBilgiler.binaInsaatGiderleri.yardimciIsBinaVeIcareBinalari')}
                     sx={{ '& .MuiOutlinedInput-root': { backgroundColor: '#fff' } }}
                   />
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>İdare binaları:</Typography>
                   <FinansalTutarAlani size="small" fullWidth
-                    value={formData.finansalBilgiler.binaInsaatGiderleri.yeraltiAnaGalerileri}
-                    onDegis={(v) => handleNumberChange({ target: { value: v } }, 'finansalBilgiler.binaInsaatGiderleri.yeraltiAnaGalerileri')}
+                    value={yeniFinans ? binaForm.idareBinalari ?? '' : binaForm.yeraltiAnaGalerileri}
+                    onDegis={(v) => handleNumberChange({ target: { value: v } }, yeniFinans ? 'finansalBilgiler.binaInsaatGiderleri.idareBinalari' : 'finansalBilgiler.binaInsaatGiderleri.yeraltiAnaGalerileri')}
                     sx={{ '& .MuiOutlinedInput-root': { backgroundColor: '#fff' } }}
                   />
                 </Box>
@@ -4756,16 +4779,14 @@ const YeniTesvikForm = () => {
                 Diğer Yatırım Harcamaları
               </Typography>
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                {/* Bu kutu yoktu: içe aktarılan yardımcı işletme tutarı (ET) toplama girip
-                    ekranda hiçbir yerde görünmüyordu. Eski belge formu ve belge görünümüyle aynı sıra. */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {!yeniFinans && (<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>Yardımcı işletme mak. teç. giderleri:</Typography>
                   <FinansalTutarAlani size="small" fullWidth
                     value={formData.finansalBilgiler.digerYatirimHarcamalari.yardimciIslMakTeçGid}
                     onDegis={(v) => handleNumberChange({ target: { value: v } }, 'finansalBilgiler.digerYatirimHarcamalari.yardimciIslMakTeçGid')}
                     sx={{ '& .MuiOutlinedInput-root': { backgroundColor: '#fff' } }}
                   />
-                </Box>
+                </Box>)}
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>İthalat ve gümrükleme giderleri:</Typography>
                   <FinansalTutarAlani size="small" fullWidth
@@ -4798,6 +4819,17 @@ const YeniTesvikForm = () => {
                     sx={{ '& .MuiOutlinedInput-root': { backgroundColor: '#fff' } }}
                   />
                 </Box>
+                {yeniFinans && YENI_HARCAMA_KALEMLERI.map(({ formAlani, etiket }) => (
+                  <Box key={formAlani} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Typography variant="caption" sx={{ width: 180, flexShrink: 0, color: '#78716c' }}>{etiket}:</Typography>
+                    <FinansalTutarAlani size="small" fullWidth
+                      inputProps={{ 'aria-label': etiket }}
+                      value={giderForm[formAlani] ?? ''}
+                      onDegis={(v) => handleNumberChange({ target: { value: v } }, 'finansalBilgiler.digerYatirimHarcamalari.' + formAlani)}
+                      sx={{ '& .MuiOutlinedInput-root': { backgroundColor: '#fff' } }}
+                    />
+                  </Box>
+                ))}
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="caption" sx={{ minWidth: 180, color: '#78716c' }}>Diğer giderler:</Typography>
                   <FinansalTutarAlani size="small" fullWidth

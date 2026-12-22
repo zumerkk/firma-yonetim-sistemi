@@ -193,7 +193,7 @@ const MAKINE_BELGE_ALANLARI = {
 
 // Salt okunur onaylı liste, belge tablosuyla aynı alan adlarını kullanır.
 // Gerçekleşen tutar, iç not, süreç ve belge depolama alanlarını bu tablodan göndermeyin.
-const onayliMakineListesi = (belge, listType) => resolver.listFor(belge, listType).filter(Boolean)
+const onayliMakineListesi = (belge, listType) => resolver.activeRowsFor(belge, listType)
   .map((satir) => Object.fromEntries(MAKINE_BELGE_ALANLARI[listType]
     .filter((alan) => ['string', 'number', 'boolean'].includes(typeof satir[alan]))
     .map((alan) => [alan, satir[alan]])));
@@ -285,10 +285,9 @@ async function portalVerisi(token) {
   const surecler = await MachineProcess.find({ tesvikModel, tesvikId: belge._id })
     .select('rowId listType currency faturalar invoiceRealizedValue invoiceRealizedQty invoiceNo invoiceDate updatedAt createdAt').lean();
   const surecAl = (listType, rowId) => surecler.find((p) => p.listType === listType && String(p.rowId) === String(rowId));
-  const liste = (listType) => resolver.listFor(belge, listType)
-    .filter((r) => r && r.rowId)
-    .map((r) => makineGorunumu(r, listType, surecAl(listType, r.rowId)))
-    .sort((a, b) => a.siraNo - b.siraNo);
+  const liste = (listType) => resolver.activeRowsFor(belge, listType)
+    .filter((r) => r.rowId)
+    .map((r) => makineGorunumu(r, listType, surecAl(listType, r.rowId)));
 
   const etiketler = await etiketleriCoz(belge, tesvikModel);
   await firmaBaglantisiniDogrula({ tesvikModel, tesvikId: belge._id }, token);
@@ -325,7 +324,7 @@ async function firmaKalemiEkle(token, govde = {}, dosyalar) {
   const etiket = listType === 'import' ? 'Beyanname' : 'Fatura';
   if (!tarih || Number.isNaN(tarih.getTime())) throw hata(`${etiket} tarihini girin.`, 'FATURA_GECERSIZ', 400);
   if (tarih > new Date(Date.now() + 864e5)) throw hata(`${etiket} tarihi ileri bir tarih olamaz.`, 'FATURA_GECERSIZ', 400);
-  if (!no) throw hata(`${etiket} ${listType === 'import' ? 'numarasını' : 'sayısını'} girin.`, 'FATURA_GECERSIZ', 400);
+  if (!no) throw hata(`${etiket} numarasını girin.`, 'FATURA_GECERSIZ', 400);
   if (!Number.isFinite(tutar) || tutar <= 0) throw hata('Kalem tutarını girin.', 'FATURA_GECERSIZ', 400);
   if (!Number.isFinite(adet) || adet < 0) throw hata('Adet geçersiz.', 'FATURA_GECERSIZ', 400);
   if (!giren) throw hata('Adınızı yazın — kaydı kimin girdiği görünsün.', 'FATURA_GECERSIZ', 400);
