@@ -615,7 +615,7 @@ function publicTalepVerisi(talep) {
     varyantAd: talep.varyantAd || '',
     ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
       talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
-      ...ozet, yuklemeSilinebilir: portal.yuklemeSilinebilir(talep, ozet),
+      ...ozet, yuklemeSilinebilir: portal.yuklemeSilinebilir(talep),
       yuklenenEvraklar: portal.paylasilanYuklemeler(talep).map((d) => ({
         id: d._id, istenenEvrakId: d.istenenEvrakId || null, istenenEvrakAdi: d.istenenEvrakAdi,
         dosyaAdi: d.orijinalAd || d.dosyaAdi, mimeType: d.mimeType, fileSize: d.fileSize, yuklemeTarihi: d.yuklemeTarihi

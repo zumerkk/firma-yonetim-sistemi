@@ -205,11 +205,13 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
     }
   };
 
-  const silinebilir = !talepGonderildi && bilgi?.gonderildi === false && !bilgi.pasif && bilgi.yuklemeSilinebilir !== false;
+  const silinebilir = bilgi?.yuklemeSilinebilir === true && !bilgi.pasif;
   const yuklenenSil = async (dosya) => {
     if (kilitli || !silinebilir || !dosya.id) return;
     const bilgiMetni = [dosya.istenenEvrakAdi, dosya.dosyaAdi, dosyaBilgisi(dosya)].filter(Boolean).join('\n');
-    if (!window.confirm(`${bilgiMetni}\n\nBu dosya evrak talebinden silinsin mi?`)) return;
+    const uyari = talepGonderildi || bilgi.gonderildi
+      ? 'Bu dosyayı silerseniz talebi yeniden göndermeniz gerekecek.\n' : '';
+    if (!window.confirm(`${bilgiMetni}\n\n${uyari}Bu dosya evrak talebinden silinsin mi?`)) return;
     setSilinenDosyaId(dosya.id); setDosyaHatasi(null); setSonuc(''); setHata('');
     try {
       // Notlar ve tekrar istenen belgeler de durumu etkiler. Sunucunun
@@ -338,7 +340,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
             </Box>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<DownloadIcon />} disabled={kilitli} aria-label={`${d.dosyaAdi} indir`} onClick={() => yuklenenIndir(d)}>İndir</Button>
-              {silinebilir && <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} disabled={kilitli} aria-label={`${d.dosyaAdi} sil`}
+              {silinebilir && <Button size="small" color="error" variant="outlined" startIcon={<DeleteOutlineIcon />} disabled={kilitli} aria-label={`${d.dosyaAdi} sil`}
                 onClick={() => yuklenenSil(d)}>{silinenDosyaId === d.id ? 'Siliniyor…' : 'Sil'}</Button>}
             </Stack>
           </Stack>

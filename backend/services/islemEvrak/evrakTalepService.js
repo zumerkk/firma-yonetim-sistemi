@@ -324,21 +324,23 @@ async function musteriYuklemesiBul({ token, dosyaId }, kaldirmaKayitlari = false
   return { talep, dosya };
 }
 
-function yuklemeSilinebilir(talep, ozet = evrakTalepOzeti(talep)) {
+// Gönderimden sonra da aktif talep düzeltilebilir. Dosya değiştiğinde
+// IslemTalebi kayıt kancası gönderim işaretini kaldırıp ilerlemeyi günceller.
+function yuklemeSilinebilir(talep) {
   return talep.aktif === true && talep.evrakTalepSistemi === true && talep.evrakTalepYayinda === true
-    && !talep.evrakTalepPasif && !['iptal', 'tamamlandi'].includes(talep.durum) && !ozet.gonderildi;
+    && !talep.evrakTalepPasif && talep.durum !== 'iptal';
 }
 
 async function musteriYuklemesiniKaldir(params) {
   const { talep, dosya } = await musteriYuklemesiBul(params, true);
   if (!yuklemeSilinebilir(talep)) {
-    throw hata(409, 'Gönderilmiş talebin dosyası silinemez.');
+    throw hata(409, 'Talep artık düzenlemeye açık değil.');
   }
   // Gönderim veya başka bir değişiklik araya girdiyse eski görünümle silme.
   // Token ve pasiflik de modelin kayıt kancalarında tekrar doğrulanır.
   talep.$where = {
     'yuklenenEvraklar._id': dosya._id,
-    durum: { $nin: ['tamamlandi', 'iptal'] },
+    durum: talep.durum,
     evrakTalepYayinSurumu: talep.evrakTalepYayinSurumu || { $in: [0, null] },
     evrakTalepYanitSurumu: talep.evrakTalepYanitSurumu || { $in: [0, null] },
     evrakTalepGonderimTarihi: talep.evrakTalepGonderimTarihi || null

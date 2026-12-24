@@ -108,14 +108,31 @@ test('son dosya kaldırılınca alan beklemeye döner, ek belge sayımı etkilem
   expect(data.ekBelgeler[0].geldiMi).toBe(true);
 });
 
-test('gönderilmiş talebin dosyası indirilebilir, silinemez, eşzamanlı değişiklik de reddedilir', async () => {
+test('gönderilmiş aktif talepte müşteri bir dosyayı kaldırıp kalan dosyayla yeniden gönderebilir', async () => {
+  const tarih = new Date('2026-12-23T10:00:00Z');
+  Object.assign(kayit, { durum: 'tamamlandi', evrakTalepGonderimTarihi: tarih,
+    evrakTalepGonderilenYanitSurumu: 4, evrakTalepGonderilenYayinSurumu: 2 });
+  expect((await cagir(legacy.publicBilgi)).body.data).toMatchObject({ gonderildi: true, yuklemeSilinebilir: true });
+  const res = await cagir(ctrl.publicYuklenenSil, dosyalar[0]._id);
+  expect(res.statusCode).toBe(200);
+  expect(res.body.data).toMatchObject({ gonderildi: false, gonderimTarihi: null, gonderimeHazir: true,
+    yuklemeSilinebilir: true, tamamlanma: { gelen: 1 } });
+  expect(res.body.data.yuklenenEvraklar.map(d => d.id)).toEqual([1, 2, 5].map(i => dosyalar[i]._id));
+  const [filtre, degisim] = yaz.mock.calls[0];
+  expect(filtre).toMatchObject({ durum: 'tamamlandi', evrakTalepGonderimTarihi: tarih,
+    evrakTalepYanitSurumu: 4, evrakTalepYayinSurumu: 2, 'yuklenenEvraklar._id': dosyalar[0]._id });
+  expect(degisim.$unset).toHaveProperty('evrakTalepGonderimTarihi');
+  expect(degisim.$inc.evrakTalepYanitSurumu).toBe(1);
+  expect(degisim.$set.durum).toBe('kismi_geldi');
+  expect(degisim.$push.musterininKaldirdigiEvraklar.$each[0].dosya._id).toEqual(dosyalar[0]._id);
+});
+
+test('eski tamamlandı durumunda da silme açıktır, işlem sırasında değişen kayda yazılmaz', async () => {
   kayit.durum = 'tamamlandi';
-  expect((await cagir(legacy.publicBilgi)).body.data.yuklemeSilinebilir).toBe(false);
-  expect((await cagir(ctrl.publicYuklenenSil, dosyalar[0]._id)).statusCode).toBe(409);
-  expect(yaz).not.toHaveBeenCalled();
+  expect((await cagir(legacy.publicBilgi)).body.data.yuklemeSilinebilir).toBe(true);
   await cagir(ctrl.publicYuklenenIndir, dosyalar[0]._id);
   expect(indir).toHaveBeenCalledTimes(1);
-  kayit.durum = 'kismi_geldi';
   yaz.mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 });
   expect((await cagir(ctrl.publicYuklenenSil, dosyalar[0]._id)).statusCode).toBe(409);
+  expect(yaz).toHaveBeenCalledTimes(1);
 });
