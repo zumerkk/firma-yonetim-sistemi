@@ -103,9 +103,10 @@ async function yuklemeBildirimAlicilari(talep) {
 }
 
 // 🔎 Public yükleme: token → talep
-async function resolveByToken(token) {
+async function resolveByToken(token, { kaldirmaKayitlari = false } = {}) {
   if (!token) return null;
-  const talep = await IslemTalebi.findOne({ uploadToken: token, aktif: true }).select('+evrakTalepBaglantiOzeti');
+  const talep = await IslemTalebi.findOne({ uploadToken: token, aktif: true })
+    .select(kaldirmaKayitlari ? '+evrakTalepBaglantiOzeti +musterininKaldirdigiEvraklar' : '+evrakTalepBaglantiOzeti');
   if (!talep) return null;
   if (tokenService.isExpired(talep.uploadTokenExpiresAt)) return { expired: true };
   if (talep.evrakTalepSistemi) {

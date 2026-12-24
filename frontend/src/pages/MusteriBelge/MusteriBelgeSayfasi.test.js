@@ -102,6 +102,8 @@ test('müşteri belge düzenindeki onaylı listeleri salt okunur, gerçekleşen 
   fireEvent.click(screen.getByRole('tab', { name: 'Gerçekleşen İthal Liste' }));
   fireEvent.click(screen.getByRole('button', { name: 'Gör / Ekle' }));
   const pencere = within(screen.getByRole('dialog', { name: 'Beyanname Kalemleri' }));
+  expect(pencere.getByLabelText('Kalem İçeriği')).toHaveAccessibleDescription(/Eşya Tanımı.*Ticari Tanımı/);
+  expect(pencere.getByLabelText(/Kalem Tutarı – Mal Bedeli/)).toHaveAccessibleDescription(/ilgili kalemin mal bedeli/);
   expect(pencere.getByText('BEYAN-1')).toBeInTheDocument();
   expect(pencere.getByRole('button', { name: 'BEYAN-1 düzenle' })).toBeEnabled();
   expect(pencere.queryByText(/düzeltilemez veya silinemez/)).not.toBeInTheDocument();

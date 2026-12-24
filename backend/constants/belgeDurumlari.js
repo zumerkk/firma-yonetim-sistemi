@@ -48,9 +48,8 @@ const PASIFE_ALINMAYAN_DURUMLAR = ['kapandi', 'iptal_edildi', 'reddedildi', PASI
 // Ekipman takip listesi varsayılan olarak bunları göstermez (kapanan ve pasif belgeler)
 const EKIPMAN_TAKIP_GIZLI_DURUMLAR = ['kapandi', PASIF_DURUM];
 
-// 🗄️ Teşvik listesi arşivi — müşteri (09.10.2026): "Belge takipdeki Arşiv gibi Kapalı belgeler için de bir
-// arşiv kısmı yapabilir miyiz Teşvik belgesinde?" Kapanan belgeler ana listeden çıkar, "Arşiv"te görünür.
-const ARSIV_DURUMLARI = ['kapandi'];
+// Kapanan ve pasife alınan belgeler arşivde, kapama süreci devam edenler aktif listede görünür.
+const ARSIV_DURUMLARI = ['kapandi', PASIF_DURUM];
 
 /**
  * Liste sorgusunun durum koşulu. Durum süzgecinden açıkça seçilen durum her zaman kazanır (Belge Takip'te

@@ -110,6 +110,15 @@ const islemTalebiSchema = new mongoose.Schema({
 
   istenenEvraklar: { type: [talepEvrakSchema], default: [] },
   yuklenenEvraklar: { type: [yuklenenEvrakSchema], default: [] },
+  // Müşterinin kaldırdığı dosya etkin listelerden ve indirme uçlarından çıkar.
+  // Olay izi ve önceki dosya referansı yalnız açıkça istendiğinde sorgulanır.
+  musterininKaldirdigiEvraklar: {
+    type: [new mongoose.Schema({
+      dosya: { type: yuklenenEvrakSchema, required: true },
+      kaldirmaTarihi: { type: Date, default: Date.now }
+    }, { _id: false })],
+    default: [], select: false
+  },
   // ➕ Firmanın yükleme sayfasından kendi eklediği belgeler. Müşteri (13.10.2026): "Firma için yükleme
   // linkinde en alt kısma + işareti ile Ek belge ekleme koyalım firma isterse ekleyebilsin. Belge ismi yazıp
   // kaydetsin > sonra yüklesin, sadece bir işlem için kayıtlı olsun ama her işlemde kaydettiği ekler

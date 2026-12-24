@@ -414,12 +414,12 @@ const TesvikList = () => {
                 gap: 2
               }}>
                 <EmojiEventsIcon sx={{ fontSize: 32, color: '#dc2626' }} />
-                {arsivModu ? 'Teşvik Arşivi — Kapanan Belgeler' : 'Teşvik Listesi'}
+                {arsivModu ? 'Teşvik Arşivi' : 'Teşvik Listesi'}
               </Typography>
               <Typography variant="body1" color="text.secondary">
                 {arsivModu
-                  ? `Toplam ${pagination.totalCount} kapanan belge`
-                  : `Toplam ${pagination.totalCount} teşvik kaydı (kapanan belgeler Arşiv'de)`}
+                  ? `Toplam ${pagination.totalCount} arşiv kaydı (kapanan ve pasife alınan belgeler)`
+                  : `Toplam ${pagination.totalCount} teşvik kaydı (kapanan ve pasife alınan belgeler Arşiv'de)`}
               </Typography>
             </Box>
             

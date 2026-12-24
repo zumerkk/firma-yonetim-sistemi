@@ -189,7 +189,7 @@ export default function EvrakTalepPublic() {
                 {!(detay.ekler || detay.mailEkleri || []).length && <Typography variant="body2" color="text.secondary">Bu talebe ek konulmamış.</Typography>}
               </Box>
               {t.pasif ? <PasifEvraklar detay={detay} dosyaAc={dosyaAc} /> : <IslemEvrakPublicUpload key={detay.uploadToken} token={detay.uploadToken} gomulu bilgiNotu
-                gonderimSuruyor={busy === talepId}
+                gonderimSuruyor={busy === talepId} talepGonderildi={detay.gonderildi}
                 onBilgi={(bilgi) => durumGuncelle(talepId, bilgi)} onIslemDurumu={(suruyor) => setYuklemeDurumlari((d) => ({ ...d, [talepId]: suruyor }))}
                 onGonderimHazirligi={(durum) => {
                   gonderimHazirliklari.current[talepId] = durum;

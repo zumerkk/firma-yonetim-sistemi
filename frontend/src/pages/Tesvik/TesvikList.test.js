@@ -107,11 +107,11 @@ test('Teşvik birleşik aramasından yeni belgeyi açıp dönünce Hüner görü
   }));
 });
 
-test('belge listeden kapatılınca satır ve sayaç yenilenir, belge arşivde görünür', async () => {
+test.each(['Kapandı', 'Pasife Alındı'])('%s seçilince satır ve sayaç yenilenir, belge arşivde görünür', async (etiket) => {
   let durum = 'onaylandi';
   api.get.mockImplementation(async (url) => {
     const params = new URL(url, 'http://localhost').searchParams;
-    const tesvikler = (params.get('arsiv') === '1') === (durum === 'kapandi')
+    const tesvikler = (params.get('arsiv') === '1') === ['kapandi', 'pasife_alindi'].includes(durum)
       ? [{ _id: 'belge', yatirimciUnvan: 'Kapatılacak Belge', durumBilgileri: { genelDurum: durum } }] : [];
     return { data: { success: true, data: {
       tesvikler, pagination: { currentPage: 1, totalPages: tesvikler.length, totalCount: tesvikler.length }
@@ -124,12 +124,13 @@ test('belge listeden kapatılınca satır ve sayaç yenilenir, belge arşivde g�
   render(<MemoryRouter><TesvikList /></MemoryRouter>);
   expect(await screen.findByText('Kapatılacak Belge')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Durum: Onaylandı/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Kapandı' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: etiket }));
   expect(await screen.findByText(/Toplam 0 teşvik kaydı/)).toBeInTheDocument();
   expect(screen.queryByText('Kapatılacak Belge')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Arşiv' }));
   expect(await screen.findByText('Kapatılacak Belge')).toBeInTheDocument();
-  expect(screen.getByText('Toplam 1 kapanan belge')).toBeInTheDocument();
+  expect(screen.getByText(/Toplam 1 arşiv kaydı/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: new RegExp(`Durum: ${etiket}`) })).toBeInTheDocument();
 });
 
 describe('Birleşik aramadan teşvik silme', () => {

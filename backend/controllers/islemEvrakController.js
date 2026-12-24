@@ -601,6 +601,8 @@ exports.talepLinkUret = wrap(async (req, res) => {
 const EK_BELGE_SINIRI = 20;
 
 function publicTalepVerisi(talep) {
+  const portal = talep.evrakTalepSistemi && require('../services/islemEvrak/evrakTalepService');
+  const ozet = portal && require('../utils/evrakTalepDurumu').evrakTalepOzeti(talep);
   const yanitDurumlari = talep.evrakTalepSistemi ? new Map(require('../utils/evrakTalepDurumu').evrakTalepYanitlari(talep)
     .map(({ evrak, dosyaGeldi, aciklamaGecerli }) => [String(evrak._id), { dosyaGeldi, aciklamaGecerli }])) : null;
   // Eski kayıttaki mailGovdesi gönderimden sonra değişmiş bir taslak olabilir.
@@ -613,7 +615,11 @@ function publicTalepVerisi(talep) {
     varyantAd: talep.varyantAd || '',
     ...(talep.evrakTalepSistemi && { evrakTalepSistemi: true, metin: htmlTemizle(talep.evrakTalepMetni || ''),
       talepNo: talep.evrakTalepNo, talepTarihi: talep.evrakTalepTarihi,
-      ...require('../utils/evrakTalepDurumu').evrakTalepOzeti(talep),
+      ...ozet, yuklemeSilinebilir: portal.yuklemeSilinebilir(talep, ozet),
+      yuklenenEvraklar: portal.paylasilanYuklemeler(talep).map((d) => ({
+        id: d._id, istenenEvrakId: d.istenenEvrakId || null, istenenEvrakAdi: d.istenenEvrakAdi,
+        dosyaAdi: d.orijinalAd || d.dosyaAdi, mimeType: d.mimeType, fileSize: d.fileSize, yuklemeTarihi: d.yuklemeTarihi
+      })),
       ekler: (talep.mailEkleri || []).map((e) => ({ id: e._id, _id: e._id, dosyaAdi: e.dosyaAdi,
         aciklama: e.aciklama || '', mimeType: e.mimeType, fileSize: e.fileSize })) }),
     gonderilenMail: gonderilenMail ? {

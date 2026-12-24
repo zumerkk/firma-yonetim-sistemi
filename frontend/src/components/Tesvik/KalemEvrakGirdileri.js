@@ -3,6 +3,11 @@ import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Grid, Typography 
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from './KalemEvrakPaneli';
 
+export const BEYANNAME_ACIKLAMALARI = {
+  icerik: 'Beyannamedeki ilgili kalemin “Eşya Tanımı” veya “Ticari Tanımı” yazılmalıdır.',
+  tutar: 'Beyannamedeki ilgili kalemin mal bedeli yazılmalıdır.'
+};
+
 const DOSYA_SINIRI = 6;
 const BOYUT_SINIRI = 10 * 1024 * 1024;
 const turler = (ithal) => ithal ? BEYANNAME_EVRAK_TURLERI : FATURA_EVRAK_TURLERI;

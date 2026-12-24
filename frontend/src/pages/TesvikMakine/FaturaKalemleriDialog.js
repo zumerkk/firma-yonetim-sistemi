@@ -22,7 +22,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli, { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from '../../components/Tesvik/KalemEvrakPaneli';
-import KalemEvrakGirdileri, { evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
+import KalemEvrakGirdileri, { BEYANNAME_ACIKLAMALARI, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { birimEtiketi } from '../../utils/makineFormat';
@@ -403,10 +403,12 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
                     value={form.yevmiyeTarihi} onChange={alan('yevmiyeTarihi')} disabled={kilitli} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} disabled={kilitli} />
+                  <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} disabled={kilitli}
+                    helperText={ithal ? BEYANNAME_ACIKLAMALARI.icerik : undefined} />
                 </Grid>
                 <Grid item xs={8} sm={4}>
                   <TutarAlani fullWidth size="small" label={dovizliKalem ? `Kalem Tutarı – Mal Bedeli (${formParaBirimi})` : tutarEtiketi}
+                    helperText={ithal ? BEYANNAME_ACIKLAMALARI.tutar : undefined}
                     value={form.tutar} simge={PARA_SIMGESI[formParaBirimi] || formParaBirimi}
                     onChange={(v) => setForm((f) => ({ ...f, tutar: v }))} disabled={kilitli} />
                 </Grid>

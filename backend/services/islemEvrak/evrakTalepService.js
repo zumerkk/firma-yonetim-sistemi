@@ -47,7 +47,8 @@ async function talepBul(id, { pasifDahil = false } = {}) {
 function gorunum(talep) {
   const t = talep.toObject ? talep.toObject() : talep;
   const { uploadToken, evrakTalepBaglantiOzeti, evrakTalepYanitSurumu,
-    evrakTalepGonderilenYanitSurumu, evrakTalepGonderilenYayinSurumu, evrakTalepPasifSurumu, evrakTalepEkYuklemeleri, ...data } = t;
+    evrakTalepGonderilenYanitSurumu, evrakTalepGonderilenYayinSurumu, evrakTalepPasifSurumu, evrakTalepEkYuklemeleri,
+    musterininKaldirdigiEvraklar, ...data } = t;
   return { ...data, talepNo: t.evrakTalepNo, talepTarihi: t.evrakTalepTarihi || t.createdAt,
     yayinda: t.evrakTalepYayinda === true, pasif: t.evrakTalepPasif === true, metin: t.evrakTalepMetni || '',
     erisim: t.evrakTalepErisim || {}, ekler: t.mailEkleri || [], ...evrakTalepOzeti(t) };
@@ -307,9 +308,46 @@ async function paylasilanTalep(token, talepId) {
 // Gizlenen evraklara ve listeden kaldırılmış firma eklerine ait dosyalar
 // personel arşivinde kalır. Listeleme ve indirmede aynı kapsamı uygula.
 function paylasilanYuklemeler(talep) {
-  const izinli = new Set([...talep.istenenEvraklar.filter((e) => e.zorunlu !== false), ...talep.firmaEkBelgeleri]
+  const izinli = new Set([...(talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false), ...(talep.firmaEkBelgeleri || [])]
     .map((e) => String(e._id)));
-  return talep.yuklenenEvraklar.filter((d) => !d.istenenEvrakId || izinli.has(String(d.istenenEvrakId)));
+  return (talep.yuklenenEvraklar || []).filter((d) => !d.istenenEvrakId || izinli.has(String(d.istenenEvrakId)));
+}
+
+async function musteriYuklemesiBul({ token, dosyaId }, kaldirmaKayitlari = false) {
+  if (!idGecerli(dosyaId)) throw hata(404, 'Dosya bulunamadı.');
+  const sonuc = await ortak.resolveByToken(token, { kaldirmaKayitlari });
+  if (sonuc?.expired) throw hata(410, 'Bağlantının süresi dolmuş.');
+  const talep = sonuc?.talep;
+  if (!talep?.evrakTalepSistemi || talep.durum === 'iptal') throw hata(404, 'Bağlantı bulunamadı veya geçersiz.');
+  const dosya = paylasilanYuklemeler(talep).find((d) => String(d._id) === dosyaId);
+  if (!dosya) throw hata(404, 'Dosya bulunamadı.');
+  return { talep, dosya };
+}
+
+function yuklemeSilinebilir(talep, ozet = evrakTalepOzeti(talep)) {
+  return talep.aktif === true && talep.evrakTalepSistemi === true && talep.evrakTalepYayinda === true
+    && !talep.evrakTalepPasif && !['iptal', 'tamamlandi'].includes(talep.durum) && !ozet.gonderildi;
+}
+
+async function musteriYuklemesiniKaldir(params) {
+  const { talep, dosya } = await musteriYuklemesiBul(params, true);
+  if (!yuklemeSilinebilir(talep)) {
+    throw hata(409, 'Gönderilmiş talebin dosyası silinemez.');
+  }
+  // Gönderim veya başka bir değişiklik araya girdiyse eski görünümle silme.
+  // Token ve pasiflik de modelin kayıt kancalarında tekrar doğrulanır.
+  talep.$where = {
+    'yuklenenEvraklar._id': dosya._id,
+    durum: { $nin: ['tamamlandi', 'iptal'] },
+    evrakTalepYayinSurumu: talep.evrakTalepYayinSurumu || { $in: [0, null] },
+    evrakTalepYanitSurumu: talep.evrakTalepYanitSurumu || { $in: [0, null] },
+    evrakTalepGonderimTarihi: talep.evrakTalepGonderimTarihi || null
+  };
+  talep.musterininKaldirdigiEvraklar.push({ dosya: dosya.toObject() });
+  dosya.deleteOne();
+  talep.durumTazele();
+  await talep.save();
+  return talep;
 }
 
 async function pasifDosyaBul({ token, id, tur, dosyaId }, indeks = 0) {
@@ -378,4 +416,4 @@ async function erisimler(limit = 10) {
   return satirlar.sort((a, b) => new Date(b.sonAcilmaTarihi) - new Date(a.sonAcilmaTarihi)).slice(0, adet);
 }
 
-module.exports = { hata, yazi, metinOku, talepBul, dosyaVerisi, linkUret, linkKapat, talepOlustur, talepGuncelle, yayinla, talepKaldir, pasifGuncelle, publicGonder, publicListe, publicAc, pasifDosyaBul, paylasilanYuklemeler, gorunum, erisimler, EvrakTalepMetni, ornekOzeti, ornekleriDogrula, EvrakTalepOrnegi };
+module.exports = { hata, yazi, metinOku, talepBul, dosyaVerisi, linkUret, linkKapat, talepOlustur, talepGuncelle, yayinla, talepKaldir, pasifGuncelle, publicGonder, publicListe, publicAc, pasifDosyaBul, paylasilanYuklemeler, yuklemeSilinebilir, musteriYuklemesiBul, musteriYuklemesiniKaldir, gorunum, erisimler, EvrakTalepMetni, ornekOzeti, ornekleriDogrula, EvrakTalepOrnegi };

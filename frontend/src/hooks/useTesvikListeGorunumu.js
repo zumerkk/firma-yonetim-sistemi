@@ -4,17 +4,28 @@ import { useLocation, useNavigate } from 'react-router-dom';
 const ILK_FILTRELER = { search: '', durum: '', il: '', arsiv: '0' };
 const ILK_SIRALAMA = { alan: 'belgeYonetimi.uzatimTarihi', yon: 'asc' };
 
+// Sunucuda seçilen durum önceliklidir. Görünen sekme de aynı durumu izlesin.
+function listeFiltreleri(filters) {
+  if (!filters.durum) return filters;
+  const arsiv = ['kapandi', 'pasife_alindi'].includes(filters.durum) ? '1' : '0';
+  return { ...filters, arsiv };
+}
+
 export default function useTesvikListeGorunumu(loading, birlesik = false) {
   const location = useLocation();
   const navigate = useNavigate();
   const onceki = location.state?.tesvikListe;
   const [gorunum, setGorunum] = useState(() => ({
-    filters: birlesik ? { ...ILK_FILTRELER, sureDurumu: '' } : ILK_FILTRELER,
     siralama: ILK_SIRALAMA,
     sistemFiltre: '',
     sayfa: 1,
     sayfaBoyutu: 25,
-    ...onceki?.gorunum
+    ...onceki?.gorunum,
+    filters: listeFiltreleri({
+      ...ILK_FILTRELER,
+      ...(birlesik ? { sureDurumu: '' } : {}),
+      ...onceki?.gorunum?.filters
+    })
   }));
   const anaAlanRef = useRef(null);
   const tabloRef = useRef(null);
@@ -30,7 +41,7 @@ export default function useTesvikListeGorunumu(loading, birlesik = false) {
 
   const filtreleriGuncelle = (degisiklik) => setGorunum((onceki) => ({
     ...onceki,
-    filters: { ...onceki.filters, ...degisiklik },
+    filters: listeFiltreleri({ ...onceki.filters, ...degisiklik }),
     sayfa: 1
   }));
   const siralamayaGec = (alan) => setGorunum((onceki) => ({

@@ -57,6 +57,22 @@ test('kapama aşamaları açık belge listesinde sıralı görünür ve filtreye
   fireEvent.click(screen.getByRole('option', { name: 'Kapama Çalışma' }));
   await waitFor(() => expect(params().get('durum')).toBe('kapama_calisma'));
   expect(params().get('arsiv')).toBe('0');
+
+  menuAc();
+  fireEvent.click(screen.getByRole('option', { name: 'Pasife Alındı' }));
+  await waitFor(() => expect(params().get('durum')).toBe('pasife_alindi'));
+  expect(params().get('arsiv')).toBe('1');
+  expect(screen.getByRole('button', { name: 'Arşiv', pressed: true })).toBeInTheDocument();
+
+  menuAc();
+  fireEvent.click(screen.getByRole('option', { name: 'Tümü' }));
+  await waitFor(() => expect(params().get('durum')).toBe(''));
+  expect(params().get('arsiv')).toBe('1');
+
+  menuAc();
+  fireEvent.click(screen.getByRole('option', { name: 'Onaylandı' }));
+  await waitFor(() => expect(params().get('durum')).toBe('onaylandi'));
+  expect(params().get('arsiv')).toBe('0');
 });
 
 test('Yeni Teşvik belgesinden dönünce Hüner araması, arşiv, filtreler, sıralama ve sayfa korunur', async () => {

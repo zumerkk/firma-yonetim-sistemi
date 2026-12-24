@@ -8,7 +8,7 @@ import svc from '../../services/evrakTalepService';
 import eskiSvc from '../../services/islemEvrakService';
 
 jest.mock('../../services/evrakTalepService', () => ({ publicListe: jest.fn(), publicAc: jest.fn(), publicGonder: jest.fn(), publicPasifDosya: jest.fn() }));
-jest.mock('../../services/islemEvrakService', () => ({ publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicMailEkiIndir: jest.fn(), publicOrnekIndir: jest.fn(), publicEkBelgeEkle: jest.fn(), publicEkBelgeSil: jest.fn() }));
+jest.mock('../../services/islemEvrakService', () => ({ publicBilgi: jest.fn(), publicYukle: jest.fn(), publicNedenKaydet: jest.fn(), publicMailEkiIndir: jest.fn(), publicOrnekIndir: jest.fn(), publicEkBelgeEkle: jest.fn(), publicEkBelgeSil: jest.fn(), publicYuklenenIndir: jest.fn(), publicYuklenenSil: jest.fn() }));
 jest.mock('../../components/common/DosyaOnizlemeDialog', () => ({ __esModule: true, default: jest.fn(({ dosya, onClose }) => dosya ? <div role="dialog" aria-label="Dosya önizleme"><span>{dosya.ad}</span><button onClick={onClose}>Önizlemeyi kapat</button></div> : null) }));
 const index = { firmaAdi: 'Firma A', takipId: 'TT-1', talepler: [
   { _id: 't1', talepNo: 1, talepTarihi: '2026-12-05T12:00:00Z', yeni: true, metin: 'İndekste olsa da gizli içerik' },
@@ -61,6 +61,7 @@ test('pasif müşteri talebi yalnız okumaya açılır, notlar ve dosyalar eriş
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(document.querySelector('input[type=file]')).toBeNull();
   expect(screen.queryByText('Ek belge ekle')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /vergi.pdf sil/ })).not.toBeInTheDocument();
   const gonder = screen.getByRole('button', { name: 'GÖNDER' });
   expect(gonder).toBeDisabled(); expect(gonder).toHaveStyle({ backgroundColor: '#979797' }); fireEvent.click(gonder);
   expect(eskiSvc.publicBilgi).not.toHaveBeenCalled(); expect(svc.publicGonder).not.toHaveBeenCalled();
@@ -77,6 +78,122 @@ test('pasif müşteri talebi yalnız okumaya açılır, notlar ve dosyalar eriş
     expect(svc.publicPasifDosya).toHaveBeenCalledWith('group-token', 't1', 'ek', 'ek1', expect.any(Object));
     expect(eskiSvc.publicMailEkiIndir).not.toHaveBeenCalled();
   } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
+});
+
+describe('Müşterinin yüklediği evraklar', () => {
+  const birinci = { id: 'y1', istenenEvrakId: 'e1', istenenEvrakAdi: 'Vergi Levhası', dosyaAdi: 'vergi.pdf',
+    yuklemeTarihi: '2026-12-20T10:14:00Z', fileSize: 2048, mimeType: 'application/pdf' };
+  const ikinci = { ...birinci, id: 'y2', yuklemeTarihi: '2026-12-21T10:14:00Z', fileSize: 3072 };
+  const talep = (dosyalar) => ({ ...detay, yuklemeSilinebilir: true, yuklenenEvraklar: dosyalar, gonderimeHazir: !!dosyalar.length,
+    istenenEvraklar: [{ ...detay.istenenEvraklar[0], geldiMi: !!dosyalar.length, dosyaGeldi: !!dosyalar.length,
+      ornekDosyalar: [{ indeks: 0, dosyaAdi: 'örnek.pdf' }] }] });
+
+  async function goster(veri) {
+    eskiSvc.publicBilgi.mockResolvedValue(veri);
+    ac(); fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+    await screen.findByLabelText('Vergi Levhası yükle');
+  }
+
+  test('tamamlanmış talepte sunucu izni yoksa dosya görüntülenebilir ancak silinemez', async () => {
+    await goster({ ...talep([birinci]), yuklemeSilinebilir: false });
+    expect(screen.getByRole('button', { name: 'vergi.pdf' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'vergi.pdf indir' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'vergi.pdf sil' })).not.toBeInTheDocument();
+  });
+
+  test('yükleme sonrası dosya ilgili satırda görünür, adıyla önizlenir ve aynı dosya indirilir', async () => {
+    await goster(talep([]));
+    eskiSvc.publicYukle.mockResolvedValueOnce({ message: 'Yüklendi.' });
+    eskiSvc.publicBilgi.mockResolvedValueOnce({ ...talep([birinci]), ekBelgeler: [{ id: 'b1', ad: 'Sözleşme', geldiMi: true }],
+      yuklenenEvraklar: [birinci, { id: 'ek1', istenenEvrakId: 'b1', dosyaAdi: 'ekimza.pdf' }, { id: 'x', istenenEvrakId: null, dosyaAdi: 'diğer.pdf' }] });
+    fireEvent.change(screen.getByLabelText('Vergi Levhası yükle'), { target: { files: [new File(['vergi'], 'vergi.pdf')] } });
+    const satir = within(await screen.findByRole('region', { name: 'Vergi Levhası için yüklediğiniz dosyalar' }));
+    expect(satir.queryByText('örnek.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'örnek.pdf sil' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Sözleşme için yüklediğiniz dosyalar' })).getByRole('button', { name: 'ekimza.pdf sil' })).toBeEnabled();
+    expect(within(screen.getByRole('region', { name: 'Diğer yüklediğiniz dosyalar' })).getByRole('button', { name: 'diğer.pdf indir' })).toBeEnabled();
+    const belge = new Blob(['vergi']);
+    eskiSvc.publicYuklenenIndir.mockResolvedValue({ data: belge });
+    await waitFor(() => expect(satir.getByRole('button', { name: 'vergi.pdf' })).toBeEnabled());
+    fireEvent.click(satir.getByRole('button', { name: 'vergi.pdf' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('vergi.pdf');
+    const descriptor = DosyaOnizlemeDialog.mock.calls.find(([props]) => props.dosya?.ad === 'vergi.pdf')[0].dosya;
+    const signal = new AbortController().signal;
+    expect(descriptor.ad).toBe('vergi.pdf');
+    expect((await descriptor.yukle(signal)).data).toBe(belge);
+    expect(eskiSvc.publicYuklenenIndir).toHaveBeenCalledWith('child-1', 'y1', { signal });
+    fireEvent.click(screen.getByRole('button', { name: 'Önizlemeyi kapat' }));
+    const create = URL.createObjectURL; const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:dosya'); URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      fireEvent.click(satir.getByRole('button', { name: 'vergi.pdf indir' }));
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      expect(click.mock.instances[0].download).toBe('vergi.pdf');
+      expect(URL.createObjectURL.mock.calls[0][0].size).toBe(belge.size);
+      expect(eskiSvc.publicYuklenenIndir).toHaveBeenLastCalledWith('child-1', 'y1');
+      expect(eskiSvc.publicOrnekIndir).not.toHaveBeenCalled();
+      expect(eskiSvc.publicMailEkiIndir).not.toHaveBeenCalled();
+    } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; click.mockRestore(); }
+  });
+
+  test('aynı isimli dosyalarda yalnız onaylanan kimlik silinir, son dosya silinince gönderim kapanır', async () => {
+    await goster(talep([birinci, ikinci]));
+    const onay = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    let bitir;
+    eskiSvc.publicYuklenenSil.mockImplementationOnce(() => new Promise((resolve) => { bitir = resolve; })).mockResolvedValueOnce(talep([]));
+    try {
+      const sil = screen.getAllByRole('button', { name: 'vergi.pdf sil' })[1];
+      fireEvent.click(sil);
+      expect(onay.mock.calls[0][0]).toMatch(/vergi.pdf[\s\S]+3 KB/);
+      expect(eskiSvc.publicYuklenenSil).not.toHaveBeenCalled();
+      fireEvent.click(sil); fireEvent.click(sil);
+      expect(eskiSvc.publicYuklenenSil).toHaveBeenCalledTimes(1);
+      expect(eskiSvc.publicYuklenenSil).toHaveBeenCalledWith('child-1', 'y2');
+      expect(screen.getByRole('button', { name: 'GÖNDER' })).toBeDisabled();
+      await act(async () => bitir(talep([birinci])));
+      expect(screen.getByRole('button', { name: 'GÖNDER' })).toBeEnabled();
+      expect(screen.getByText(/2 KB/)).toBeInTheDocument();
+      expect(screen.queryByText(/3 KB/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'vergi.pdf sil' }));
+      await waitFor(() => expect(screen.queryByText('vergi.pdf')).not.toBeInTheDocument());
+      expect(eskiSvc.publicYuklenenSil).toHaveBeenLastCalledWith('child-1', 'y1');
+      expect(screen.getByRole('button', { name: 'GÖNDER' })).toBeDisabled();
+      expect(screen.getByLabelText('Vergi Levhası yükle')).toBeEnabled();
+      expect(screen.getByText('örnek.pdf')).toBeInTheDocument();
+    } finally { onay.mockRestore(); }
+  });
+
+  test('silme hatası dosyayı kaldırmaz, gönderimden hemen sonra dosya yalnız okunur', async () => {
+    await goster(talep([birinci]));
+    const onay = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    eskiSvc.publicYuklenenSil.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Silme başarısız.' } } });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'vergi.pdf sil' }));
+      expect(await screen.findByText('Silme başarısız.')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'vergi.pdf sil' })).toBeEnabled();
+      svc.publicGonder.mockResolvedValueOnce({ ...talep([birinci]), gonderildi: true });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'GÖNDER' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'GÖNDER' }));
+      await screen.findByRole('button', { name: 'Gönderildi' });
+      expect(screen.queryByRole('button', { name: 'vergi.pdf sil' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'vergi.pdf indir' })).toBeEnabled();
+    } finally { onay.mockRestore(); }
+  });
+
+  test('silme sırasında bağlantı kapanırsa önceki dosya ve işlem düğmeleri gizlenir', async () => {
+    await goster(talep([birinci]));
+    const onay = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const hata = { response: { status: 410, data: { message: 'Bağlantının süresi doldu.' } } };
+    eskiSvc.publicYuklenenSil.mockRejectedValueOnce(hata); eskiSvc.publicBilgi.mockRejectedValueOnce(hata);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'vergi.pdf sil' }));
+      await screen.findByText('Bağlantının süresi doldu.');
+      expect(screen.queryByText('vergi.pdf')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Vergi Levhası yükle')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'GÖNDER' })).toBeDisabled();
+    } finally { onay.mockRestore(); }
+  });
 });
 
 test('talep açılışı kaydedilir; yalnız o talebin Yeni işareti söner, metin ve ekler açılır', async () => {

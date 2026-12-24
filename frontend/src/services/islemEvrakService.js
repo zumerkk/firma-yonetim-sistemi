@@ -61,6 +61,10 @@ const islemEvrakService = {
   publicEkBelgeSil: (token, ekId) => api.delete(`${base}/public/${token}/ek-belge/${ekId}`).then(r => r.data),
   publicMailEkiIndir: (token, ekId, options = {}) => api.get(`${base}/public/${token}/mail-eki/${ekId}`, { ...options, responseType: 'blob', timeout: 120000 }),
   publicBilgi: (token) => api.get(`${base}/public/${token}`).then(d),
+  publicYuklenenIndir: (token, dosyaId, { signal } = {}) =>
+    api.get(`${base}/public/${encodeURIComponent(token)}/yuklenen/${encodeURIComponent(dosyaId)}/indir`, { signal, responseType: 'blob', timeout: 120000 }),
+  publicYuklenenSil: (token, dosyaId) =>
+    api.delete(`${base}/public/${encodeURIComponent(token)}/yuklenen/${encodeURIComponent(dosyaId)}`).then(d),
   // Maile eklediğimiz örnek/şablon dosya — firma yükleme sayfasından da indirebilsin
   publicOrnekIndir: (token, evrakId, ornek = 0, options = {}) =>
     api.get(`${base}/public/${token}/ornek/${evrakId}`, { ...options, params: { ornek }, responseType: 'blob', timeout: 120000 }),

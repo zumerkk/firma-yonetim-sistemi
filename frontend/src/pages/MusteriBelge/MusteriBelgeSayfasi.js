@@ -23,7 +23,7 @@ import { YatirimCinsiTablosu, UrunTablosu, OzelSartTablosu, DestekUnsuruTablosu 
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli from '../../components/Tesvik/KalemEvrakPaneli';
-import KalemEvrakGirdileri, { eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
+import KalemEvrakGirdileri, { BEYANNAME_ACIKLAMALARI, eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import { HARCAMA_SEKMELERI, GERCEKLESME_SEKMESI, FINANSMAN_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
 import Harcamalar from '../TesvikMakine/Harcamalar';
 import GerceklesmeOzeti from '../TesvikMakine/GerceklesmeOzeti';
@@ -468,11 +468,13 @@ function KalemPenceresi({ token, makine, onClose, onKaydedildi }) {
                 value={form.yevmiyeTarihi} onChange={alan('yevmiyeTarihi')} disabled={!!islem} />
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} inputProps={{ maxLength: 500 }} disabled={!!islem} />
+              <TextField fullWidth size="small" label="Kalem İçeriği" value={form.icerik} onChange={alan('icerik')} inputProps={{ maxLength: 500 }} disabled={!!islem}
+                helperText={ithal ? BEYANNAME_ACIKLAMALARI.icerik : undefined} />
             </Grid>
             <Grid item xs={8} sm={4}>
               <TutarAlani fullWidth size="small" required
                 label={dovizliKalem ? `Kalem Tutarı – Mal Bedeli (${formParaBirimi})` : ithal ? 'Kalem Tutarı – Mal Bedeli TL' : 'Kalem Tutarı'}
+                helperText={ithal ? BEYANNAME_ACIKLAMALARI.tutar : undefined}
                 value={form.tutar} simge={dovizliKalem ? formParaBirimi : '₺'} disabled={!!islem}
                 onChange={(v) => setForm((f) => ({ ...f, tutar: v }))} />
             </Grid>

@@ -23,11 +23,14 @@ beforeAll(async () => {
   await mongoose.connect(mem.getUri());
   await Tesvik.collection.insertMany([
     belge('E-1', 'ANKARA', '2020-01-01'), belge('E-2', 'ANKARA', '2022-01-01'),
-    belge('E-3', 'İZMİR', '2020-01-01'), belge('E-4', 'ANKARA', '2020-01-01', 'kapandi')
+    belge('E-3', 'İZMİR', '2020-01-01'), belge('E-4', 'ANKARA', '2020-01-01', 'kapandi'),
+    belge('E-5', 'ANKARA', '2023-01-01', 'pasife_alindi'),
+    { ...belge('E-6', 'ANKARA', '2023-01-01', 'pasife_alindi'), aktif: false }
   ]);
   await YeniTesvik.collection.insertMany([
     belge('Y-1', 'ANKARA', '2021-01-01'), belge('Y-2', 'İZMİR', '2020-01-01'),
-    belge('Y-3', 'ANKARA', '2020-01-01', 'kapandi')
+    belge('Y-3', 'ANKARA', '2020-01-01', 'kapandi'),
+    belge('Y-4', 'ANKARA', '2021-01-01', 'pasife_alindi')
   ]);
 });
 
@@ -78,4 +81,16 @@ test('birleşik arama il/sistem süzer, sayfalar ve Tümü Excel iki sistemi ayn
   expect(numaralar(yalnizYeni.tesvikler)).toEqual(['Y-1']);
   expect(await excelNumaralari(eskiRouter, { ...filtreler, search: 'Hüner', sistem: 'all' })).toEqual(['E-2', 'Y-1', 'E-1']);
   expect(await excelNumaralari(eskiRouter, { ...filtreler, search: 'Hüner', sistem: 'Eski' })).toEqual(['E-2', 'E-1']);
+});
+
+test('arşivde kapanan ve pasif belgeler listelenir, silinenler hariç kalır ve Excel filtreyi izler', async () => {
+  const query = { ...filtreler, arsiv: '1' };
+  const arsiv = (await cagir(eski.birlesikFirmaArama, { ...query, q: 'Hüner' })).data;
+  expect(numaralar(arsiv.tesvikler).sort()).toEqual(['E-4', 'E-5', 'Y-3', 'Y-4']);
+  const pasif = { ...query, durum: 'pasife_alindi' };
+  const sonuc = (await cagir(eski.birlesikFirmaArama, { ...pasif, q: 'Hüner' })).data;
+  expect(numaralar(sonuc.tesvikler)).toEqual(['E-5', 'Y-4']);
+  expect(await excelNumaralari(eskiRouter, { ...pasif, search: 'Hüner', sistem: 'all' })).toEqual(['E-5', 'Y-4']);
+  expect(await excelNumaralari(eskiRouter, pasif)).toEqual(['E-5']);
+  expect(await excelNumaralari(yeniRouter, pasif)).toEqual(['Y-4']);
 });

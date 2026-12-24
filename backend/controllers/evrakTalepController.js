@@ -65,10 +65,7 @@ exports.publicGonder = wrap(async (req, res) => cevap(res, await svc.publicGonde
 exports.publicAc = wrap(async (req, res) => {
   const talep = await svc.publicAc(req.params.token, req.params.id, { ip: req.ip, kullaniciAraci: req.get('user-agent') });
   if (talep.evrakTalepPasif) {
-    const yuklenenEvraklar = svc.paylasilanYuklemeler(talep).map((d) => ({
-      id: d._id, dosyaAdi: d.orijinalAd || d.dosyaAdi, mimeType: d.mimeType, istenenEvrakAdi: d.istenenEvrakAdi
-    }));
-    return cevap(res, { ...legacy.publicTalepVerisi(talep), pasif: true, yeni: false, yuklenenEvraklar });
+    return cevap(res, { ...legacy.publicTalepVerisi(talep), pasif: true, yeni: false });
   }
   const sonuc = await ortak.resolveByToken(talep.uploadToken);
   if (!sonuc) throw svc.hata(404, 'Bağlantı bulunamadı veya geçersiz.');
@@ -77,6 +74,16 @@ exports.publicAc = wrap(async (req, res) => {
 });
 exports.publicPasifDosya = wrap(async (req, res) =>
   storage.serveFile(await svc.pasifDosyaBul(req.params, req.query?.ornek), res));
+exports.publicYuklenenIndir = wrap(async (req, res) => {
+  const { dosya } = await svc.musteriYuklemesiBul(req.params);
+  if (!dosya.fileUrl && !dosya.filePath) throw svc.hata(404, 'Dosya bulunamadı.');
+  return storage.serveFile({
+    fileUrl: dosya.fileUrl, filePath: dosya.filePath, mimeType: dosya.mimeType,
+    originalName: dosya.orijinalAd || dosya.dosyaAdi, fileName: dosya.dosyaAdi
+  }, res);
+});
+exports.publicYuklenenSil = wrap(async (req, res) =>
+  cevap(res, legacy.publicTalepVerisi(await svc.musteriYuklemesiniKaldir(req.params))));
 exports.ekEkle = wrap(async (req, res) => {
   const talep = await svc.talepBul(req.params.id);
   const aciklama = svc.yazi(req.body?.aciklama || '', 'Ek açıklaması', 500, true).replace(/[\r\n]+/g, ' ');

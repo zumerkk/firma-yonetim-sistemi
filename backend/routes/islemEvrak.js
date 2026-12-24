@@ -6,11 +6,15 @@ const router = express.Router();
 const { authenticate, authorize } = require('../middleware/auth');
 const { uploadMultiple } = require('../middleware/tesvikUpload');
 const ctrl = require('../controllers/islemEvrakController');
+const evrakTalep = require('../controllers/evrakTalepController');
 
 const editor = authorize('admin', 'kullanici');
 
 // ── Public (AUTH YOK) — auth middleware'inden ÖNCE tanımlanmalı
+router.use('/public', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 router.get('/public/:token', ctrl.publicBilgi);
+router.get('/public/:token/yuklenen/:dosyaId/indir', evrakTalep.publicYuklenenIndir);
+router.delete('/public/:token/yuklenen/:dosyaId', evrakTalep.publicYuklenenSil);
 router.get('/public/:token/ornek/:evrakId', ctrl.publicOrnekIndir);
 router.post('/public/:token/neden', ctrl.publicNedenKaydet);
 router.post('/public/:token/ek-belge', ctrl.publicEkBelgeEkle);

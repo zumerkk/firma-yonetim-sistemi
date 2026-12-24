@@ -80,6 +80,12 @@ test.each([['local', 'Fatura No', 'Fatura PDF'], ['import', 'Beyanname No', 'Bey
     kur({ makine: { ...makine, listType } });
     await screen.findByRole('button', { name: 'F-3 evrakları' });
     expect(screen.getByLabelText(dosyaEtiketi)).not.toBeRequired();
+    if (listType === 'import') {
+      expect(screen.getByLabelText('Kalem İçeriği')).toHaveAccessibleDescription(/Eşya Tanımı.*Ticari Tanımı/);
+      expect(screen.getByLabelText(/Kalem Tutarı – Mal Bedeli/)).toHaveAccessibleDescription(/ilgili kalemin mal bedeli/);
+    } else {
+      expect(screen.queryByText(/Beyannamedeki ilgili kalemin/)).not.toBeInTheDocument();
+    }
     expect(screen.queryByText('Zorunlu Evraklar')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(etiket), { target: { value: 'EVRAKSIZ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
