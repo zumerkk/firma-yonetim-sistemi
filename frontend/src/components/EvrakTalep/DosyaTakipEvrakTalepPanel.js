@@ -247,6 +247,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
       const erisim = talep.erisim || {};
       const dosyalar = talep.yuklenenEvraklar || [];
       const evrakDurumlari = istenenEvrakDurumlari(talep.istenenEvraklar, dosyalar);
+      const notSayisi = evrakDurumlari.filter((e) => e.nedenBildirildi).length;
       const eksikler = evrakDurumlari.filter((e) => !e.dosyaGeldi);
       const tamamlanma = talep.tamamlanma || { gelen: evrakDurumlari.filter((e) => e.dosyaGeldi).length, istenen: evrakDurumlari.length };
       return <Stack key={talep._id} direction="row" alignItems="flex-start" spacing={1}>
@@ -258,6 +259,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Chip size="small" color={talep.yayinda ? 'success' : 'default'} label={talep.yayinda ? 'Paylaşıldı' : 'Taslak'} />
             {talep.pasif && <Chip size="small" label="Pasif" />}
             {!talep.pasif && <Chip size="small" variant="outlined" label={`${tamamlanma.gelen}/${tamamlanma.istenen} evrak`} aria-label={`Talep ${talep.talepNo}: ${tamamlanma.gelen}/${tamamlanma.istenen} evrak yüklendi`} />}
+            {notSayisi > 0 && <Chip size="small" color="info" label={`${notSayisi} bilgi notu`} />}
             {talep.gonderildi === true && <Chip size="small" color="error" label="TAMAMLANDI" sx={{ fontWeight: 700 }} />}
             {!talep.pasif && <Typography variant="caption" color="text.secondary">{erisim.sonTarih ? `Son açılış: ${tarih(erisim.sonTarih)}` : 'Müşteri henüz açmadı'}</Typography>}
           </Stack>
@@ -274,10 +276,21 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Button disabled={kilitli} color="error" startIcon={<DeleteOutlineIcon />} onClick={() => talepSil(talep)}>Talebi Kaldır</Button>
           </Stack>}
           <Typography variant="subtitle2" fontWeight={700}>İstenen Evraklar</Typography>
-          {(talep.istenenEvraklar || []).filter((e) => e.zorunlu !== false).map((e, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
+          {evrakDurumlari.map(({ evrak: e, nedenBildirildi }, i) => <Box key={kimlik(e) || i} sx={{ py: 1, borderBottom: '1px solid #e2e8f0' }}>
             <Typography variant="body2" fontWeight={600}>{i + 1}. {e.ad}</Typography>
             {e.aciklama && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{e.aciklama}</Typography>}
-            {talep.pasif && e.yuklenememeNedeni && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>Bilgi notu: {e.yuklenememeNedeni}</Typography>}
+            {(nedenBildirildi || (talep.pasif && e.yuklenememeNedeni?.trim())) && (
+              <Box role="note" aria-label={`${e.ad} için müşteri bilgi notu`}
+                sx={{ mt: 0.75, px: 1.5, py: 1, bgcolor: '#f0f7ff', borderLeft: '3px solid', borderColor: 'info.main', overflowWrap: 'anywhere' }}>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="baseline">
+                  <Typography variant="caption" color="info.dark" fontWeight={700}>
+                    {nedenBildirildi ? 'Müşteri bilgi notu' : 'Önceki bilgi notu'}
+                  </Typography>
+                  {e.nedenBildirimTarihi && <Typography variant="caption" color="text.secondary">{tarih(e.nedenBildirimTarihi)}</Typography>}
+                </Stack>
+                <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{e.yuklenememeNedeni}</Typography>
+              </Box>
+            )}
             {talep.pasif && e.tekrarIstemeNotu && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Tekrar isteme notu: {e.tekrarIstemeNotu}</Typography>}
             {ornekDosyalari(e).map((o, j) => <Button key={`${o.dosyaAdi}-${j}`} size="small" disabled={kilitli}
               onClick={() => ornekOnizle(talep._id, e._id, o, j)}>{o.dosyaAdi}</Button>)}
@@ -294,7 +307,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Button size="small" disabled={kilitli} onClick={() => dosyaIndir(talep, d, false, true)}>Önizle</Button><Button size="small" disabled={kilitli} onClick={() => dosyaIndir(talep, d, false, false)}>İndir</Button>
           </Stack>)}
           {!talep.pasif && eksikler.length > 0 && <Box sx={{ mt: 1 }}>{eksikler.map(({ evrak, nedenBildirildi }) => <Stack key={kimlik(evrak)} direction="row" spacing={1} sx={{ py: 0.5 }}>
-            <Typography variant="body2">{evrak.ad}</Typography><Chip size="small" variant="outlined" label={nedenBildirildi ? `Bilgi notu: ${evrak.yuklenememeNedeni}` : 'Boş'} />
+            <Typography variant="body2">{evrak.ad}</Typography><Chip size="small" variant="outlined" label={nedenBildirildi ? 'Bilgi notu eklendi' : 'Boş'} />
           </Stack>)}</Box>}
         </AccordionDetails>
         </Accordion>

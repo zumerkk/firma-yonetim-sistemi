@@ -56,6 +56,52 @@ test('salt okunur personel erişim kaydını ve bağlantıyı görür, talep dü
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
 });
 
+test('tamamlanan talepte her müşteri notu ilgili evrakta bir kez görünür, yüklenen dosya sayısı notları etkilemez', async () => {
+  const metin = 'İlk satır\nİkinci satır ' + 'x'.repeat(240);
+  const kayit = { ...talep, yayinda: true, gonderildi: true, gonderimTarihi: '2026-12-24T10:30:00Z',
+    istenenEvraklar: [
+      { _id: 'a', ad: 'Yazı' },
+      { _id: 'b', ad: 'Proformalar', yuklenememeNedeni: metin, nedenBildirimTarihi: '2026-12-24T10:00:00Z' },
+      { _id: 'c', ad: 'Revizeler', yuklenememeNedeni: 'Listeyi güncelleyelim.' }
+    ],
+    yuklenenEvraklar: ['a', 'b', 'b', 'b', 'c'].map((istenenEvrakId, i) => ({
+      _id: 'y' + i, istenenEvrakId, dosyaAdi: 'dosya' + i + '.pdf'
+    })) };
+  svc.dosya.mockResolvedValue({ ...dosya, talepler: [kayit] });
+  render(<Panel dosyaTakipId="dosya1" />);
+  const baslik = await screen.findByRole('button', { name: /Talep No: 1/ });
+  fireEvent.click(baslik);
+  expect(screen.getAllByRole('note')).toHaveLength(2);
+  const not = screen.getByRole('note', { name: /Proformalar/ });
+  expect(not.textContent).toContain(metin);
+  expect(not).toHaveTextContent(new Date('2026-12-24T10:00:00Z').toLocaleString('tr-TR'));
+  expect(screen.getByRole('note', { name: /Revizeler/ })).toHaveTextContent('Listeyi güncelleyelim.');
+  expect(within(baslik).getByText('2 bilgi notu')).toBeVisible();
+  expect(within(baslik).getByText('3/3 evrak')).toBeVisible();
+  expect(within(baslik).getByText('TAMAMLANDI')).toBeVisible();
+  expect(screen.getByText('Firmadan Gelen Evraklar (5)')).toBeVisible();
+});
+
+test('dosyasız not yenilenir, gizli satırlar ve tekrar istemeden önceki notlar güncel yanıt sayılmaz', async () => {
+  const oku = (metin) => ({ ...dosya, talepler: [{ ...talep, yayinda: true, istenenEvraklar: [
+    { _id: 'a', ad: 'Dilekçe', yuklenememeNedeni: metin },
+    { _id: 'b', ad: 'Ek', zorunlu: false, yuklenememeNedeni: 'Gizli not' },
+    { _id: 'c', ad: 'Form', yuklenememeNedeni: 'Eski not', nedenBildirimTarihi: '2026-12-01', tekrarIstemeTarihi: '2026-12-02' }
+  ] }] });
+  svc.dosya.mockResolvedValueOnce(oku('Hazırlanıyor')).mockResolvedValueOnce(oku('Yarın hazır olacak'));
+  render(<Panel dosyaTakipId="dosya1" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Talep No: 1/ }));
+  expect(screen.getByRole('note')).toHaveTextContent('Hazırlanıyor');
+  expect(screen.getAllByText(/Hazırlanıyor/)).toHaveLength(1);
+  expect(screen.getByText('1 bilgi notu')).toBeVisible();
+  expect(screen.getByText('0/2 evrak')).toBeVisible();
+  expect(screen.queryByText(/Eski not|Gizli not/)).not.toBeInTheDocument();
+  expect(screen.getByText('Boş')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Yenile' }));
+  expect(await screen.findByText('Yarın hazır olacak')).toBeVisible();
+  expect(screen.queryByText(/Hazırlanıyor/)).not.toBeInTheDocument();
+});
+
 test('Pasif talep gri başlıkla açılır, metin ve dosyayla birlikte kaydedilmiş not okunur, evrak indirilebilir', async () => {
   const kayit = { ...talep, istenenEvraklar: [{ ...talep.istenenEvraklar[0], yuklenememeNedeni: 'Eski bilgi' }],
     yuklenenEvraklar: [{ _id: 'y1', istenenEvrakId: 'e1', dosyaAdi: 'vergi.pdf' }] };
@@ -72,7 +118,7 @@ test('Pasif talep gri başlıkla açılır, metin ve dosyayla birlikte kaydedilm
   fireEvent.click(baslik);
   expect(baslik).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('İlk metin')).toBeInTheDocument();
-  expect(screen.getByText('Bilgi notu: Eski bilgi')).toBeInTheDocument();
+  expect(screen.getByRole('note', { name: /Vergi Levhası/ })).toHaveTextContent('Eski bilgi');
   expect(screen.queryByRole('button', { name: 'Düzenle' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Müşteriye Paylaş', exact: true })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
