@@ -59,6 +59,12 @@ test('kapama aşamaları açık belge listesinde sıralı görünür ve filtreye
   expect(params().get('arsiv')).toBe('0');
 
   menuAc();
+  fireEvent.click(screen.getByRole('option', { name: 'İptal Edildi' }));
+  await waitFor(() => expect(params().get('durum')).toBe('iptal_edildi'));
+  expect(params().get('arsiv')).toBe('1');
+  expect(screen.getByRole('button', { name: 'Arşiv', pressed: true })).toBeInTheDocument();
+
+  menuAc();
   fireEvent.click(screen.getByRole('option', { name: 'Pasife Alındı' }));
   await waitFor(() => expect(params().get('durum')).toBe('pasife_alindi'));
   expect(params().get('arsiv')).toBe('1');

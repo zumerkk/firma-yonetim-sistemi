@@ -86,7 +86,7 @@ const createTesvik = async (req, res) => {
     }
 
     const tesvikData = Object.fromEntries(Object.entries(req.body)
-      .filter(([key]) => key !== 'musteriPortal' && !key.startsWith('musteriPortal.')));
+      .filter(([key]) => !['musteriPortal', 'kdvMuafiyetYazisi'].includes(key.split('.')[0])));
     if (!finansalKayitUygun(tesvikData)) return res.status(409).json(finansalUyusmazlik);
     // Makine listelerinde boş satırları ayıkla ve sayısal alanları normalize et
     if (tesvikData.makineListeleri) {
@@ -502,7 +502,7 @@ const updateTesvik = async (req, res) => {
           return false;
         }
         if (key === 'guncellemeNotu') return false; // Skip update note
-        if (key === 'musteriPortal' || key.startsWith('musteriPortal.')) return false;
+        if (['musteriPortal', 'kdvMuafiyetYazisi'].includes(key.split('.')[0])) return false;
         if (key === 'revizyonBaslatma') return false; // belge alanı değil, aşağıda revizyona yazılır
         // Makine listesi bu uçtan YAZILMAZ. Müşteri (05.10.2026): "Belgede revize işlemi yapınca makine
         // listesi kendi kendine değişiyor, fiyatlar, tarihler vs ya sıfırlanıyor ya ilk eklediğimiz hale

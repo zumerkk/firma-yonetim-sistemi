@@ -22,10 +22,11 @@ export const SABLON_LISTELERI = {
   birim: Object.entries(BIRIM_KODLARI).filter(([kod]) => kod !== '136').map(([, ad]) => ad),
   doviz: ['USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CNY', 'SEK', 'DKK', 'NOK', 'CAD', 'AUD', 'RUB', 'KRW', 'TRY'],
   kullanilmis: [KULLANILMIS_KODLARI['2'], KULLANILMIS_KODLARI['1'], KULLANILMIS_KODLARI['3']],
-  evetHayir: ['EVET', 'HAYIR']
+  evetHayir: ['EVET', 'HAYIR'],
+  makineTipi: ['Ana Makine', 'Yardımcı Makine']
 };
 
-const LISTE_SUTUNU = { birim: 'A', doviz: 'B', kullanilmis: 'C', evetHayir: 'D' };
+const LISTE_SUTUNU = { birim: 'A', doviz: 'B', kullanilmis: 'C', evetHayir: 'D', makineTipi: 'E' };
 
 export const SABLON_KURALLARI = [
   'Her makineyi "YERLİ" ya da "İTHAL" sayfasına bir satır olarak yazın. Sayfa adlarını ve başlıkları değiştirmeyin; kullanmadığınız sütunu boş bırakabilir ya da silebilirsiniz.',
@@ -33,6 +34,7 @@ export const SABLON_KURALLARI = [
   'Mevcut liste silinmez: eşleşen makineler güncellenir, yeniler eklenir, dosyada olmayanlara dokunulmaz. Eşleştirme önce MAKİNE ID\'ye, yoksa ADI VE ÖZELLİĞİ\'ne göre yapılır.',
   'Boş bıraktığınız hücreler sistemdeki mevcut değeri silmez; yalnız dolu hücreler aktarılır.',
   'Turuncu başlıklı sütunlar zorunludur: ADI VE ÖZELLİĞİ, MİKTARI, BİRİM (İTHAL\'de ayrıca DÖVİZ CİNSİ).',
+  'MAKİNE TİPİ sütununda Ana Makine veya Yardımcı Makine seçin. Boş bırakırsanız mevcut makinenin tipi korunur, yeni makine Ana Makine olarak eklenir.',
   'EVET / HAYIR sütunlarında listeden seçin ("Evet", "E", "VAR", "YOK" da tanınır).',
   'BİRİM için E-TUYS birim adını yazın: ADET(UNIT), SET, KİLOGRAM… "ADET", "KG" gibi kısaltmalar da tanınır. Tam liste "Listeler" sayfasında.',
   'Tutarları sayı olarak yazın (1.234.567,89 biçimi de olur). TOPLAM TUTARI boş bırakılırsa Miktar × Birim Fiyatı hesaplanır; yazılırsa yazdığınız korunur.',
@@ -40,7 +42,7 @@ export const SABLON_KURALLARI = [
   'Tarihleri gg.aa.yyyy yazın (31.05.2027). TALEP TARİH yazılan makinenin talebi "Bakanlığa gönderildi", SONUÇ TARİH yazılanın kararı "Onay" olarak işaretlenir; sistemde zaten bir durum varsa o korunur.',
   'Başlık hücrelerinin üzerine gelince o sütunun açıklaması görünür.',
   'Yapay zekâ ile doldurma: Bu boş şablonu, E-TUYS Excel dosyasını ve aynı belgeye ait ekran görüntülerini birlikte gönderin. Aşağıdaki yönergeyi kullanın.',
-  'Yönerge: Ekli şablonun YERLİ / İTHAL sayfa adlarını ve sütun başlıklarını değiştirmeden doldur. Makine ID, GTIP NO, FİNANSAL KİRALAMA, TALEP TARİH ve SONUÇ TARİH bilgilerini ilgili ekran görüntülerinden eşleştir. Aynı makineyi birden fazla satıra ekleme. Kimlikler ve GTİP numaraları metin olarak kalsın; baştaki sıfırları koru. Tarihleri gg.aa.yyyy yaz. Miktar, birim, para birimi ve tutarları ayrı sütunlara yaz. Okunmayan veya çelişkili hücreleri boş bırak, tahmin etme. Eksik alanları ve hangi görüntüden alındıklarını sohbet yanıtında belirt; veri sayfalarına açıklama satırı ekleme. Sonucu gerçek .xlsx dosyası olarak ver.',
+  'Yönerge: Ekli şablonun YERLİ / İTHAL sayfa adlarını ve sütun başlıklarını değiştirmeden doldur. Makine ID, GTIP NO, MAKİNE TİPİ, FİNANSAL KİRALAMA, TALEP TARİH ve SONUÇ TARİH bilgilerini ilgili ekran görüntülerinden eşleştir. Aynı makineyi birden fazla satıra ekleme. Kimlikler ve GTİP numaraları metin olarak kalsın; baştaki sıfırları koru. Tarihleri gg.aa.yyyy yaz. Miktar, birim, para birimi ve tutarları ayrı sütunlara yaz. Okunmayan veya çelişkili hücreleri boş bırak, tahmin etme. Eksik alanları ve hangi görüntüden alındıklarını sohbet yanıtında belirt; veri sayfalarına açıklama satırı ekleme. Sonucu gerçek .xlsx dosyası olarak ver.',
   'İçe aktardıktan sonra kaydetmeden önce makine kimliklerini, tarihleri, tutarları ve satır sayısını kaynakla karşılaştırın. Belirsiz eşleşmeler varsa önce Excel dosyasını düzeltin.'
 ];
 
@@ -54,7 +56,7 @@ const sutunHarfi = (n) => {
 const listeDogrulamasi = (liste, baslik) => {
   const sayi = SABLON_LISTELERI[liste].length;
   const kaynak = `Listeler!$${LISTE_SUTUNU[liste]}$2:$${LISTE_SUTUNU[liste]}$${sayi + 1}`;
-  const kesin = liste === 'evetHayir' || liste === 'kullanilmis';
+  const kesin = ['evetHayir', 'kullanilmis', 'makineTipi'].includes(liste);
   return {
     type: 'list',
     allowBlank: true,
@@ -128,12 +130,13 @@ function listelerSayfasi(wb) {
     { header: 'BİRİM', width: 36 },
     { header: 'DÖVİZ', width: 10 },
     { header: 'KULLANILMIŞ MI', width: 26 },
-    { header: 'EVET / HAYIR', width: 14 }
+    { header: 'EVET / HAYIR', width: 14 },
+    { header: 'MAKİNE TİPİ', width: 22 }
   ];
   ws.getRow(1).font = { bold: true };
   const uzunluk = Math.max(...Object.values(SABLON_LISTELERI).map((l) => l.length));
   for (let i = 0; i < uzunluk; i++) {
-    ws.addRow(['birim', 'doviz', 'kullanilmis', 'evetHayir'].map((ad) => SABLON_LISTELERI[ad][i] ?? null));
+    ws.addRow(Object.keys(LISTE_SUTUNU).map((ad) => SABLON_LISTELERI[ad][i] ?? null));
   }
   return ws;
 }

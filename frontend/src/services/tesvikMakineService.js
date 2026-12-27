@@ -21,6 +21,8 @@ const tesvikMakineService = {
   // Sertifika (teşvik belgesi)
   listCertificates: (params = {}) => api.get(`${base}/certificates`, { params }).then((r) => r.data),
   getCertificate: (m, id) => api.get(`${base}/certificates/${m}/${id}`).then(d),
+  getCertificateView: (m, id, { signal } = {}) =>
+    api.get(`${base}/certificates/${encodeURIComponent(m)}/${encodeURIComponent(id)}/belge-gorunumu`, { signal }).then(d),
   getMachines: (m, id) => api.get(`${base}/certificates/${m}/${id}/machines`).then(d),
   getCertMails: (m, id) => api.get(`${base}/certificates/${m}/${id}/mails`).then(d),
   getCertDocuments: (m, id) => api.get(`${base}/certificates/${m}/${id}/documents`).then(d),

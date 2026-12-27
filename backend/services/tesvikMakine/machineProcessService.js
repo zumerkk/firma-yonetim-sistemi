@@ -594,7 +594,9 @@ async function changeStatus(proc, newStatus, { note = '', user = null, actionTyp
 async function composeMail(proc, templateCode, { uploadLink = '', toOverride, ccOverride, subjectOverride, bodyOverride } = {}) {
   const tpl = await resolveTemplate(templateCode);
   const { cert, identity, machineFields } = await buildContext(proc);
-  const kdvMuafiyet = kdvMuafiyetService.ozet(cert.kdvMuafiyetYazisi);
+  // Arşivlenen yazılar yeni tedarikçi mesajlarına otomatik olarak eklenmez.
+  // Önceden gönderilen bağlantılar ve elle yazılmış mesajlar değişmez.
+  const kdvMuafiyet = kdvMuafiyetService.ozet(null);
   // {mailTarihi} = bu makine için SON GÖNDERİLEN mailin tarihi (müşteri isteği: hatırlatmada
   // bugünün değil, önceki talebin tarihi yazmalı). Hiç gönderilmiş mail yoksa bugüne düşer.
   let mailDate = new Date();

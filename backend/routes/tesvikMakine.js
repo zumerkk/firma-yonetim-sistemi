@@ -4,7 +4,7 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate, authorize, adminAuth } = require('../middleware/auth');
-const { uploadMultiple, uploadSingle } = require('../middleware/tesvikUpload');
+const { uploadMultiple } = require('../middleware/tesvikUpload');
 const faturaDosyalariniAl = require('../middleware/faturaEvrakYukleme');
 const kalemKaydiYukleme = require('../middleware/kalemKaydiYukleme');
 const ctrl = require('../controllers/tesvikMakineController');
@@ -64,6 +64,7 @@ router.use('/certificates/:tesvikModel/:tesvikId/harcamalar', harcamalar);
 router.use('/certificates/:tesvikModel/:tesvikId/finansman', require('./tesvikFinansman').personel);
 router.get('/certificates/:tesvikModel/:tesvikId', ctrl.getCertificate);
 router.get('/certificates/:tesvikModel/:tesvikId/machines', ctrl.getCertificateMachines);
+router.get('/certificates/:tesvikModel/:tesvikId/belge-gorunumu', ctrl.getCertificateView);
 router.get('/certificates/:tesvikModel/:tesvikId/gerceklesme', ctrl.getCertificateGerceklesme);
 router.get('/certificates/:tesvikModel/:tesvikId/gerceklesen-indir/:liste', ctrl.gerceklesenListeIndir);
 router.get('/certificates/:tesvikModel/:tesvikId/mails', ctrl.getCertificateMails);
@@ -74,9 +75,15 @@ router.get('/certificates/:tesvikModel/:tesvikId/timeline', ctrl.getCertificateT
 // 🧾 KDV Muafiyet Yazısı (belge geneli tek dosya + geçerlilik aralığı)
 router.get('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet', ctrl.getKdvMuafiyet);
 router.get('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet/download', ctrl.downloadKdvMuafiyet);
-router.post('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet', editor, uploadSingle('file'), ctrl.saveKdvMuafiyet);
-router.patch('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet', editor, ctrl.updateKdvMuafiyetTarihler);
-router.delete('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet', editor, ctrl.deleteKdvMuafiyet);
+// Eski form açık kalsa bile yükleme, tarih değişikliği ve silme işlemlerini durdur.
+// Önceden paylaşılan belgelerin indirme bağlantıları çalışmaya devam eder.
+const arsiveAlindi = (_req, res) => res.status(410).json({
+  success: false, message: 'Eski KDV muafiyet alanı arşivlendi. Harcama Takip içindeki KDV İstisna Yazı sekmesini kullanın.'
+});
+router.route('/certificates/:tesvikModel/:tesvikId/kdv-muafiyet')
+  .post(editor, arsiveAlindi)
+  .patch(editor, arsiveAlindi)
+  .delete(editor, arsiveAlindi);
 
 // Süreç (makine) işlemleri
 router.post('/process', editor, ctrl.ensureProcess);

@@ -527,6 +527,6 @@ module.exports = {
   SAYFA_YOLU, linkGetir, linkUret, linkKapat, belgeBul, firmaBaglantisiniDogrula, portalVerisi, firmaGerceklesmesi, firmaKalemiEkle, firmaKalemiGuncelle, firmaKalemiSil,
   firmaFaturaEvrakBaglami, firmaFaturaEvrakiYukle,
   firmaHarcamalariListele, firmaHarcamaKalemiEkle, firmaHarcamaKalemiGuncelle, firmaHarcamaKalemiSil, firmaHarcamaEvrakBaglami, firmaHarcamaEvrakiYukle,
-  // test için
-  belgeGorunumu, kalemGorunumu
+  // Personelin salt okunur belge görünümü de aynı alanları ve kod açıklamalarını kullanır.
+  belgeGorunumu, etiketleriCoz, kalemGorunumu
 };

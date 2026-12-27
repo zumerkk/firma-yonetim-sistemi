@@ -11,7 +11,12 @@ import { formatMoney } from './helpers';
 jest.mock('../../components/Layout/LayoutWrapper', () => ({ children }) => children);
 jest.mock('../../components/Tesvik/MusteriLinkiDugmesi', () => () => null);
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
-jest.mock('../../services/tesvikMakineService', () => ({ getCertificate: jest.fn(), getMachines: jest.fn(), meta: jest.fn() }));
+jest.mock('../../services/tesvikMakineService', () => ({
+  getCertificateView: jest.requireActual('../../services/tesvikMakineService').default.getCertificateView,
+  getCertificate: jest.fn(), getMachines: jest.fn(), meta: jest.fn()
+}));
+jest.mock('../../components/Tesvik/KdvIstisnaYazi', () => ({ sistem, tesvikId, readOnly }) =>
+  <div>{`${sistem}-${tesvikId}-kdv-${readOnly}`}</div>);
 jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn() } }));
 jest.mock('./MakineDetailModal', () => () => null);
 jest.mock('./Harcamalar', () => ({ kategori, duzenlenebilir }) => <div>{`${kategori}-${duzenlenebilir}`}</div>);
@@ -40,12 +45,23 @@ const ithal = {
   totalPrice: 150, currency: 'EUR', invoiceRealizedValue: 1250, faturaTutarToplamlari: { EUR: 100, TRY: 1250 }
 };
 const ithalTutar = `${formatMoney(1250, 'TRY')} · ${formatMoney(100, 'EUR')}`;
-const belge = { success: true, data: { makineListeleri: {
-  yerli: [{ rowId: 'onayli-yerli', siraNo: 1, makineId: 'Y-1', adiVeOzelligi: 'Belgedeki yerli makine', miktar: 2,
-    birim: '142', birimFiyatiTl: 1000, toplamTutariTl: 2000 }],
-  ithal: [{ rowId: 'onayli-ithal', siraNo: 1, makineId: 'İ-1', adiVeOzelligi: 'Belgedeki ithal makine', miktar: 3,
-    birim: '151', gtipKodu: '8477', birimFiyatiFob: 2500, gumrukDovizKodu: 'EUR', toplamTutarFobUsd: 8250, kullanilmisMakine: '3' }]
-} } };
+const belge = { success: true, data: {
+  etiketler: { konu: 'Örnek faaliyet', oecd: 'Orta-Yüksek Teknoloji' },
+  belge: {
+    yatirimciUnvan: 'Deneme Sanayi AŞ',
+    yatirimBilgileri: { oecdKategori: 'OECD_001', yatirimKonusu: '9999', sCinsi1: 'Tevsi' },
+    urunler: [{ urunAdi: 'Çelik parça', naceKodu: '3000', u97Kodu: '2000' }],
+    maliHesaplamalar: { binaInsaatGideri: { aciklama: 'Üretim tesisi' } },
+    ozelSartlar: [{ kisaltma: 'Şart', aciklama: 'Ek kriter' }],
+    destekUnsurlari: [{ destekUnsuru: 'Yatırım desteği' }],
+    makineListeleri: {
+      yerli: [{ rowId: 'onayli-yerli', siraNo: 1, makineId: 'Y-1', adiVeOzelligi: 'Belgedeki yerli makine', miktar: 2,
+        birim: '142', birimFiyatiTl: 1000, toplamTutariTl: 2000 }],
+      ithal: [{ rowId: 'onayli-ithal', siraNo: 1, makineId: 'İ-1', adiVeOzelligi: 'Belgedeki ithal makine', miktar: 3,
+        birim: '151', gtipKodu: '8477', birimFiyatiFob: 2500, gumrukDovizKodu: 'EUR', toplamTutarFobUsd: 8250, kullanilmisMakine: '3' }]
+    }
+  }
+} };
 
 beforeEach(() => {
   useAuth.mockReturnValue({ user: { rol: 'readonly' } });
@@ -85,12 +101,13 @@ test('belge bilgilerini gerçekleşen listeler, diğer harcamalar ve özet izler
   detayAc();
   const sekmeler = await screen.findAllByRole('tab');
   expect(sekmeler.map((tab) => tab.textContent)).toEqual([
-    'Belge Künyesi', 'Onaylı Yerli Liste (1)', 'Onaylı İthal Liste (1)',
+    'Belge Künye Bilgileri', 'Yatırım Cinsi', 'Ürün Bilgileri', 'Onaylı Yerli Liste (1)', 'Onaylı İthal Liste (1)',
+    'Finansal Bilgiler', 'Özel Şartlar', 'Destek Unsurları',
     'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste',
-    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip',
+    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip', 'KDV İstisna Yazı',
     'Makine Talepleri', 'Evraklar', 'Mail Geçmişi', 'Hatırlatmalar', 'Notlar / Geçmiş'
   ]);
-  expect(screen.getByRole('tab', { name: 'Makine Talepleri' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Belge Künye Bilgileri' })).toHaveAttribute('aria-selected', 'true');
   for (const [sekme, kategori] of [['Diğer Harcamalar', 'diger'], ['Bina İnşaat Harcamaları', 'bina'], ['Arazi-Arsa Harcamaları', 'arazi']]) {
     fireEvent.click(screen.getByRole('tab', { name: sekme }));
     expect(screen.getByText(`${kategori}-true`)).toBeInTheDocument();
@@ -99,15 +116,34 @@ test('belge bilgilerini gerçekleşen listeler, diğer harcamalar ve özet izler
   expect(screen.getByText('Tesvik-belge-gerçekleşme')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: 'Finansman Takip' }));
   expect(screen.getByText('Tesvik-belge-finansman-true')).toBeInTheDocument();
-  expect(api.get).not.toHaveBeenCalled();
+  expect(api.get).toHaveBeenCalledTimes(1);
 });
 
-test.each([['Tesvik', '/tesvik/belge'], ['YeniTesvik', '/yeni-tesvik/belge']])(
-  '%s onaylı listeler belge tablosunu ve gerçek onaylı değerleri salt okunur gösterir', async (model, yol) => {
+test.each([['Tesvik', 'eski', 'readonly'], ['YeniTesvik', 'yeni', 'kullanici']])(
+  '%s müşteri belgesinin sekiz bölümünü bağlantı oluşturmadan gösterir ve KDV yetkisini korur', async (model, tur, rol) => {
+    useAuth.mockReturnValue({ user: { rol } });
+    detayAc(model);
+    expect(await screen.findByText('Deneme Sanayi AŞ')).toBeInTheDocument();
+    expect(screen.getByText(tur === 'yeni' ? '9999 — Örnek faaliyet' : '9999')).toBeInTheDocument();
+    expect(screen.getByText('Orta-Yüksek Teknoloji')).toBeInTheDocument();
+    for (const [name, deger] of [
+      ['Yatırım Cinsi', 'Tevsi'], ['Ürün Bilgileri', tur === 'yeni' ? '3000' : '2000'],
+      ['Finansal Bilgiler', 'Üretim tesisi'], ['Özel Şartlar', 'Ek kriter'], ['Destek Unsurları', 'Yatırım desteği']
+    ]) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.getByText(deger)).toBeInTheDocument();
+    }
+    expect(api.get).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'KDV İstisna Yazı' }));
+    expect(screen.getByText(`${tur}-belge-kdv-${rol === 'readonly'}`)).toBeInTheDocument();
+  }
+);
+
+test.each(['Tesvik', 'YeniTesvik'])(
+  '%s onaylı listeler belge tablosunu ve gerçek onaylı değerleri salt okunur gösterir', async (model) => {
     useAuth.mockReturnValue({ user: { rol: 'admin' } });
     detayAc(model);
     const yerliSekme = await screen.findByRole('tab', { name: /^Onaylı Yerli Liste/ });
-    expect(api.get).not.toHaveBeenCalled();
     fireEvent.click(yerliSekme);
     const yerliSatir = await screen.findByRole('row', { name: /Belgedeki yerli makine/ });
     expect(within(yerliSatir).getByText('ADET')).toBeInTheDocument();
@@ -126,7 +162,7 @@ test.each([['Tesvik', '/tesvik/belge'], ['YeniTesvik', '/yeni-tesvik/belge']])(
     expect(ithalSatir.getByText('8.250 USD')).toBeInTheDocument();
     expect(ithalSatir.getByText('KULLANILMIŞ MÜNFERİT')).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledTimes(1);
-    expect(api.get).toHaveBeenCalledWith(yol, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(api.get).toHaveBeenCalledWith(`/tesvik-makine/certificates/${model}/belge/belge-gorunumu`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   }
 );
 
@@ -134,7 +170,7 @@ test('onaylı liste hatada boş liste göstermeden yeniden denenebilir', async (
   api.get.mockRejectedValueOnce(new Error('Ağ hatası'));
   detayAc();
   fireEvent.click(await screen.findByRole('tab', { name: /^Onaylı Yerli Liste/ }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Onaylı makine listesi yüklenemedi.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Belge bilgileri yüklenemedi.');
   expect(screen.queryByText('Bu belgede yerli makine yok.')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Tekrar Dene' }));
   expect(await screen.findByText('Belgedeki yerli makine')).toBeInTheDocument();
@@ -142,6 +178,7 @@ test('onaylı liste hatada boş liste göstermeden yeniden denenebilir', async (
 
 test('makine talepleri ve gerçekleşen listeler miktar etiketini, ithal tutarlar kendi dövizini gösterir', async () => {
   detayAc();
+  fireEvent.click(await screen.findByRole('tab', { name: 'Makine Talepleri' }));
   expect(await screen.findByText('2 ADET')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: 'Gerçekleşen Yerli Liste' }));
   expect(screen.getByText('2 ADET')).toBeInTheDocument();

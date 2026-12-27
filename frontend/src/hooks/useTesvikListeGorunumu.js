@@ -7,7 +7,7 @@ const ILK_SIRALAMA = { alan: 'belgeYonetimi.uzatimTarihi', yon: 'asc' };
 // Sunucuda seçilen durum önceliklidir. Görünen sekme de aynı durumu izlesin.
 function listeFiltreleri(filters) {
   if (!filters.durum) return filters;
-  const arsiv = ['kapandi', 'pasife_alindi'].includes(filters.durum) ? '1' : '0';
+  const arsiv = ['kapandi', 'pasife_alindi', 'iptal_edildi'].includes(filters.durum) ? '1' : '0';
   return { ...filters, arsiv };
 }
 

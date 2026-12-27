@@ -50,7 +50,7 @@ beforeAll(async () => {
   await mongoose.connection.collection('tesviks').insertOne({
     _id: tesvikId, tesvikId: 'TES-568289', gmId: 'GM1', firmaId: 'F1', yatirimciUnvan: 'SABUN SANAYİ A.Ş.',
     belgeYonetimi: { belgeNo: '568289', belgeId: '1047603', belgeTarihi: new Date('2022-05-26') },
-    // Geçerli bir KDV muafiyet yazısı var — yerli maile link eklenir, ithal maile EKLENMEMELİ
+    // Geçerli bir KDV muafiyet yazısı var — arşivlendikten sonra yeni maillere eklenmemeli
     kdvMuafiyetYazisi: { dosyaYolu: 'kdv/yazi.pdf', dosyaAdi: 'yazi.pdf', indirmeToken: 'kdv-token-1' },
     makineListeleri: {
       yerli: [{ rowId: 'y1', siraNo: 5, makineId: '2339380', gtipKodu: '842290900011', adiVeOzelligi: 'SU ARITMA', miktar: 1, birim: 'ADET', birimFiyatiTl: 50000, toplamTutariTl: 50000, kdvIstisnasi: 'EVET' }],
@@ -180,12 +180,13 @@ describe('toplu beyanname maili', () => {
     expect(r.body.data.body).not.toContain('kdv-token-1');
   });
 
-  test('yerli fatura mailinde KDV linki eskisi gibi eklenir', async () => {
+  test('yerli fatura mailine arşivdeki KDV linki otomatik eklenmez', async () => {
     const r = await request(app).post('/bulk/mail/preview').send({
       targets: [hedef('y1', 'local')],
       templateCode: MAIL_TEMPLATE_CODE.SUPPLIER_VERIFICATION_INVOICE_INSTRUCTION
     });
-    expect(r.body.data.body).toMatch(/KDV muafiyet yazısını/);
+    expect(r.status).toBe(200);
+    expect(r.body.data.body).not.toMatch(/KDV muafiyet yazısını|kdv-token-1/);
   });
 
   test('ekli gönderim: dosya maile gider, adı Türkçe karakterleriyle kayda geçer', async () => {

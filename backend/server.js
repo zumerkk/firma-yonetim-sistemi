@@ -328,6 +328,8 @@ app.use('/api/eski-tesvik-import', eskiTesvikImportRoutes); // 📊 Eski Teşvik
 app.use('/api/backup', backupRoutes); // 💾 Sistem Yedekleme API
 app.use('/api/ingest', ingestRoutes); // 🧠 Akıllı veri yükleme (preview/commit)
 app.use('/api/screenshot-import', screenshotImportRoutes); // 📸 Ekran görüntüsünden teşvik oluşturma
+app.use('/api/kdv-istisna', require('./routes/kdvIstisna'));
+app.use('/api/kdv-muafiyet', require('./routes/kdvMuafiyetArsiv'));
 app.use('/api/tesvik-makine', tesvikMakineRoutes); // 🛠️ Teşvik Makine Teçhizat Yönetimi (admin/consultant)
 app.use('/api/islem-evrak', islemEvrakRoutes); // 🧩 İşlem ve Evrak Yönetimi
 app.use('/api/evrak-talep', require('./routes/evrakTalep'));

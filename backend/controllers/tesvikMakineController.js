@@ -269,6 +269,19 @@ exports.getCertificateMachines = wrap(async (req, res) => {
   res.json({ success: true, data });
 });
 
+// Personel için müşteri görünümünün ilk sekiz sekmesi. Müşteri bağlantısı
+// oluşturmadan, kullanım istatistiklerine ve belge kaydına dokunmadan oku.
+exports.getCertificateView = wrap(async (req, res) => {
+  const { tesvikModel, tesvikId } = req.params;
+  const Model = getModel(tesvikModel);
+  const belge = mongoose.isObjectIdOrHexString(tesvikId) && await Model.findOne({ _id: tesvikId, aktif: true })
+    .select('yatirimciUnvan firmaBilgileri.unvan firma belgeNo kunyeBilgileri yatirimBilgileri belgeYonetimi istihdam maliHesaplamalar makineListeleri.yerli makineListeleri.ithal urunler ozelSartlar destekUnsurlari')
+    .populate('firma', 'tamUnvan yabanciSermayeli').lean();
+  if (!belge) throw Object.assign(new Error('Teşvik belgesi bulunamadı.'), { code: 'CERT_NOT_FOUND' });
+  const { belgeGorunumu, etiketleriCoz } = require('../services/musteriPortal/portalService');
+  res.json({ success: true, data: { belge: belgeGorunumu(belge), etiketler: await etiketleriCoz(belge, tesvikModel) } });
+});
+
 exports.getCertificateGerceklesme = wrap(async (req, res) => {
   const { tesvikModel, tesvikId } = req.params;
   getModel(tesvikModel);

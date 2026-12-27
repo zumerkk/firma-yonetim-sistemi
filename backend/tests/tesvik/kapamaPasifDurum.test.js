@@ -240,8 +240,8 @@ describe('2b) Firma pasif/aktif → belgeler (bellek içi Mongo)', () => {
 describe('3) Teşvik listesi arşivi', () => {
   test('kural: açık durum kazanır; arsiv yalnız açıkça gelirse uygulanır', () => {
     const { listeDurumKosulu } = durumlar;
-    expect(listeDurumKosulu({ arsiv: '0' })).toEqual({ 'durumBilgileri.genelDurum': { $nin: ['kapandi', 'pasife_alindi'] } });
-    expect(listeDurumKosulu({ arsiv: '1' })).toEqual({ 'durumBilgileri.genelDurum': { $in: ['kapandi', 'pasife_alindi'] } });
+    expect(listeDurumKosulu({ arsiv: '0' })).toEqual({ 'durumBilgileri.genelDurum': { $nin: ['kapandi', 'pasife_alindi', 'iptal_edildi'] } });
+    expect(listeDurumKosulu({ arsiv: '1' })).toEqual({ 'durumBilgileri.genelDurum': { $in: ['kapandi', 'pasife_alindi', 'iptal_edildi'] } });
     expect(listeDurumKosulu({ arsiv: '0', durum: 'kapandi' })).toEqual({ 'durumBilgileri.genelDurum': 'kapandi' });
     expect(listeDurumKosulu({ arsiv: '1', durum: 'pasife_alindi' })).toEqual({ 'durumBilgileri.genelDurum': 'pasife_alindi' });
     expect(listeDurumKosulu({})).toEqual({}); // başka ekranların belge seçicileri eskisi gibi her şeyi alır
@@ -256,7 +256,7 @@ describe('3) Teşvik listesi arşivi', () => {
 
     const liste = async (Model, ctrlYolu, query) => {
       await Model.deleteMany({});
-      await Model.collection.insertMany(['onaylandi', 'kapandi', 'pasife_alindi', 'kapama_talepli', ...kapamaHazirlikDurumlari].map((genelDurum, i) => ({
+      await Model.collection.insertMany(['onaylandi', 'kapandi', 'pasife_alindi', 'iptal_edildi', 'kapama_talepli', ...kapamaHazirlikDurumlari].map((genelDurum, i) => ({
         _id: yeniId(), tesvikId: `TES2026900${i}`, firma: yeniId(), firmaId: 'A1', yatirimciUnvan: `FİRMA ${i}`,
         aktif: true, durumBilgileri: { genelDurum }, createdAt: new Date(2026, 9, i + 1)
       })));
@@ -268,15 +268,16 @@ describe('3) Teşvik listesi arşivi', () => {
     test.each([
       ['Tesvik', Tesvik, '../../controllers/tesvikController'],
       ['YeniTesvik', YeniTesvik, '../../controllers/yeniTesvikController']
-    ])('%s: kapama süreci ana listede, kapanan ve pasife alınanlar arşivde görünür', async (_ad, Model, yol) => {
+    ])('%s: kapama süreci ana listede, kapanan, iptal edilen ve pasife alınanlar arşivde görünür', async (_ad, Model, yol) => {
       expect(await liste(Model, yol, { arsiv: '0' })).toEqual(['kapama_calisma', 'kapama_talepli', 'kapatma_irtibat', 'onaylandi']);
-      expect(await liste(Model, yol, { arsiv: '1' })).toEqual(['kapandi', 'pasife_alindi']);
+      expect(await liste(Model, yol, { arsiv: '1' })).toEqual(['iptal_edildi', 'kapandi', 'pasife_alindi']);
+      expect(await liste(Model, yol, { arsiv: '1', durum: 'iptal_edildi' })).toEqual(['iptal_edildi']);
       expect(await liste(Model, yol, { arsiv: '1', durum: 'pasife_alindi' })).toEqual(['pasife_alindi']);
       expect(await liste(Model, yol, { arsiv: '0', durum: 'kapandi' })).toEqual(['kapandi']);
       for (const durum of kapamaHazirlikDurumlari) {
         expect(await liste(Model, yol, { arsiv: '0', durum })).toEqual([durum]);
       }
-      expect(await liste(Model, yol, {})).toHaveLength(6);
+      expect(await liste(Model, yol, {})).toHaveLength(7);
     });
   });
 });

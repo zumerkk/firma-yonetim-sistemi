@@ -418,8 +418,8 @@ const TesvikList = () => {
               </Typography>
               <Typography variant="body1" color="text.secondary">
                 {arsivModu
-                  ? `Toplam ${pagination.totalCount} arşiv kaydı (kapanan ve pasife alınan belgeler)`
-                  : `Toplam ${pagination.totalCount} teşvik kaydı (kapanan ve pasife alınan belgeler Arşiv'de)`}
+                  ? `Toplam ${pagination.totalCount} arşiv kaydı (kapanan, iptal edilen ve pasife alınan belgeler)`
+                  : `Toplam ${pagination.totalCount} teşvik kaydı (kapanan, iptal edilen ve pasife alınan belgeler Arşiv'de)`}
               </Typography>
             </Box>
             

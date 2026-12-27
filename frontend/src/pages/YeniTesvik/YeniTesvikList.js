@@ -379,8 +379,8 @@ const YeniTesvikList = () => {
               </Typography>
               <Alert severity="info" sx={{ mt: 1 }}>
                 Bu sayfada yalnızca Yeni Teşvik sisteminde oluşturulan belgeler listelenir. {filters.arsiv === '1'
-                  ? `Toplam ${pagination.totalCount} arşiv kaydı (kapanan ve pasife alınan belgeler).`
-                  : `Toplam ${pagination.totalCount} yeni kayıt (kapanan ve pasife alınan belgeler Arşiv'de).`}
+                  ? `Toplam ${pagination.totalCount} arşiv kaydı (kapanan, iptal edilen ve pasife alınan belgeler).`
+                  : `Toplam ${pagination.totalCount} yeni kayıt (kapanan, iptal edilen ve pasife alınan belgeler Arşiv'de).`}
               </Alert>
               <Box sx={{ mt: 1, display: 'flex', gap: 1 }}>
                 <Button variant="contained" size="small" disabled sx={{ bgcolor: '#10b981', '&:hover': { bgcolor: '#059669' } }}>

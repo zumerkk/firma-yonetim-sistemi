@@ -41,6 +41,26 @@ describe('makine listesi boş şablonu', () => {
     expect(SABLON_LISTELERI.birim).not.toContain('-');
   });
 
+  test.each([['YERLİ', 'H'], ['İTHAL', 'G']])('%s sayfasında Makine Tipi açılır listesi kaydedilir ve boş hücre mevcut tipi değiştirmez', async (ad, harf) => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await yaz(makineSablonuKitabi()));
+    const ws = wb.getWorksheet(ad);
+    expect(ws.getCell(harf + '1').value).toBe('MAKİNE TİPİ');
+    for (const no of [2, 1001]) {
+      expect(ws.getCell(harf + no).dataValidation).toMatchObject({
+        type: 'list', allowBlank: true, formulae: ['Listeler!$E$2:$E$3']
+      });
+    }
+    expect(['E2', 'E3'].map(ref => wb.getWorksheet('Listeler').getCell(ref).value)).toEqual(['Ana Makine', 'Yardımcı Makine']);
+    const tur = ad === 'YERLİ' ? 'yerli' : 'ithal';
+    const gelen = makineSatiriCoz({ 'ADI VE ÖZELLİĞİ': 'Pres', 'MAKİNE TİPİ': ' ' }, tur);
+    const mevcut = [{ adi: 'Pres', makineTechizatTipi: 'Yardımcı Makine' }];
+    expect(iceAktarimBirlestir(mevcut, [gelen]).list[0].makineTechizatTipi).toBe('Yardımcı Makine');
+    const ana = makineSatiriCoz({ 'ADI VE ÖZELLİĞİ': 'Pres', 'MAKİNE TİPİ': 'Ana' }, tur);
+    expect(iceAktarimBirlestir(mevcut, [ana]).list[0].makineTechizatTipi).toBe('Ana Makine');
+    expect(makineSatiriCoz({ Tip: 'Yard.' }, tur).kalem.makineTechizatTipi).toBe('Yardımcı Makine');
+  });
+
   test('doldurulan şablon içe aktarılınca bütün alanlar gelir', async () => {
     const wb = makineSablonuKitabi();
     const yerli = wb.getWorksheet('YERLİ');
@@ -51,6 +71,7 @@ describe('makine listesi boş şablonu', () => {
     hucre(yerli, 'yerli', 'MİKTARI', 2);
     hucre(yerli, 'yerli', 'BİRİM', 'ADET(UNIT)');
     hucre(yerli, 'yerli', 'BİRİM FİYATI', 20000);
+    hucre(yerli, 'yerli', 'MAKİNE TİPİ', 'Yardımcı Makine');
     hucre(yerli, 'yerli', 'KDV İSTİSNASI', 'EVET');
     hucre(yerli, 'yerli', 'TALEP TARİH', new Date(Date.UTC(2026, 8, 1)));
 
@@ -59,6 +80,7 @@ describe('makine listesi boş şablonu', () => {
     hucre(ithal, 'ithal', 'MİKTARI', 1);
     hucre(ithal, 'ithal', 'BİRİM', 'ADET(UNIT)');
     hucre(ithal, 'ithal', 'MENŞEİ ÜLKE DÖVİZ BİRİM FİYATI', 21000);
+    hucre(ithal, 'ithal', 'MAKİNE TİPİ', 'Ana Makine');
     hucre(ithal, 'ithal', 'DÖVİZ CİNSİ', 'USD');
     hucre(ithal, 'ithal', 'TOPLAM TUTAR TL', 727272);
     hucre(ithal, 'ithal', 'KULLANILMIŞ MI', 'KULLANILMIŞ KOMPLE');
@@ -71,10 +93,12 @@ describe('makine listesi boş şablonu', () => {
     expect(y.kalem).toMatchObject({
       siraNo: 1, makineId: '2339380', adi: 'ISITMA FIRINI', miktar: 2, birim: '142', birimFiyatiTl: 20000, kdvIstisnasi: 'EVET'
     });
+    expect(y.kalem.makineTechizatTipi).toBe('Yardımcı Makine');
     expect(y.kalem.talep).toEqual({ talepTarihi: '2026-09-01', durum: 'bakanliga_gonderildi' });
 
     const i = makineSatiriCoz(okunan.ithal[0], 'ithal');
-    expect(i.kalem).toMatchObject({ birimFiyatiFob: 21000, doviz: 'USD', toplamTl: 727272, tlManuel: true, kullanilmisKod: '1' });
+    expect(i.doluAlanlar).toContain('makineTechizatTipi');
+    expect(i.kalem).toMatchObject({ makineTechizatTipi: 'Ana Makine', birimFiyatiFob: 21000, doviz: 'USD', toplamTl: 727272, tlManuel: true, kullanilmisKod: '1' });
 
     // Boş listeye aktarım: satır eklenir, sıra no dosyadan
     const { list, added } = iceAktarimBirlestir([], [y]);

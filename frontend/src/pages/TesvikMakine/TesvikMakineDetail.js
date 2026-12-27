@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
-  Box, Paper, Tabs, Tab, Typography, Grid, Button, TextField, MenuItem, Stack, Chip,
+  Box, Paper, Typography, Button, TextField, MenuItem, Stack, Chip,
   IconButton, Tooltip, Snackbar, Alert, CircularProgress, Menu, Divider,
   Dialog, DialogTitle, DialogContent, DialogActions, ToggleButton, ToggleButtonGroup
 } from '@mui/material';
@@ -15,7 +15,10 @@ import BuildCircleIcon from '@mui/icons-material/BuildCircle';
 import LayoutWrapper from '../../components/Layout/LayoutWrapper';
 import { useAuth } from '../../contexts/AuthContext';
 import svc from '../../services/tesvikMakineService';
-import api from '../../utils/axios';
+import { renk, SekmeSeridi } from '../../tasarim';
+import { KunyePaneli, FinansalPaneli } from '../../components/Tesvik/BelgeBilgiPanelleri';
+import { YatirimCinsiTablosu, UrunTablosu, OzelSartTablosu, DestekUnsuruTablosu } from '../../components/Tesvik/BelgeSekmeTablolari';
+import KdvIstisnaYazi from '../../components/Tesvik/KdvIstisnaYazi';
 import { birimEtiketi } from '../../utils/makineFormat';
 import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import { turkceIcerir } from '../../utils/turkceKatla';
@@ -41,45 +44,71 @@ const miktarSutunu = {
 
 const planlananTutar = ({ row }) => formatMoney(row.totalPrice, row.listType === 'import' ? 'USD' : 'TRY');
 
-const ONAYLI_YERLI = 'onayli-yerli';
-const ONAYLI_ITHAL = 'onayli-ithal';
+const BELGE_SEKMELERI = [
+  { anahtar: 'kunye', baslik: 'Belge Künye Bilgileri' },
+  { anahtar: 'cins', baslik: 'Yatırım Cinsi' },
+  { anahtar: 'urun', baslik: 'Ürün Bilgileri' },
+  { anahtar: 'yerli', baslik: 'Onaylı Yerli Liste' },
+  { anahtar: 'ithal', baslik: 'Onaylı İthal Liste' },
+  { anahtar: 'finansal', baslik: 'Finansal Bilgiler' },
+  { anahtar: 'sart', baslik: 'Özel Şartlar' },
+  { anahtar: 'destek', baslik: 'Destek Unsurları' }
+];
 
-function OnayliMakineListesi({ tesvikModel, tesvikId, ithal, yenileme }) {
-  const [listeler, setListeler] = useState(null);
+const PERSONEL_SEKMELERI = [
+  { anahtar: 1, baslik: 'Gerçekleşen Yerli Liste' },
+  { anahtar: 2, baslik: 'Gerçekleşen İthal Liste' },
+  ...HARCAMA_SEKMELERI,
+  GERCEKLESME_SEKMESI,
+  FINANSMAN_SEKMESI,
+  { anahtar: 'kdv', baslik: 'KDV İstisna Yazı' },
+  { anahtar: 3, baslik: 'Makine Talepleri' },
+  { anahtar: 4, baslik: 'Evraklar' },
+  { anahtar: 5, baslik: 'Mail Geçmişi' },
+  { anahtar: 6, baslik: 'Hatırlatmalar' },
+  { anahtar: 7, baslik: 'Notlar / Geçmiş' }
+];
+
+function BelgeSekmesi({ tesvikModel, tesvikId, tur, sekme, yenileme }) {
+  const [veri, setVeri] = useState(null);
   const [hata, setHata] = useState(false);
   const [deneme, setDeneme] = useState(0);
 
+  // Sekiz sekme tek sorguyu paylaşır. Müşteri bağlantısı gerektirmez.
   useEffect(() => {
-    const kaynak = tesvikModel === 'YeniTesvik' ? 'yeni-tesvik' : tesvikModel === 'Tesvik' ? 'tesvik' : null;
     const controller = new AbortController();
-    setListeler(null);
+    setVeri(null);
     setHata(false);
-    if (!kaynak) {
-      setHata(true);
-      return () => controller.abort();
-    }
-    // Süreç verisi bazı onaylı belge alanlarını içermez (ör. kullanılmış makine).
-    // Belge Detayı ile aynı veriyi ve aynı salt okunur tabloyu kullan.
-    api.get(`/${kaynak}/${encodeURIComponent(tesvikId)}`, { signal: controller.signal })
-      .then(({ data }) => {
+    svc.getCertificateView(tesvikModel, tesvikId, { signal: controller.signal })
+      .then((sonuc) => {
         if (controller.signal.aborted) return;
-        if (!data?.data) { setHata(true); return; }
-        setListeler(data.data.makineListeleri || {});
+        if (!sonuc?.belge) { setHata(true); return; }
+        setVeri(sonuc);
       })
       .catch(() => { if (!controller.signal.aborted) setHata(true); });
     return () => controller.abort();
   }, [tesvikModel, tesvikId, yenileme, deneme]);
 
-  const baslik = ithal ? 'Onaylı İthal Liste' : 'Onaylı Yerli Liste';
-  const satirlar = listeler?.[ithal ? 'ithal' : 'yerli'];
+  if (hata) return <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => setDeneme((deger) => deger + 1)}>Tekrar Dene</Button>}>
+    Belge bilgileri yüklenemedi.
+  </Alert>;
+  if (!veri) return <Box sx={{ textAlign: 'center', p: 3 }}><CircularProgress size={24} aria-label="Belge bilgileri yükleniyor" /></Box>;
+
+  const { belge, etiketler = {} } = veri;
+  const aktif = sekme.anahtar;
+  const konuGoster = (kod) => (etiketler.konu ? `${kod} — ${etiketler.konu}` : kod);
+  const oecdGoster = (kod) => etiketler.oecd || kod || '-';
   return (
-    <Paper component="section" aria-label={baslik} sx={{ p: 2 }}>
-      {hata ? <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => setDeneme((deger) => deger + 1)}>Tekrar Dene</Button>}>
-        Onaylı makine listesi yüklenemedi.
-      </Alert> : listeler ? (
-        <BelgeMakineListesi key={baslik} ithal={ithal} satirlar={Array.isArray(satirlar) ? satirlar : []} />
-      ) : <Box sx={{ textAlign: 'center', p: 3 }}><CircularProgress size={24} aria-label="Onaylı makine listesi yükleniyor" /></Box>}
-    </Paper>
+    <Box component="section" aria-label={sekme.baslik}
+      sx={{ border: `1px solid ${renk.cizgi}`, borderTop: 'none', bgcolor: renk.yuzey, p: { xs: 1, sm: 1.75 } }}>
+      {aktif === 'kunye' && <KunyePaneli tesvik={belge} tur={tur} konuGoster={tur === 'yeni' ? konuGoster : undefined} oecdGoster={oecdGoster} />}
+      {aktif === 'cins' && <YatirimCinsiTablosu tesvik={belge} />}
+      {aktif === 'urun' && <UrunTablosu tesvik={belge} tur={tur} />}
+      {(aktif === 'yerli' || aktif === 'ithal') && <BelgeMakineListesi key={aktif} ithal={aktif === 'ithal'} satirlar={belge.makineListeleri?.[aktif] || []} />}
+      {aktif === 'finansal' && <FinansalPaneli tesvik={belge} />}
+      {aktif === 'sart' && <OzelSartTablosu tesvik={belge} />}
+      {aktif === 'destek' && <DestekUnsuruTablosu tesvik={belge} />}
+    </Box>
   );
 }
 
@@ -88,7 +117,9 @@ export default function TesvikMakineDetail() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [tab, setTab] = useState(3); // Makine Talepleri varsayılan
+  const [tab, setTab] = useState('kunye');
+  const tur = tesvikModel === 'YeniTesvik' ? 'yeni' : 'eski';
+  const belgeSekmesi = BELGE_SEKMELERI.find(({ anahtar }) => anahtar === tab);
   const [cert, setCert] = useState(null);
   const [machines, setMachines] = useState([]);
   const [meta, setMeta] = useState(null);
@@ -332,45 +363,18 @@ export default function TesvikMakineDetail() {
           <Tooltip title="Yenile"><IconButton onClick={refreshAll}><RefreshIcon /></IconButton></Tooltip>
         </Stack>
 
-        <Paper sx={{ mb: 2 }}>
-          <Tabs value={tab} onChange={(e, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
-            <Tab label="Belge Künyesi" value={0} />
-            <Tab label={`Onaylı Yerli Liste (${cert?.totals?.localCount || 0})`} value={ONAYLI_YERLI} />
-            <Tab label={`Onaylı İthal Liste (${cert?.totals?.importCount || 0})`} value={ONAYLI_ITHAL} />
-            <Tab label="Gerçekleşen Yerli Liste" value={1} />
-            <Tab label="Gerçekleşen İthal Liste" value={2} />
-            {HARCAMA_SEKMELERI.map(({ anahtar, baslik }) => <Tab key={anahtar} label={baslik} value={anahtar} />)}
-            <Tab label={GERCEKLESME_SEKMESI.baslik} value={GERCEKLESME_SEKMESI.anahtar} />
-            <Tab label={FINANSMAN_SEKMESI.baslik} value={FINANSMAN_SEKMESI.anahtar} />
-            <Tab label="Makine Talepleri" value={3} />
-            <Tab label="Evraklar" value={4} />
-            <Tab label="Mail Geçmişi" value={5} />
-            <Tab label="Hatırlatmalar" value={6} />
-            <Tab label="Notlar / Geçmiş" value={7} />
-          </Tabs>
-        </Paper>
-
-        {/* 0 Künye */}
-        {tab === 0 && (
-          <Paper sx={{ p: 3 }}>
-            <Grid container spacing={2}>
-              <Field label="Firma / Yatırımcı Ünvanı" value={id.firmaName} md={8} />
-              <Field label="Vergi No" value={id.taxNumber} md={4} />
-              <Field label="Belge No" value={id.documentNo} md={4} />
-              <Field label="Belge ID" value={id.documentId} md={4} />
-              <Field label="Belge Tarihi" value={formatDate(id.documentDate)} md={4} />
-              <Field label="Yatırım Konusu" value={id.investmentSubject} md={12} />
-              <Field label="Adres" value={id.address} md={12} />
-              <Field label="Yerli Toplam" value={formatMoney(cert?.totals?.localTotal, 'TRY')} md={4} />
-              <Field label="İthal Toplam (USD)" value={formatMoney(cert?.totals?.importTotalUsd, 'USD')} md={4} />
-            </Grid>
-          </Paper>
-        )}
-
-        {(tab === ONAYLI_YERLI || tab === ONAYLI_ITHAL) && (
-          <OnayliMakineListesi key={`${tesvikModel}/${tesvikId}`} tesvikModel={tesvikModel} tesvikId={tesvikId}
-            ithal={tab === ONAYLI_ITHAL} yenileme={finansalYenileme} />
-        )}
+        <SekmeSeridi etkin={tab} onDegis={setTab} sx={{ mb: belgeSekmesi ? 0 : 2 }} sekmeler={[
+          ...BELGE_SEKMELERI.map((s) => {
+            if (s.anahtar === 'yerli') return { ...s, baslik: `${s.baslik} (${cert?.totals?.localCount || 0})` };
+            if (s.anahtar === 'ithal') return { ...s, baslik: `${s.baslik} (${cert?.totals?.importCount || 0})` };
+            return s;
+          }),
+          ...PERSONEL_SEKMELERI
+        ]} />
+        {belgeSekmesi && <BelgeSekmesi key={`${tesvikModel}/${tesvikId}`} tesvikModel={tesvikModel} tesvikId={tesvikId}
+          tur={tur} sekme={belgeSekmesi} yenileme={finansalYenileme} />}
+        {tab === 'kdv' && <KdvIstisnaYazi key={`${tesvikModel}/${tesvikId}/${finansalYenileme}`}
+          sistem={tur} tesvikId={tesvikId} readOnly={!duzenlenebilir} />}
 
         {/* Gerçekleşen listeler — metinler seçilebilir, kalem penceresi düğmeden açılır. */}
         {(tab === 1 || tab === 2) && (
@@ -686,13 +690,4 @@ function skipReasonLabel(r) {
   if (r === 'belge_suresi_doldu') return 'Belge süresi doldu';
   if (r.startsWith('status:')) return 'Süreç kapandı';
   return r;
-}
-
-function Field({ label, value, md }) {
-  return (
-    <Grid item xs={12} md={md}>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
-      <Typography variant="body1" sx={{ fontWeight: 500, wordBreak: 'break-word' }}>{value || '-'}</Typography>
-    </Grid>
-  );
 }

@@ -277,7 +277,7 @@ const ORTAK_ALANLAR = {
   miktar: alan('sayi', ['MİKTARI', 'Miktar']),
   birim: alan('birim', ['BİRİM', 'Birimi']),
   birimAciklamasi: alan('metin', ['Birim Açıklaması']),
-  makineTechizatTipi: alan('metin', ['Makine Teçhizat Tipi', 'Makine Techizat Tipi', 'Makine Tipi']),
+  makineTechizatTipi: alan('makineTipi', ['Makine Teçhizat Tipi', 'Makine Techizat Tipi', 'Makine Tipi', 'Tip']),
   finansalKiralamaMi: alan('evetHayir', ['FİNANSAL KİRALAMA', 'Finansal Kiralama Mı', 'Finansal Kir.']),
   finansalKiralamaAdet: alan('sayi', ['F.K. MİKTAR', 'F.K. Adet', 'Finansal Kiralama İse Adet', 'Finansal Kiralama İzin Verilen Miktar', 'Kiralama İzin Verilen Miktar']),
   finansalKiralamaSirket: alan('metin', ['F.K. ŞİRKETİ', 'F.K. Şirket', 'Finansal Kiralama İse Şirket', 'Finansal Kiralama Şirketi']),
@@ -340,6 +340,9 @@ const GTIP = sutun('GTIP NO', 'gtipKodu', { genislik: 15, bicim: '@', aciklama: 
 const ADI = sutun('ADI VE ÖZELLİĞİ', 'adi', { genislik: 42, zorunlu: true, aciklama: 'Makinenin adı ve özelliği.', etuys: 'Adı ve Özelliği' });
 const MIKTAR = sutun('MİKTARI', 'miktar', { genislik: 10, bicim: '#,##0.##', zorunlu: true, aciklama: 'Adet / miktar.', etuys: 'Miktarı' });
 const BIRIM = sutun('BİRİM', 'birim', { genislik: 16, liste: 'birim', zorunlu: true, aciklama: 'E-TUYS birim adı: ADET(UNIT), SET, KİLOGRAM… "ADET", "KG" da olur. Tam liste "Listeler" sayfasında.', etuys: 'Birim' });
+const MAKINE_TIPI = sutun('MAKİNE TİPİ', 'makineTechizatTipi', {
+  genislik: 22, liste: 'makineTipi', aciklama: 'Ana Makine veya Yardımcı Makine seçin.', etuys: 'Makine Teçhizat Tipi'
+});
 const FK_MIKTAR = sutun('F.K. MİKTAR', 'finansalKiralamaAdet', { genislik: 11, bicim: '#,##0.##', aciklama: 'Finansal kiralamayla alınacak miktar. Doluysa FİNANSAL KİRALAMA "EVET" sayılır.', etuys: 'Kiralama İzin Verilen Miktar' });
 const FK_SIRKET = sutun('F.K. ŞİRKETİ', 'finansalKiralamaSirket', { genislik: 24, aciklama: 'Finansal kiralama şirketi.', etuys: 'Finansal Kiralama İşlemleri' });
 const G_ADET = sutun('G. ADET', 'gerceklesenAdet', { genislik: 10, bicim: '#,##0.##', aciklama: 'Gerçekleşen adet.', etuys: 'Gerçekleşen Miktar' });
@@ -356,6 +359,7 @@ export const SABLON_SUTUNLARI = {
     MIKTAR,
     BIRIM,
     sutun('BİRİM FİYATI', 'birimFiyatiTl', { genislik: 16, bicim: '#,##0.00', aciklama: 'TL, KDV hariç.', etuys: 'Birim Fiyatı (TL)(KDV Hariç)' }),
+    MAKINE_TIPI,
     sutun('TOPLAM TUTARI', 'toplamTl', { genislik: 17, bicim: '#,##0.00', aciklama: 'TL, KDV hariç. Boş bırakılırsa Miktar × Birim Fiyatı hesaplanır; yazılırsa yazılan korunur.', etuys: 'Toplam Tutarı (TL)(KDV Hariç)' }),
     sutun('KDV İSTİSNASI', 'kdvIstisnasi', { genislik: 13, liste: 'evetHayir', aciklama: 'EVET / HAYIR', etuys: 'Kdv İstisnası' }),
     sutun('FİNANSAL KİRALAMA', 'finansalKiralamaMi', { genislik: 14, liste: 'evetHayir', aciklama: 'EVET / HAYIR', etuys: 'Finansal Kiralama İşlemleri' }),
@@ -368,6 +372,7 @@ export const SABLON_SUTUNLARI = {
     MIKTAR,
     BIRIM,
     sutun('MENŞEİ ÜLKE DÖVİZ BİRİM FİYATI', 'birimFiyatiFob', { genislik: 20, bicim: '#,##0.00', aciklama: 'Menşe ülke döviziyle FOB birim fiyatı.', etuys: 'Menşei Ülke Döviz Birim Fiyatı(FOB)' }),
+    MAKINE_TIPI,
     sutun('DÖVİZ CİNSİ', 'doviz', { genislik: 11, liste: 'doviz', zorunlu: true, aciklama: 'USD, EUR, GBP… (üç harfli kod).', etuys: 'Gümrük Döviz Kodları' }),
     sutun('TOPLAM TUTAR $', 'toplamUsd', { genislik: 16, bicim: '#,##0.00', aciklama: 'E-TUYS\'taki gibi yazılırsa korunur; boş bırakılırsa hesaplanır.', etuys: 'Toplam Tutarı(FOB $)' }),
     sutun('TOPLAM TUTAR TL', 'toplamTl', { genislik: 17, bicim: '#,##0.00', aciklama: 'E-TUYS\'taki gibi yazılırsa korunur; boş bırakılırsa kurla hesaplanır.', etuys: 'Toplam Tutarı(FOB TL)' }),
@@ -532,6 +537,14 @@ export function makineSatiriCoz(satir, tur, { sira = 0, gtipAciklamaBul } = {}) 
   const uyarilar = [];
   for (const [alanAdi, deger] of Object.entries(ham)) {
     switch (tanimlar[alanAdi].tip) {
+      case 'makineTipi': {
+        // Izgarada görünen kısaltmaları da tam değerleriyle kaydet. Eski serbest metinleri koru.
+        const kod = basligiNormallestir(deger);
+        if (['A', 'ANA', 'ANAMAKINE'].includes(kod)) dolu[alanAdi] = 'Ana Makine';
+        else if (['Y', 'YRD', 'YARD', 'YARDIMCI', 'YARDIMCIMAKINE'].includes(kod)) dolu[alanAdi] = 'Yardımcı Makine';
+        else dolu[alanAdi] = String(deger).trim();
+        break;
+      }
       case 'metin':
         if (alanAdi !== 'birimAciklamasi') dolu[alanAdi] = String(deger).trim();
         break;

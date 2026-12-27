@@ -107,11 +107,11 @@ test('Teşvik birleşik aramasından yeni belgeyi açıp dönünce Hüner görü
   }));
 });
 
-test.each(['Kapandı', 'Pasife Alındı'])('%s seçilince satır ve sayaç yenilenir, belge arşivde görünür', async (etiket) => {
+test.each(['Kapandı', 'Pasife Alındı', 'İptal Edildi'])('%s seçilince satır ve sayaç yenilenir, belge arşivde görünür', async (etiket) => {
   let durum = 'onaylandi';
   api.get.mockImplementation(async (url) => {
     const params = new URL(url, 'http://localhost').searchParams;
-    const tesvikler = (params.get('arsiv') === '1') === ['kapandi', 'pasife_alindi'].includes(durum)
+    const tesvikler = (params.get('arsiv') === '1') === ['kapandi', 'pasife_alindi', 'iptal_edildi'].includes(durum)
       ? [{ _id: 'belge', yatirimciUnvan: 'Kapatılacak Belge', durumBilgileri: { genelDurum: durum } }] : [];
     return { data: { success: true, data: {
       tesvikler, pagination: { currentPage: 1, totalPages: tesvikler.length, totalCount: tesvikler.length }

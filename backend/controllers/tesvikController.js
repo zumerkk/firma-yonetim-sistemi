@@ -84,7 +84,7 @@ const createTesvik = async (req, res) => {
     }
 
     const tesvikData = Object.fromEntries(Object.entries(req.body)
-      .filter(([key]) => key !== 'musteriPortal' && !key.startsWith('musteriPortal.')));
+      .filter(([key]) => !['musteriPortal', 'kdvMuafiyetYazisi'].includes(key.split('.')[0])));
     // Makine listelerinde boş satırları ayıkla ve sayısal alanları normalize et
     // 🔧 FIX: Tüm alanları koru - eski normalizeYerli/normalizeIthal sadece 8-12 alan geçiriyordu,
     // geri kalan alanlar (makineId, gumrukVergisiMuafiyeti, kdvMuafiyeti, talep, karar, vb.) kayboluyordu
@@ -445,7 +445,7 @@ const updateTesvik = async (req, res) => {
           return false;
         }
         if (key === 'guncellemeNotu') return false; // Skip update note
-        if (key === 'musteriPortal' || key.startsWith('musteriPortal.')) return false;
+        if (['musteriPortal', 'kdvMuafiyetYazisi'].includes(key.split('.')[0])) return false;
         if (key === 'revizyonBaslatma') return false; // belge alanı değil, aşağıda revizyona yazılır
         // Makine listesi bu uçtan YAZILMAZ. Müşteri (05.10.2026): "Belgede revize işlemi yapınca makine
         // listesi kendi kendine değişiyor, fiyatlar, tarihler vs ya sıfırlanıyor ya ilk eklediğimiz hale

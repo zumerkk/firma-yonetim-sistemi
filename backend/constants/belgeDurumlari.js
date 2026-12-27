@@ -48,8 +48,8 @@ const PASIFE_ALINMAYAN_DURUMLAR = ['kapandi', 'iptal_edildi', 'reddedildi', PASI
 // Ekipman takip listesi varsayılan olarak bunları göstermez (kapanan ve pasif belgeler)
 const EKIPMAN_TAKIP_GIZLI_DURUMLAR = ['kapandi', PASIF_DURUM];
 
-// Kapanan ve pasife alınan belgeler arşivde, kapama süreci devam edenler aktif listede görünür.
-const ARSIV_DURUMLARI = ['kapandi', PASIF_DURUM];
+// Kapanan, iptal edilen ve pasife alınan belgeler arşivde, kapama süreci devam edenler aktif listede görünür.
+const ARSIV_DURUMLARI = ['kapandi', PASIF_DURUM, 'iptal_edildi'];
 
 /**
  * Liste sorgusunun durum koşulu. Durum süzgecinden açıkça seçilen durum her zaman kazanır (Belge Takip'te

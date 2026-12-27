@@ -22,7 +22,6 @@ import {
 import { exportTesvikToExcel } from '../../utils/docxExcelExport';
 import { silinenMakineleriGetir } from '../../utils/silinenMakineler';
 
-import KdvMuafiyetYazisi from '../../components/Tesvik/KdvMuafiyetYazisi';
 
 // API Utils
 import api from '../../utils/axios';
@@ -1267,8 +1266,6 @@ const TesvikDetail = () => {
             </Grid>
           </Paper>
 
-          {/* 🧾 KDV MUAFİYET YAZISI - müşteri talebi: belgenin en altında yükleme + geçerlilik tarihi */}
-          {tesvik?._id && <KdvMuafiyetYazisi tesvikModel="Tesvik" tesvikId={tesvik._id} />}
         </Box>
       </Container>
 
