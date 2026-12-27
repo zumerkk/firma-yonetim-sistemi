@@ -8,6 +8,7 @@ const Tesvik = require('../../models/Tesvik');
 const YeniTesvik = require('../../models/YeniTesvik');
 const KdvIstisna = require('../../models/KdvIstisna');
 const depo = require('../../services/tesvikMakine/faturaEvrakDeposu');
+const portal = require('../../services/musteriPortal/portalService');
 const { envanter } = require('../../services/yedek/evrakEnvanteri');
 const { KOLEKSIYONLAR } = require('../../services/yedek/veritabaniArsivi');
 
@@ -19,6 +20,7 @@ jest.setTimeout(60_000);
 
 const app = express();
 app.use('/api/kdv-istisna', require('../../routes/kdvIstisna'));
+app.use('/api/musteri-belge', require('../../routes/musteriPortal'));
 const id = new mongoose.Types.ObjectId();
 const diger = new mongoose.Types.ObjectId();
 const pasif = new mongoose.Types.ObjectId();
@@ -63,7 +65,16 @@ const yukle = (url = belge, kategori = 'bildirim', tarih = '2026-12-27', rol = '
 const bilgi = (rol = 'admin') => request(app).post(belge + '/bilgi')
   .auth(kullanicilar[rol], { type: 'bearer' }).field('kategori', 'gecici_37');
 
-test('yalnızca personel erişebilir, salt okunur hesap yükleyemez, aktif bir belge gerekir', async () => {
+async function firmaAdresi(model = 'Tesvik', belgeId = id) {
+  const { link } = await portal.linkUret(model, belgeId, {
+    yenile: true, baslangicTarihi: '2000-01-01', bitisTarihi: '2099-12-31'
+  });
+  return '/api/musteri-belge/' + link.split('/belge/')[1] + '/kdv-istisna';
+}
+const firmaYukle = url => request(app).post(url + '/yazi')
+  .field('kategori', 'bildirim').field('tarih', '2026-12-27').attach('dosyalar', pdf, 'firma.pdf');
+
+test('personel adresi oturum gerektirir, salt okunur hesap yükleyemez, aktif bir belge gerekir', async () => {
   await request(app).get(belge).expect(401);
   await request(app).get(belge + '/bilgi/gecici_37').expect(401);
   await yukle(belge, 'bildirim', '2026-01-01', 'readonly').attach('dosyalar', pdf, 'test.pdf').expect(403);
@@ -153,4 +164,109 @@ test('kayıt yazıldıktan sonra bağlantı kesilirse dosya silinmez ve mevcut k
   expect(liste).toHaveLength(1);
   expect(liste[0]._id).toEqual(yanit.body.data._id);
   expect((await oku(belge + '/dosya/' + liste[0].dosyalar[0]._id)).body).toEqual(pdf);
+});
+
+test('müşteri ortak PDF’yi okuyabilir, yönetici oturumuyla bile müşteri yolundan değiştiremez', async () => {
+  const url = await firmaAdresi();
+  const ortak = (await bilgi().attach('dosya', pdf, 'ortak.pdf').expect(201)).body.data;
+  const { body, headers } = await request(app).get(url).expect(200);
+  expect(headers['cache-control']).toMatch(/no-store/);
+  expect(body.data).toEqual({
+    yazilar: [], bilgiler: [{ kategori: 'gecici_37', dosyaAdi: 'ortak.pdf' }],
+    yazabilir: true, bilgiYukleyebilir: false
+  });
+  const yaz = jest.spyOn(depo, 'kaydet');
+  await request(app).post(url + '/bilgi').auth(kullanicilar.admin, { type: 'bearer' })
+    .field('kategori', 'gecici_37').attach('dosya', pdf, 'degistir.pdf').expect(403);
+  await request(app).delete(url + '/yazi/' + ortak._id).expect(404);
+  expect(yaz).not.toHaveBeenCalled();
+  expect((await request(app).get(url + '/bilgi/gecici_37').expect(200)).body).toEqual(pdf);
+});
+
+test('müşteri sadece bağlı belgeye yazabilir ve personelin o belgedeki yazısını ekleriyle kaldırabilir', async () => {
+  const url = await firmaAdresi();
+  const yeni = await firmaAdresi('YeniTesvik');
+  const baska = await firmaAdresi('Tesvik', diger);
+  await yukle().attach('dosyalar', pdf, 'tarih.pdf').attach('dosyalar', png, 'ek.png').expect(201);
+  // Önceki sürümde eklenen kayıtlarda kaynak ve silinme alanı bulunmaz.
+  await KdvIstisna.collection.updateOne({ tur: 'yazi' }, { $unset: { kaynak: 1, silinmeTarihi: 1 } });
+  const { body } = await request(app).get(url).expect(200);
+  const [yazi] = body.data.yazilar;
+  expect(JSON.stringify(body)).not.toMatch(/depo|olusturanKullanici|dosyaYolu/);
+  const ek = '/dosya/' + yazi.dosyalar[1]._id;
+  const sil = '/yazi/' + yazi._id;
+  expect((await request(app).get(url + ek).expect(200)).body).toEqual(png);
+  for (const farkli of [yeni, baska]) {
+    expect((await request(app).get(farkli).expect(200)).body.data.yazilar).toEqual([]);
+    await request(app).get(farkli + ek).expect(404);
+    await request(app).delete(farkli + sil).expect(404);
+  }
+  const kaldir = jest.spyOn(depo, 'sil');
+  await request(app).delete(url + sil).expect(200);
+  await request(app).delete(url + sil).expect(404);
+  expect(kaldir).not.toHaveBeenCalled();
+  const arsiv = await KdvIstisna.findById(yazi._id).lean();
+  expect(arsiv).toMatchObject({ silenKaynak: 'firma', silinmeTarihi: expect.any(Date) });
+  expect(arsiv.silenKullanici).toBeFalsy();
+  expect((await oku()).body.data.yazilar).toEqual([]);
+  expect((await request(app).get(url)).body.data.yazilar).toEqual([]);
+  for (const d of yazi.dosyalar) {
+    await request(app).get(url + '/dosya/' + d._id).expect(404);
+    await oku(belge + '/dosya/' + d._id).expect(404);
+  }
+  expect((await envanter()).filter(e => e.kaynak === 'kdvIstisna')).toHaveLength(2);
+});
+
+test('müşteri yüklemesini sadece ilgili belgedeki yetkili personel silebilir, işlem sahibi kaydedilir', async () => {
+  const url = await firmaAdresi('YeniTesvik');
+  const { body } = await firmaYukle(url).query({ tesvikModel: 'Tesvik', tesvikId: String(diger) }).expect(201);
+  const kayit = await KdvIstisna.findById(body.data._id).lean();
+  expect(kayit).toMatchObject({ kaynak: 'firma', tur: 'yazi', tesvikModel: 'YeniTesvik', tesvikId: id });
+  expect(kayit.olusturanKullanici).toBeFalsy();
+  expect(JSON.stringify(kayit)).not.toContain(url.split('/')[3]);
+  const [yazi] = (await oku(adres('yeni'))).body.data.yazilar;
+  expect(yazi._id).toEqual(body.data._id);
+  const sil = '/yazi/' + yazi._id;
+  await request(app).delete(adres('yeni') + sil).expect(401);
+  await request(app).delete(adres('yeni') + sil).auth(kullanicilar.readonly, { type: 'bearer' }).expect(403);
+  await request(app).delete(belge + sil).auth(kullanicilar.admin, { type: 'bearer' }).expect(404);
+  await request(app).delete(adres('yeni') + sil).auth(kullanicilar.kullanici, { type: 'bearer' }).expect(200);
+  const sonuc = await KdvIstisna.findById(yazi._id).lean();
+  expect(sonuc.silenKaynak).toBe('personel');
+  expect(String(sonuc.silenKullanici)).toBe(jwt.decode(kullanicilar.kullanici).id);
+  await request(app).get(url + '/dosya/' + yazi.dosyalar[0]._id).expect(404);
+});
+
+test('yenilenen, süresi dolan veya pasif belgeye ait bağlantı ile KDV işlemi yapılamaz', async () => {
+  const eski = await firmaAdresi();
+  const sureli = await firmaAdresi();
+  const kapali = await firmaAdresi('Tesvik', pasif);
+  await bilgi().attach('dosya', pdf, 'ortak.pdf').expect(201);
+  await yukle().attach('dosyalar', pdf, 'yazi.pdf').expect(201);
+  const [yazi] = (await oku()).body.data.yazilar;
+  await Tesvik.updateOne({ _id: id }, { $set: { 'musteriPortal.bitisTarihi': new Date('2001-01-01') } });
+  const yaz = jest.spyOn(depo, 'kaydet');
+  for (const url of [eski, sureli, kapali]) {
+    await request(app).get(url).expect(404);
+    await request(app).get(url + '/bilgi/gecici_37').expect(404);
+    await request(app).get(url + '/dosya/' + yazi.dosyalar[0]._id).expect(404);
+    await firmaYukle(url).expect(404);
+    await request(app).delete(url + '/yazi/' + yazi._id).expect(404);
+  }
+  expect(yaz).not.toHaveBeenCalled();
+  expect((await oku()).body.data.yazilar).toHaveLength(1);
+});
+
+test('yükleme sırasında müşteri bağlantısı kapatılırsa yazı ve geçici ek kalmaz', async () => {
+  const url = await firmaAdresi();
+  const kaydet = depo.kaydet;
+  const sil = jest.spyOn(depo, 'sil');
+  jest.spyOn(depo, 'kaydet').mockImplementationOnce(async dosya => {
+    const ref = await kaydet(dosya);
+    await portal.linkKapat('Tesvik', id);
+    return ref;
+  });
+  await firmaYukle(url).expect(404);
+  expect(sil).toHaveBeenCalledTimes(1);
+  expect(await KdvIstisna.countDocuments()).toBe(0);
 });

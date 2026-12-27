@@ -15,7 +15,9 @@ test.each([
   ['delete', '/musteri-belge/test-baglantisi/fatura-kalemi/kalem-1'],
   ['delete', '/musteri-belge/test-baglantisi/harcamalar/kalem-1'],
   ['patch', '/musteri-belge/test-baglantisi/finansman/kalem-1'],
-  ['delete', '/musteri-belge/test-baglantisi/finansman/kalem-1']
+  ['delete', '/musteri-belge/test-baglantisi/finansman/kalem-1'],
+  ['delete', '/musteri-belge/test-baglantisi/kdv-istisna/yazi/y1'],
+  ['post', '/musteri-belge/test-baglantisi/kdv-istisna/yazi']
 ])('müşteri %s isteği personel oturumunu taşımaz ve ret yanıtı oturumu kapatmaz (%s)', async (method, url) => {
   const oturumOlayi = jest.fn();
   window.addEventListener(SESSION_EVENT, oturumOlayi);
@@ -26,7 +28,7 @@ test.each([
   });
   try {
     const options = { adapter, headers: { Authorization: 'Bearer test-personel-oturumu' } };
-    const request = method === 'delete' ? api.delete(url, { ...options, data: { rowId: 'R1' } }) : api.patch(url, { no: 'F-2' }, options);
+    const request = api.request({ ...options, method, url, data: { rowId: 'R1' } });
     await expect(request).rejects.toMatchObject({ response: { status: 401 } });
     expect(adapter).toHaveBeenCalledTimes(1);
     expect(oturumOlayi).not.toHaveBeenCalled();
@@ -38,8 +40,11 @@ test.each([
 
 test.each([
   '/musteri-belge/test-baglantisi/finansman',
-  '/musteri-belge/test-baglantisi/finansman/kalem-1/evrak/evrak-1'
-])('finansman listesi ve itfa planı indirme personel oturumundan bağımsızdır (%s)', async (url) => {
+  '/musteri-belge/test-baglantisi/finansman/kalem-1/evrak/evrak-1',
+  '/musteri-belge/test-baglantisi/kdv-istisna',
+  '/musteri-belge/test-baglantisi/kdv-istisna/dosya/d1',
+  '/musteri-belge/test-baglantisi/kdv-istisna/bilgi/bildirim'
+])('müşteri bağlantısında liste ve dosya istekleri personel oturumundan bağımsızdır (%s)', async (url) => {
   const oturumOlayi = jest.fn();
   window.addEventListener(SESSION_EVENT, oturumOlayi);
   try {

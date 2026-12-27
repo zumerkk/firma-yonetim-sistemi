@@ -13,11 +13,19 @@ const sonSurum = { createdAt: -1, _id: -1 };
 async function belgeFiltresi({ sistem, tesvikId }) {
   if (!['eski', 'yeni'].includes(sistem)) throw hata(400, 'Geçersiz teşvik sistemi.');
   const tesvikModel = sistem === 'eski' ? 'Tesvik' : 'YeniTesvik';
+  return aktifBelge({ tesvikModel, tesvikId });
+}
+
+async function aktifBelge({ tesvikModel, tesvikId }) {
   if (!mongoose.isObjectIdOrHexString(tesvikId)
       || !await modelFor(tesvikModel).exists({ _id: tesvikId, aktif: { $ne: false } })) {
     throw hata(404, 'Teşvik belgesi bulunamadı.');
   }
   return { tesvikModel, tesvikId };
+}
+
+function yaziFiltresi({ tesvikModel, tesvikId }) {
+  return { tesvikModel, tesvikId, tur: 'yazi', silinmeTarihi: null };
 }
 
 function kategoriDogrula(kategori) {
@@ -41,7 +49,8 @@ function dosyaOku({ originalname, buffer, mimetype }, bilgi) {
   return { dosyaAdi: dosyaAdi.slice(0, -ext.length).slice(0, 180 - ext.length) + ext, mimeType, fileSize: buffer.length, buffer };
 }
 
-async function kaydet({ belge, user, bilgi, govde = {}, dosyalar = [] }) {
+async function kaydet({ belge, user, firma = false, yetkiyiDogrula, bilgi, govde = {}, dosyalar = [] }) {
+  if (bilgi && (firma || user?.rol !== 'admin')) throw hata(403, 'Bilgilendirme PDF’sini yalnızca yönetici değiştirebilir.');
   const { kategori, tarih } = govde;
   kategoriDogrula(kategori);
   if (!bilgi && (typeof tarih !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(tarih)
@@ -59,11 +68,14 @@ async function kaydet({ belge, user, bilgi, govde = {}, dosyalar = [] }) {
       const konum = await depo.kaydet({ buffer, mimeType: dosya.mimeType });
       yuklenen.push({ ...dosya, depo: konum });
     }
+    // Yükleme sırasında bağlantı kapatıldıysa yarım kalan ekleri temizle.
+    if (yetkiyiDogrula) await yetkiyiDogrula();
     kayitId = new mongoose.Types.ObjectId();
     const kayit = await KdvIstisna.create({
       _id: kayitId,
       ...(bilgi ? { tur: 'bilgi' } : { tur: 'yazi', ...belge, tarih }),
-      kategori, dosyalar: yuklenen, olusturanKullanici: user._id
+      kategori, dosyalar: yuklenen,
+      ...(firma ? { kaynak: 'firma' } : { kaynak: 'personel', olusturanKullanici: user._id })
     });
     return { _id: kayit._id };
   } catch (err) {
@@ -77,9 +89,23 @@ async function kaydet({ belge, user, bilgi, govde = {}, dosyalar = [] }) {
   }
 }
 
+async function sil({ belge, yaziId, user, firma = false, yetkiyiDogrula }) {
+  if (!mongoose.isObjectIdOrHexString(yaziId)) throw bulunamadi();
+  if (yetkiyiDogrula) await yetkiyiDogrula();
+  // Yazı ve ekleri geri alınabilsin diye depoda korunur. Aynı yazı yalnız bir kez silinebilir.
+  const kayit = await KdvIstisna.findOneAndUpdate({ ...yaziFiltresi(belge), _id: yaziId }, {
+    $set: {
+      silinmeTarihi: new Date(),
+      ...(firma ? { silenKaynak: 'firma' } : { silenKaynak: 'personel', silenKullanici: user._id })
+    }
+  }).select('_id');
+  if (!kayit) throw bulunamadi();
+  return { _id: kayit._id };
+}
+
 async function listele(belge, rol) {
   const [yazilar, ...bilgiler] = await Promise.all([
-    KdvIstisna.find({ tur: 'yazi', ...belge }).sort({ tarih: -1, _id: -1 }).lean(),
+    KdvIstisna.find(yaziFiltresi(belge)).sort({ tarih: -1, _id: -1 }).lean(),
     ...KdvIstisna.kategoriler.map(kategori =>
       KdvIstisna.findOne({ tur: 'bilgi', kategori }).sort(sonSurum).lean())
   ]);
@@ -89,7 +115,7 @@ async function listele(belge, rol) {
       dosyalar: dosyalar.map(({ _id, dosyaAdi, mimeType, fileSize }) => ({ _id, dosyaAdi, mimeType, boyut: fileSize }))
     })),
     bilgiler: bilgiler.filter(Boolean).map(({ kategori, dosyalar }) => ({ kategori, dosyaAdi: dosyalar[0].dosyaAdi })),
-    yazabilir: ['admin', 'kullanici'].includes(rol),
+    yazabilir: ['admin', 'kullanici', 'firma'].includes(rol),
     bilgiYukleyebilir: rol === 'admin'
   };
 }
@@ -106,7 +132,7 @@ async function oku(dosya) {
 
 async function yaziDosyasi(belge, dosyaId) {
   if (!mongoose.isObjectIdOrHexString(dosyaId)) throw bulunamadi();
-  const kayit = await KdvIstisna.findOne({ ...belge, tur: 'yazi', 'dosyalar._id': dosyaId }).select('+dosyalar.depo');
+  const kayit = await KdvIstisna.findOne({ ...yaziFiltresi(belge), 'dosyalar._id': dosyaId }).select('+dosyalar.depo');
   return oku(kayit?.dosyalar.id(dosyaId));
 }
 
@@ -116,4 +142,4 @@ async function bilgilendirme(kategori) {
   return oku(kayit?.dosyalar[0]);
 }
 
-module.exports = { belgeFiltresi, kaydet, listele, yaziDosyasi, bilgilendirme };
+module.exports = { belgeFiltresi, aktifBelge, kaydet, sil, listele, yaziDosyasi, bilgilendirme };

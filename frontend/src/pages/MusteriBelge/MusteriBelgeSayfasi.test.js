@@ -76,6 +76,19 @@ test('finansman sekmesi müşteri bağlantısındaki belgenin kayıtlarını aç
   expect(screen.getByRole('button', { name: 'Finansman Ekle' })).toBeEnabled();
 });
 
+test('müşteri KDV istisna yazılarını açabilir ve ekleyebilir, bilgilendirme PDF’ini değiştiremez', async () => {
+  belgeyiAc({ yerli: [], ithal: [] });
+  const sekme = await screen.findByRole('tab', { name: 'KDV İstisna Yazısı' });
+  api.get.mockResolvedValueOnce(yanit({
+    yazilar: [], bilgiler: [{ kategori: 'bildirim', dosyaAdi: 'bilgi.pdf' }], yazabilir: true, bilgiYukleyebilir: false
+  }));
+  fireEvent.click(sekme);
+  expect(await screen.findByText('Bilgilendirme için tıklayınız')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Yazı Ekle' })).toHaveLength(4);
+  expect(screen.queryByText(/PDF’i değiştir|Bilgilendirme PDF’i yükle|Eski KDV arşivini/)).not.toBeInTheDocument();
+  expect(api.get).toHaveBeenLastCalledWith('/musteri-belge/test-token/kdv-istisna', { signal: expect.anything() });
+});
+
 test('müşteri belge düzenindeki onaylı listeleri salt okunur, gerçekleşen listeleri ayrı görür', async () => {
   belgeyiAc({ yerli: [makine('Y1', 'local')], ithal: [makine('I1', 'import', [kalem('b1', 'BEYAN-1')])] }, {
     yerli: [{ rowId: 'Y1', siraNo: 1, makineId: 'MAK-1', adiVeOzelligi: 'Onaylı Yerli Makine', miktar: 2, birim: '142', birimFiyatiTl: 123.45, toplamTutariTl: 246.9 }],
@@ -85,7 +98,7 @@ test('müşteri belge düzenindeki onaylı listeleri salt okunur, gerçekleşen 
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     'Belge Künye Bilgileri', 'Yatırım Cinsi', 'Ürün Bilgileri', 'Onaylı Yerli Liste (1)', 'Onaylı İthal Liste (1)',
     'Finansal Bilgiler', 'Özel Şartlar', 'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste',
-    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip'
+    'Diğer Harcamalar', 'Bina İnşaat Harcamaları', 'Arazi-Arsa Harcamaları', 'Gerçekleşme Özeti', 'Finansman Takip', 'KDV İstisna Yazısı'
   ]);
 
   fireEvent.click(screen.getByRole('tab', { name: 'Onaylı Yerli Liste (1)' }));
@@ -126,7 +139,7 @@ test('müşteri üç harcama sekmesinden kayıt ve evrak ekler, özet güncel TL
   const sekmeler = await screen.findAllByRole('tab');
   const sirasi = sekmeler.findIndex((sekme) => sekme.textContent === 'Özel Şartlar');
   expect(sekmeler.slice(sirasi + 1).map((sekme) => sekme.textContent)).toEqual([
-    'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste', ...sekmeAdlari, 'Finansman Takip'
+    'Destek Unsurları', 'Gerçekleşen Yerli Liste', 'Gerçekleşen İthal Liste', ...sekmeAdlari, 'Finansman Takip', 'KDV İstisna Yazısı'
   ]);
   for (const ad of sekmeAdlari.slice(0, 3).reverse()) {
     api.get.mockResolvedValueOnce(yanit({ kategoriler, kalemler: [personel] }));

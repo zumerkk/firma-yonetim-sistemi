@@ -59,6 +59,7 @@ const kalemSiniri = rateLimit({
 });
 
 router.use('/:token/finansman', require('./tesvikFinansman').firma);
+router.use('/:token/kdv-istisna', require('./kdvIstisna').firma);
 
 router.get('/:token', gonder((req) => portal.portalVerisi(req.params.token)));
 router.get('/:token/gerceklesme', gonder((req) => portal.firmaGerceklesmesi(req.params.token)));

@@ -25,7 +25,14 @@ const schema = new mongoose.Schema({
         : dosyalar.length > 0 && dosyalar.length <= EVRAK_SAYISI;
     }
   },
-  olusturanKullanici: { type: mongoose.Schema.Types.ObjectId, required: true, ref: 'User' }
+  kaynak: { type: String, enum: ['personel', 'firma'], default: 'personel', immutable: true },
+  olusturanKullanici: {
+    type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true,
+    required() { return this.tur === 'bilgi' || this.kaynak !== 'firma'; }
+  },
+  silinmeTarihi: Date,
+  silenKaynak: { type: String, enum: ['personel', 'firma'] },
+  silenKullanici: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { timestamps: true, collection: 'kdvistisnalari' });
 
 schema.statics.kategoriler = kategoriler;

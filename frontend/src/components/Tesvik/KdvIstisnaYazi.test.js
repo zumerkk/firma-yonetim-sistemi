@@ -5,7 +5,7 @@ import api, { uploadPost } from '../../utils/axios';
 import { dosyayiGoster } from '../../utils/evrakDosyasi';
 import { useAuth } from '../../contexts/AuthContext';
 
-jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn() }, uploadPost: jest.fn() }));
+jest.mock('../../utils/axios', () => ({ __esModule: true, default: { get: jest.fn(), delete: jest.fn() }, uploadPost: jest.fn() }));
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
 jest.mock('../../utils/evrakDosyasi', () => ({ dosyayiGoster: jest.fn() }));
 jest.mock('../common/DosyaOnizlemeDialog', () => ({ dosya, onClose }) => dosya && (
@@ -94,7 +94,65 @@ test.each([true, false])('salt okunur görünüm veya sunucu izni yüklemeyi kap
   expect(await screen.findByText('27.12.2026')).toBeInTheDocument();
   expect(screen.getByText('Bilgilendirme için tıklayınız')).toBeInTheDocument();
   expect(screen.queryByText('Yazı Ekle')).not.toBeInTheDocument();
+  expect(screen.queryByText('Sil')).not.toBeInTheDocument();
   expect(screen.queryByText('PDF’i değiştir')).not.toBeInTheDocument();
+});
+
+test.each([
+  [{ sistem: 'eski', tesvikId: 't1' }, '/kdv-istisna/eski/t1'],
+  [{ musteriToken: 'baglanti' }, '/musteri-belge/baglanti/kdv-istisna']
+])('silme onayında tarih ve tüm dosyalar gösterilir, yalnız onaylanan yazı kaldırılır (%s)', async (props, adres) => {
+  api.get.mockResolvedValueOnce(yanit({ yazilar: [yazi] }));
+  api.delete.mockResolvedValue({ data: { success: true } });
+  render(<KdvIstisnaYazi {...props} />);
+  const sil = await screen.findByRole('button', { name: '27.12.2026 tarihli yazıyı sil' });
+  fireEvent.click(sil);
+  const onay = within(screen.getByRole('dialog'));
+  expect(onay.getByText(/27.12.2026.*Bildirim Yazısı/)).toBeInTheDocument();
+  expect(onay.getByText('yazi.pdf')).toBeInTheDocument();
+  expect(onay.getByText('ek.png')).toBeInTheDocument();
+  fireEvent.click(onay.getByText('Vazgeç'));
+  expect(api.delete).not.toHaveBeenCalled();
+  fireEvent.click(sil);
+  fireEvent.click(dugme('Yazıyı sil'));
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  expect(api.delete).toHaveBeenCalledTimes(1);
+  expect(api.delete).toHaveBeenCalledWith(`${adres}/yazi/y1`);
+  expect(screen.queryByText('27.12.2026')).not.toBeInTheDocument();
+});
+
+test('müşteri yönetici oturumu olsa da yalnız kendi bağlantısından yükler, bilgi PDF’ini ve ekleri açar', async () => {
+  useAuth.mockReturnValue({ user: { rol: 'admin' } });
+  api.get.mockResolvedValue(yanit({ yazilar: [yazi], bilgiler: [bilgi], bilgiYukleyebilir: true }));
+  const { rerender } = render(<KdvIstisnaYazi musteriToken="t1" />);
+  const adres = '/musteri-belge/t1/kdv-istisna';
+  const bildirim = within(await screen.findByRole('region', { name: /Bildirim Yazısı/ }));
+  expect(useAuth).not.toHaveBeenCalled();
+  expect(screen.queryByText(/PDF’i değiştir|Bilgilendirme PDF’i yükle|Eski KDV arşivini/)).not.toBeInTheDocument();
+  fireEvent.click(dugme('Bilgilendirme için tıklayınız'));
+  fireEvent.click(dugme('kilavuz.pdf aç'));
+  expect(api.get).toHaveBeenLastCalledWith(`${adres}/bilgi/gecici_37`, expect.objectContaining({ responseType: 'blob' }));
+  fireEvent.click(dugme('Kapat'));
+  fireEvent.click(dugme('ek.png'));
+  fireEvent.click(dugme('ek.png aç'));
+  expect(api.get).toHaveBeenLastCalledWith(`${adres}/dosya/d2`, expect.objectContaining({ responseType: 'blob' }));
+  fireEvent.click(dugme('Kapat'));
+  fireEvent.click(bildirim.getByText('Yazı Ekle'));
+  fireEvent.change(screen.getByLabelText(/Yazı Tarihi/), { target: { value: yazi.tarih } });
+  fireEvent.change(screen.getByLabelText('Resmî Yazı ve Ekleri'), { target: { files: [pdf] } });
+  fireEvent.click(dugme('Kaydet'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(uploadPost).toHaveBeenCalledWith(`${adres}/yazi`, expect.any(FormData), expect.anything());
+  fireEvent.click(await screen.findByText('Sil'));
+  api.delete.mockRejectedValueOnce({ response: { data: { message: 'Bağlantı geçersiz.' } } });
+  fireEvent.click(dugme('Yazıyı sil'));
+  expect(await screen.findByText('Bağlantı geçersiz.')).toBeInTheDocument();
+  api.get.mockResolvedValueOnce(yanit());
+  rerender(<KdvIstisnaYazi musteriToken="t2" />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByText('27.12.2026')).not.toBeInTheDocument();
+  expect(await screen.findByText(/Vergi Dairesi/)).toBeInTheDocument();
+  expect(api.get).toHaveBeenLastCalledWith('/musteri-belge/t2/kdv-istisna', expect.anything());
 });
 
 test('yükleme hatasında seçim korunur, belge değiştiğinde form sıfırlanır', async () => {

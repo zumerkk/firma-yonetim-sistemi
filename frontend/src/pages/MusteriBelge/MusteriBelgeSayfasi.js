@@ -21,6 +21,7 @@ import { renk, SekmeSeridi, VeriTablosu } from '../../tasarim';
 import { KunyePaneli, FinansalPaneli } from '../../components/Tesvik/BelgeBilgiPanelleri';
 import { YatirimCinsiTablosu, UrunTablosu, OzelSartTablosu, DestekUnsuruTablosu } from '../../components/Tesvik/BelgeSekmeTablolari';
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
+import KdvIstisnaYazi from '../../components/Tesvik/KdvIstisnaYazi';
 import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli from '../../components/Tesvik/KalemEvrakPaneli';
 import KalemEvrakGirdileri, { BEYANNAME_ACIKLAMALARI, eksikEvrakMesaji, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
@@ -44,7 +45,8 @@ const BOLUMLER = [
   { anahtar: 'gerceklesenIthal', baslik: 'Gerçekleşen İthal Liste' },
   ...HARCAMA_SEKMELERI,
   GERCEKLESME_SEKMESI,
-  FINANSMAN_SEKMESI
+  FINANSMAN_SEKMESI,
+  { anahtar: 'kdv', baslik: 'KDV İstisna Yazısı' }
 ];
 
 const para = (v, kod = 'TRY') => {
@@ -140,6 +142,7 @@ function BelgeGorunumu({ token }) {
           kategori={harcamaSekmesi.anahtar} baslik={harcamaSekmesi.baslik} />}
         {aktif === GERCEKLESME_SEKMESI.anahtar && <GerceklesmeOzeti musteriToken={token} />}
         {aktif === FINANSMAN_SEKMESI.anahtar && <FinansmanTakip key={token} musteriToken={token} />}
+        {aktif === 'kdv' && <KdvIstisnaYazi musteriToken={token} />}
         {aktif === 'destek' && <DestekUnsuruTablosu tesvik={belge} />}
       </Box>
 

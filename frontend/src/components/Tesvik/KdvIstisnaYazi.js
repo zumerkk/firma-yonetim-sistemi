@@ -4,6 +4,7 @@ import {
   DialogTitle, LinearProgress, Paper, Stack, TextField, Typography
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DownloadIcon from '@mui/icons-material/Download';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -112,6 +113,44 @@ function YuklemePenceresi({ tur, bilgi, adres, kapat, yenile }) {
   );
 }
 
+function SilmePenceresi({ tur, yazi, adres, kapat, yenile }) {
+  const [mesgul, setMesgul] = useState(false);
+  const [hata, setHata] = useState('');
+  const sil = async () => {
+    if (mesgul) return;
+    setMesgul(true);
+    setHata('');
+    try {
+      await api.delete(`${adres}/yazi/${encodeURIComponent(yazi._id)}`);
+      yenile();
+    } catch (err) {
+      setHata(hataMesajiSenkron(err, 'Yazı silinemedi.'));
+      setMesgul(false);
+    }
+  };
+  return (
+    <Dialog open onClose={mesgul ? undefined : kapat} maxWidth="xs" fullWidth aria-labelledby="kdv-sil-baslik">
+      <DialogTitle id="kdv-sil-baslik">KDV istisna yazısı silinsin mi?</DialogTitle>
+      <DialogContent>
+        <Typography variant="subtitle2">{tarihYaz(yazi.tarih)} · {tur.ad}</Typography>
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          Bu yazı ve bağlı {yazi.dosyalar.length} dosya hem personel ekranından hem de müşteri bağlantısından kaldırılacak.
+        </Typography>
+        <Box component="ul" sx={{ pl: 2.5, typography: 'body2', overflowWrap: 'anywhere' }}>
+          {yazi.dosyalar.map(d => <li key={d._id}>{d.dosyaAdi}</li>)}
+        </Box>
+        {hata && <Alert severity="error">{hata}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button autoFocus onClick={kapat} disabled={mesgul}>Vazgeç</Button>
+        <Button color="error" variant="contained" onClick={sil} disabled={mesgul}>
+          {mesgul ? 'Siliniyor…' : 'Yazıyı sil'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function EskiKdvArsivi() {
   const [mesgul, setMesgul] = useState(false);
   const [hata, setHata] = useState('');
@@ -140,13 +179,15 @@ function EskiKdvArsivi() {
   );
 }
 
-function KdvPaneli({ adres, readOnly }) {
-  const { user } = useAuth();
+function KdvPaneli({ adres, readOnly, yonetici = false }) {
   const [veri, setVeri] = useState(null);
   const [hata, setHata] = useState('');
   const [sayac, setSayac] = useState(0);
   const [pencere, setPencere] = useState(null);
   const [onizleme, setOnizleme] = useState(null);
+  const yazabilir = !readOnly && veri?.yazabilir;
+  const bilgiYukleyebilir = !readOnly && yonetici && veri?.bilgiYukleyebilir;
+  const kapat = () => setPencere(null);
   const yenile = () => {
     setPencere(null);
     setHata('');
@@ -174,7 +215,7 @@ function KdvPaneli({ adres, readOnly }) {
     <Box>
       <Box sx={{ ...satir, justifyContent: 'space-between' }}>
         <Typography component="h2" variant="h6" fontWeight={700}>KDV Muafiyet Yazıları</Typography>
-        {user?.rol === 'admin' && <EskiKdvArsivi />}
+        {yonetici && <EskiKdvArsivi />}
       </Box>
       {hata && <Alert severity="error" action={<Button onClick={yenile}>Yeniden dene</Button>}>{hata}</Alert>}
       {!veri && !hata && <CircularProgress size={24} aria-label="Yazılar yükleniyor" />}
@@ -196,12 +237,12 @@ function KdvPaneli({ adres, readOnly }) {
                         Bilgilendirme için tıklayınız
                       </Button>
                     )}
-                    {!readOnly && veri.bilgiYukleyebilir && (
+                    {bilgiYukleyebilir && (
                       <Button size="small" startIcon={<UploadFileIcon />} onClick={() => setPencere({ tur, bilgi: true })}>
                         {bilgi ? 'PDF’i değiştir' : 'Bilgilendirme PDF’i yükle'}
                       </Button>
                     )}
-                    {!readOnly && veri.yazabilir && (
+                    {yazabilir && (
                       <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={() => setPencere({ tur, bilgi: false })}>
                         Yazı Ekle
                       </Button>
@@ -209,16 +250,21 @@ function KdvPaneli({ adres, readOnly }) {
                   </Box>
                   {yazilar.length > 0 && (
                     <Box component="ol" sx={{ pl: 2.5, mb: 0, mt: 1, typography: 'body2' }}>
-                      {yazilar.map(({ _id, tarih, dosyalar }) => (
-                        <li key={_id}>
+                      {yazilar.map(yazi => (
+                        <li key={yazi._id}>
                           <Box sx={satir}>
-                            <Button size="small" disabled={!dosyalar.length} onClick={() => dosyaAc(dosyalar[0], `dosya/${dosyalar[0]._id}`)}>
-                              {tarihYaz(tarih)}
+                            <Button size="small" disabled={!yazi.dosyalar.length} onClick={() => dosyaAc(yazi.dosyalar[0], `dosya/${yazi.dosyalar[0]._id}`)}>
+                              {tarihYaz(yazi.tarih)}
                             </Button>
-                            {dosyalar.slice(1).map(d => (
+                            {yazi.dosyalar.slice(1).map(d => (
                               <Button key={d._id} size="small" sx={{ textTransform: 'none', overflowWrap: 'anywhere' }}
                                 onClick={() => dosyaAc(d, `dosya/${d._id}`)}>{d.dosyaAdi}</Button>
                             ))}
+                            {yazabilir && (
+                              <Button size="small" color="error" startIcon={<DeleteOutlineIcon />}
+                                aria-label={`${tarihYaz(yazi.tarih)} tarihli yazıyı sil`}
+                                onClick={() => setPencere({ tur, yazi })}>Sil</Button>
+                            )}
                           </Box>
                         </li>
                       ))}
@@ -230,15 +276,29 @@ function KdvPaneli({ adres, readOnly }) {
           </Stack>
         </Box>
       ))}
-      {pencere && !readOnly && <YuklemePenceresi {...pencere} adres={adres} kapat={() => setPencere(null)} yenile={yenile} />}
+      {pencere && (pencere.bilgi ? bilgiYukleyebilir : yazabilir) && (
+        pencere.yazi
+          ? <SilmePenceresi {...pencere} adres={adres} kapat={kapat} yenile={yenile} />
+          : <YuklemePenceresi {...pencere} adres={adres} kapat={kapat} yenile={yenile} />
+      )}
       <DosyaOnizlemeDialog dosya={onizleme} onClose={() => setOnizleme(null)} />
     </Box>
   );
 }
 
-// Belge değiştiğinde önceki yükleme formu ve dosya önizlemesi taşınmaz.
-export default function KdvIstisnaYazi({ sistem, tesvikId, readOnly = false }) {
+function PersonelKdvPaneli({ adres, readOnly }) {
+  const { user } = useAuth();
+  return <KdvPaneli adres={adres} readOnly={readOnly} yonetici={user?.rol === 'admin'} />;
+}
+
+// Müşteri paneli personel oturumundan bağımsızdır. Belge değişince tüm açık pencereler kapanır.
+export default function KdvIstisnaYazi({ sistem, tesvikId, musteriToken, readOnly = false }) {
+  if (musteriToken !== undefined) {
+    if (!musteriToken) return null;
+    const adres = `/musteri-belge/${encodeURIComponent(musteriToken)}/kdv-istisna`;
+    return <KdvPaneli key={adres} adres={adres} readOnly={readOnly} />;
+  }
   if (!tesvikId || !['eski', 'yeni'].includes(sistem)) return null;
   const adres = `/kdv-istisna/${sistem}/${tesvikId}`;
-  return <KdvPaneli key={adres} adres={adres} readOnly={readOnly} />;
+  return <PersonelKdvPaneli key={adres} adres={adres} readOnly={readOnly} />;
 }
