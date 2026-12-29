@@ -20,6 +20,7 @@ import { isoGun, tarihYaz } from '../../utils/cariFormat';
 import { renk, SekmeSeridi, VeriTablosu } from '../../tasarim';
 import { KunyePaneli, FinansalPaneli } from '../../components/Tesvik/BelgeBilgiPanelleri';
 import { YatirimCinsiTablosu, UrunTablosu, OzelSartTablosu, DestekUnsuruTablosu } from '../../components/Tesvik/BelgeSekmeTablolari';
+import BelgeIndir, { BELGE_SEKMELERI } from '../../components/Tesvik/BelgeIndir';
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import KdvIstisnaYazi from '../../components/Tesvik/KdvIstisnaYazi';
 import TutarAlani from '../../components/common/TutarAlani';
@@ -33,14 +34,7 @@ import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
 
 // Belge bilgileri önde, gerçekleşen harcamalar ayrı sekmelerde. İç sekmeler firmaya açılmaz.
 const BOLUMLER = [
-  { anahtar: 'kunye', baslik: 'Belge Künye Bilgileri' },
-  { anahtar: 'cins', baslik: 'Yatırım Cinsi' },
-  { anahtar: 'urun', baslik: 'Ürün Bilgileri' },
-  { anahtar: 'yerli', baslik: 'Onaylı Yerli Liste' },
-  { anahtar: 'ithal', baslik: 'Onaylı İthal Liste' },
-  { anahtar: 'finansal', baslik: 'Finansal Bilgiler' },
-  { anahtar: 'sart', baslik: 'Özel Şartlar' },
-  { anahtar: 'destek', baslik: 'Destek Unsurları' },
+  ...BELGE_SEKMELERI,
   { anahtar: 'gerceklesenYerli', baslik: 'Gerçekleşen Yerli Liste' },
   { anahtar: 'gerceklesenIthal', baslik: 'Gerçekleşen İthal Liste' },
   ...HARCAMA_SEKMELERI,
@@ -116,14 +110,17 @@ function BelgeGorunumu({ token }) {
 
   return (
     <Kabuk>
-      <Box sx={{ mb: 1.5 }}>
-        <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.3 }}>
-          {belge.yatirimciUnvan || belge.firma?.tamUnvan || 'Teşvik Belgesi'}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Yatırım Teşvik Belgesi · Belge No: {by.belgeNo || '-'} · Belge Id: {by.belgeId || '-'}
-        </Typography>
-      </Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.3 }}>
+            {belge.yatirimciUnvan || belge.firma?.tamUnvan || 'Teşvik Belgesi'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Yatırım Teşvik Belgesi · Belge No: {by.belgeNo || '-'} · Belge Id: {by.belgeId || '-'}
+          </Typography>
+        </Box>
+        <BelgeIndir veri={veri} />
+      </Stack>
 
       <SekmeSeridi sekmeler={BOLUMLER.map((b) => (b.anahtar === 'yerli' || b.anahtar === 'ithal')
         ? { ...b, baslik: `${b.baslik} (${onayliListeler[b.anahtar]?.length || 0})` } : b)}

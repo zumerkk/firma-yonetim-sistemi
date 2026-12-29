@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Grid, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import { uzantiUygun } from '../../utils/yuklemeTurleri';
 import { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from './KalemEvrakPaneli';
 
 export const BEYANNAME_ACIKLAMALARI = {
@@ -10,11 +11,12 @@ export const BEYANNAME_ACIKLAMALARI = {
 
 const DOSYA_SINIRI = 6;
 const BOYUT_SINIRI = 10 * 1024 * 1024;
+const zorunluTur = (tur, ithal, finansalKiralamaMi) => !tur.istegeBagli && !(finansalKiralamaMi && !ithal && tur.tur === 'fatura_xml');
 const turler = (ithal) => ithal ? BEYANNAME_EVRAK_TURLERI : FATURA_EVRAK_TURLERI;
 
 export function eksikEvrakMesaji({ ithal = false, finansalKiralamaMi = false, dosyalar = {}, evraklar = [] } = {}) {
-  const eksikler = turler(ithal).filter(({ alan, tur }) => (
-    !(finansalKiralamaMi && !ithal && tur === 'fatura_xml') && !(dosyalar[alan]?.length) && !(evraklar || []).some((evrak) => evrak.tur === tur)
+  const eksikler = turler(ithal).filter((tip) => (
+    zorunluTur(tip, ithal, finansalKiralamaMi) && !(dosyalar[tip.alan]?.length) && !(evraklar || []).some((evrak) => evrak.tur === tip.tur)
   ));
   return eksikler.length ? `Eksik evraklar: ${eksikler.map(({ etiket }) => etiket).join(', ')} yükleyin.` : '';
 }
@@ -39,8 +41,8 @@ export default function KalemEvrakGirdileri({ ithal = false, zorunlu = true, fin
       setHata(`Bir seferde en fazla ${DOSYA_SINIRI} dosya yükleyebilirsiniz.`);
       return;
     }
-    if (secilen.some((dosya) => !dosya.name.toLowerCase().endsWith(tur.uzanti))) {
-      setHata(`${tur.etiket} için ${tur.uzanti.toUpperCase()} dosyası seçin.`);
+    if (secilen.some((dosya) => !uzantiUygun(dosya.name, tur.uzanti))) {
+      setHata(`${tur.etiket} için ${tur.uzanti.toUpperCase().replace(',', ' veya ')} dosyası seçin.`);
       return;
     }
     const buyuk = secilen.find((dosya) => dosya.size > BOYUT_SINIRI);
@@ -57,15 +59,15 @@ export default function KalemEvrakGirdileri({ ithal = false, zorunlu = true, fin
     <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
       {!zorunlu ? 'Evrak eklemeden de kaydedebilirsiniz.' : finansalKiralamaMi && !ithal
         ? 'Finansal kiralamada Fatura PDF ve Yevmiye Kayıt PDF gerekir. Fatura XML isteğe bağlıdır.'
-        : 'Kaydetmek için her türden en az bir evrak gerekir.'}
-      {zorunlu && ' Kayıtlı evraklar geçerlidir.'} Her tür için birden fazla dosya seçebilirsiniz. Bir seferde en fazla 6 dosya, dosya başına 10 MB.
+        : 'Her zorunlu evrak türü için en az bir dosya ekleyin.'}
+      {zorunlu && ' Kayıtlı evraklar geçerlidir. ZIP ve RAR ekleri isteğe bağlıdır.'} Her tür için birden fazla dosya seçebilirsiniz. Bir seferde en fazla 6 dosya, dosya başına 10 MB.
     </Typography>
     <Grid container spacing={1}>
       {turler(ithal).map((tur) => {
         const kayitli = (evraklar || []).filter((evrak) => evrak.tur === tur.tur);
         const secilen = dosyalar[tur.alan] || [];
-        const gerekli = zorunlu && !(!ithal && tur.tur === 'fatura_xml' && finansalKiralamaMi);
-        return <Grid item xs={12} sm={4} key={tur.alan}>
+        const gerekli = zorunlu && zorunluTur(tur, ithal, finansalKiralamaMi);
+        return <Grid item xs={12} sm={6} md={3} key={tur.alan}>
           <Button component="label" variant="outlined" size="small" startIcon={<AttachFileIcon />} disabled={disabled}>
             {tur.etiket}
             <input hidden type="file" multiple accept={tur.uzanti} aria-label={tur.etiket}

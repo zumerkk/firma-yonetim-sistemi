@@ -22,8 +22,8 @@ const LISTELER = {
   bina: { kod: '04', ad: 'Bina İnşaat Harcamaları' },
   arazi: { kod: '05', ad: 'Arazi-Arsa Harcamaları' }
 };
-const ITHAL_SIRASI = ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf'];
-const YERLI_SIRASI = ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf'];
+const ITHAL_SIRASI = ['beyanname_pdf', 'yurtdisi_fatura_pdf', 'yevmiye_pdf', 'arsiv'];
+const YERLI_SIRASI = ['fatura_pdf', 'fatura_xml', 'yevmiye_pdf', 'arsiv'];
 const EN_COK_DOSYA = 2000;
 const EN_COK_KALEM = 10000;
 const EN_COK_TOPLAM = 512 * 1024 * 1024;
@@ -65,6 +65,19 @@ function dosyaAdi(ad, yedek) {
   return dosyaAdiDuzelt(String(ad || '')).normalize('NFKC')
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, '_').replace(/\s+/g, ' ')
     .replace(/^\.+|\.+$/g, '').trim().slice(0, 140) || yedek;
+}
+
+function evrakDosyaAdi(evrak, sira) {
+  if (evrak.tur !== 'arsiv') return dosyaAdi(evrak.dosyaAdi, `evrak-${sira}.${evrak.tur === 'fatura_xml' ? 'xml' : 'pdf'}`);
+  // Uzun adlarda da arşivin uzantısı korunsun ve klasördeki dosya adı 255 baytı geçmesin.
+  const uzanti = evrak.mimeType === 'application/vnd.rar' ? '.rar' : '.zip';
+  const kok = dosyaAdi(String(evrak.dosyaAdi || '').replace(/\.(zip|rar)$/i, ''), `evrak-${sira}`);
+  let sonuc = '';
+  for (const harf of kok) {
+    if (Buffer.byteLength(sonuc + harf) > 220) break;
+    sonuc += harf;
+  }
+  return sonuc + uzanti;
 }
 
 function beyannamePdfAdi(no, kalemIndex, kullanilanAdlar) {
@@ -259,7 +272,7 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
         let arsivYolu;
         let ilkSayfa;
         let sonSayfa;
-        if (birlesimler) {
+        if (birlesimler && evrak.tur !== 'arsiv') {
           const no = String(grup.kalemler[kalemIndex].no || '').trim();
           const anahtar = no ? `no:${no}` : `kalem:${kalemIndex}`;
           if (!birlesimler.has(anahtar)) {
@@ -286,7 +299,7 @@ async function hazirla({ tesvikModel, tesvikId, liste, signal }) {
           }
           arsivYolu = `${grup.klasor}/${birlesim.dosyaAdi}`;
         } else {
-          const ad = `${String(kalemIndex + 1).padStart(3, '0')}_${evrak.tur}_${String(dosyaIndex + 1).padStart(3, '0')}_${dosyaAdi(evrak.dosyaAdi, `evrak-${i + 1}.${evrak.tur === 'fatura_xml' ? 'xml' : 'pdf'}`)}`;
+          const ad = `${String(kalemIndex + 1).padStart(3, '0')}_${evrak.tur}_${String(dosyaIndex + 1).padStart(3, '0')}_${evrakDosyaAdi(evrak, i + 1)}`;
           arsivYolu = `${grup.klasor}/${ad}`;
           await fs.writeFile(path.join(grupYolu, ad), buffer, { mode: 0o600, flag: 'wx' });
         }

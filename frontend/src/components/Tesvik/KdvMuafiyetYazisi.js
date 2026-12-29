@@ -17,7 +17,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import SaveIcon from '@mui/icons-material/Save';
 import svc from '../../services/tesvikMakineService';
 
-const IZINLI_UZANTILAR = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx';
+const IZINLI_UZANTILAR = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,.zip,.rar';
 
 // Date input'u yyyy-MM-dd bekler
 const toInputDate = (v) => (v ? String(v).slice(0, 10) : '');

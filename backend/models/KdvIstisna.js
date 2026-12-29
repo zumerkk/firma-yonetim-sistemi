@@ -4,7 +4,7 @@ const { EVRAK_BOYUTU, EVRAK_SAYISI } = require('../constants/faturaEvrak');
 const kategoriler = ['resmi_muhurlu', 'bildirim', 'vergi_dairesi', 'gecici_37'];
 const dosya = new mongoose.Schema({
   dosyaAdi: { type: String, required: true, maxlength: 180 },
-  mimeType: { type: String, required: true, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
+  mimeType: { type: String, required: true, enum: ['application/pdf', 'image/jpeg', 'image/png', 'application/zip', 'application/vnd.rar'] },
   fileSize: { type: Number, required: true, min: 1, max: EVRAK_BOYUTU },
   depo: { type: mongoose.Schema.Types.Mixed, required: true, select: false }
 });

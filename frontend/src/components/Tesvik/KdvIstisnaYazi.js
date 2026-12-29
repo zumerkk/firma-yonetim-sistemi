@@ -11,6 +11,7 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { useAuth } from '../../contexts/AuthContext';
 import api, { uploadPost } from '../../utils/axios';
 import { dosyayiGoster } from '../../utils/evrakDosyasi';
+import { ARSIV_ACCEPT, uzantiUygun } from '../../utils/yuklemeTurleri';
 import { hataMesaji, hataMesajiSenkron } from '../../utils/hataMesaji';
 import DosyaOnizlemeDialog from '../common/DosyaOnizlemeDialog';
 
@@ -39,6 +40,7 @@ function YuklemePenceresi({ tur, bilgi, adres, kapat, yenile }) {
   const [hata, setHata] = useState('');
   const [mesgul, setMesgul] = useState(false);
   const [yuzde, setYuzde] = useState(null);
+  const kabul = bilgi ? '.pdf' : '.pdf,.png,.jpg,.jpeg,' + ARSIV_ACCEPT;
   const etiket = bilgi ? 'Bilgilendirme PDF’i seç' : tur.etiket;
 
   const sec = (e) => {
@@ -46,9 +48,8 @@ function YuklemePenceresi({ tur, bilgi, adres, kapat, yenile }) {
     e.target.value = '';
     if (!liste.length) return;
     setDosyalar([]);
-    const uygun = bilgi ? /\.pdf$/i : /\.(pdf|png|jpe?g)$/i;
     if (liste.length > (bilgi ? 1 : 6)) return setHata(bilgi ? 'Bir PDF seçin.' : 'En fazla 6 dosya seçin.');
-    if (liste.some(f => !uygun.test(f.name))) return setHata(bilgi ? 'PDF seçin.' : 'PDF, PNG veya JPEG seçin.');
+    if (liste.some(f => !uzantiUygun(f.name, kabul))) return setHata(bilgi ? 'PDF seçin.' : 'PDF, PNG, JPEG, ZIP veya RAR seçin.');
     if (liste.some(f => !f.size || f.size > 10 * 1024 * 1024)) return setHata('Dosya boş olamaz ve 10 MB’ı geçemez.');
     setHata('');
     setDosyalar(liste);
@@ -89,10 +90,10 @@ function YuklemePenceresi({ tur, bilgi, adres, kapat, yenile }) {
               <Button component="label" startIcon={<UploadFileIcon />} variant="outlined" disabled={mesgul}>
                 {etiket}
                 <input type="file" hidden aria-label={etiket} disabled={mesgul} multiple={!bilgi}
-                  accept={bilgi ? '.pdf' : '.pdf,.png,.jpg,.jpeg'} onChange={sec} />
+                  accept={kabul} onChange={sec} />
               </Button>
               <Typography display="block" variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                {bilgi ? '1 PDF, en fazla 10 MB' : 'PDF, PNG veya JPEG. En fazla 6 dosya, dosya başına 10 MB.'}
+                {bilgi ? '1 PDF, en fazla 10 MB' : 'PDF, PNG, JPEG, ZIP veya RAR. En fazla 6 dosya, dosya başına 10 MB.'}
               </Typography>
               {dosyalar.map((d, i) => (
                 <Typography key={i} variant="body2" sx={{ overflowWrap: 'anywhere', mt: 0.5 }}>{d.name}</Typography>

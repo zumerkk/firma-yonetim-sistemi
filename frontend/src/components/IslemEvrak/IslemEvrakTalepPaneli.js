@@ -14,6 +14,7 @@
 //   3) Gelen evraklar — firmanın linkten yüklediği dosyalar
 
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Paper, Typography, Stack, Button, TextField, Chip, IconButton, Tooltip,
@@ -146,7 +147,7 @@ const EvrakSatiri = memo(function EvrakSatiri({
           color={ornekler.length ? 'success' : 'primary'}
           startIcon={<AttachFileIcon />} disabled={ornekKilitli}>
           {ornekler.length ? `Örnek (${ornekler.length}) +` : 'Örnek'}
-          <input hidden type="file" multiple aria-label={`${e.ad || 'Yeni evrak'} örnek ekle`} disabled={ornekKilitli}
+          <input hidden type="file" accept={EVRAK_ACCEPT} multiple aria-label={`${e.ad || 'Yeni evrak'} örnek ekle`} disabled={ornekKilitli}
             onChange={(ev) => onOrnekSec(i, Array.from(ev.target.files || []), ev)} />
         </Button>
       </Tooltip>
@@ -961,7 +962,7 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri, onKaldirildi }
               Tıklayıp çoklu seçebilir veya Ctrl/⌘+V ile yapıştırabilirsiniz • dosyalar
               adlarına göre satırlara otomatik eşleştirilir, onaydan önce düzeltebilirsiniz
             </Typography>
-            <input hidden multiple type="file"
+            <input hidden multiple type="file" accept={EVRAK_ACCEPT}
               onChange={(ev) => { topluDosyaSecildi(ev.target.files); if (ev.target) ev.target.value = ''; }}
               disabled={!!busy} />
           </Box>
@@ -1085,7 +1086,7 @@ const IslemEvrakTalepIcerik = ({ talepId, gomulu = false, onGeri, onKaldirildi }
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Button component="label" size="small" variant="outlined" startIcon={<AttachFileIcon />} sx={{ textTransform: 'none' }} disabled={!!busy}>
                   Dosya Ekle (yalnız bu mail)
-                  <input hidden multiple type="file" disabled={!!busy}
+                  <input hidden multiple type="file" accept={EVRAK_ACCEPT} disabled={!!busy}
                     onChange={(e) => { const yeni = Array.from(e.target.files || []); e.target.value = ''; setMailEkleri((o) => [...o, ...yeni]); }} />
                 </Button>
                 {mailEkleri.map((f, i) => (

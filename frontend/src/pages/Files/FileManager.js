@@ -51,6 +51,7 @@ import Sidebar from '../../components/Layout/Sidebar';
 import FileUpload from '../../components/Files/FileUpload';
 // import { useAuth } from '../../contexts/AuthContext'; // Future use
 import api, { uploadPost } from '../../utils/axios';
+import { ARSIV_TURLERI } from '../../utils/yuklemeTurleri';
 import UploadProgress from '../../components/common/UploadProgress';
 
 const FileManager = () => {
@@ -275,6 +276,7 @@ const FileManager = () => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: uploadFiles,
     accept: {
+      ...ARSIV_TURLERI,
       'application/*': ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'],
       'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.bmp'],
       'text/*': ['.txt', '.csv']
@@ -634,7 +636,7 @@ const FileManager = () => {
                     {isDragActive ? 'Dosyaları buraya bırakın' : 'Dosya yüklemek için tıklayın, sürükleyip bırakın veya Ctrl/⌘+V ile yapıştırın'}
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    PDF, DOC, XLS, PPT, resim dosyaları desteklenir (Max 10MB)
+                    PDF, Word, Excel, PowerPoint, resim, TXT, CSV, ZIP ve RAR yükleyebilirsiniz. Dosya başına en fazla 10 MB.
                   </Typography>
                 </Box>
               </Card>

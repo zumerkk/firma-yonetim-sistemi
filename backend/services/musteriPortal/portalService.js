@@ -185,18 +185,28 @@ async function firmaBaglantisiniDogrula({ tesvikModel, tesvikId }, token) {
   if (!gecerli) throw gecersizBaglanti();
 }
 
-const MAKINE_BELGE_ORTAK_ALANLARI = ['rowId', 'siraNo', 'makineId', 'adiVeOzelligi', 'miktar', 'birim', 'birimAciklamasi'];
+const MAKINE_BELGE_ORTAK_ALANLARI = ['rowId', 'siraNo', 'makineId', 'adiVeOzelligi', 'miktar', 'birim', 'birimAciklamasi',
+  'finansalKiralamaMi', 'toplamTl'];
 const MAKINE_BELGE_ALANLARI = {
-  local: [...MAKINE_BELGE_ORTAK_ALANLARI, 'birimFiyatiTl', 'toplamTutariTl'],
-  import: [...MAKINE_BELGE_ORTAK_ALANLARI, 'gtipKodu', 'birimFiyatiFob', 'gumrukDovizKodu', 'toplamTutarFobUsd', 'kullanilmisMakine']
+  local: [...MAKINE_BELGE_ORTAK_ALANLARI, 'birimFiyatiTl', 'toplamTutariTl', 'kdvIstisnasi'],
+  import: [...MAKINE_BELGE_ORTAK_ALANLARI, 'gtipKodu', 'birimFiyatiFob', 'gumrukDovizKodu', 'toplamTutarFobUsd',
+    'toplamUsd', 'toplamTutarFobTl', 'kullanilmisMakine', 'kullanilmisMakineAciklama', 'gumrukVergisiMuafiyeti', 'kdvMuafiyeti']
 };
 
 // Salt okunur onaylı liste, belge tablosuyla aynı alan adlarını kullanır.
 // Gerçekleşen tutar, iç not, süreç ve belge depolama alanlarını bu tablodan göndermeyin.
 const onayliMakineListesi = (belge, listType) => resolver.activeRowsFor(belge, listType)
-  .map((satir) => Object.fromEntries(MAKINE_BELGE_ALANLARI[listType]
-    .filter((alan) => ['string', 'number', 'boolean'].includes(typeof satir[alan]))
-    .map((alan) => [alan, satir[alan]])));
+  .map((satir) => {
+    const sonuc = Object.fromEntries(MAKINE_BELGE_ALANLARI[listType]
+      .filter((alan) => ['string', 'number', 'boolean'].includes(typeof satir[alan]))
+      .map((alan) => [alan, satir[alan]]));
+    // PDF'de yalnız onay tarihi yer alır. Karar notu ve talep geçmişi paylaşılmaz.
+    const { kararDurumu, kararTarihi } = satir.karar || {};
+    if (kararTarihi && (!kararDurumu || ['onay', 'kismi_onay'].includes(kararDurumu))) {
+      sonuc.karar = { kararTarihi };
+    }
+    return sonuc;
+  });
 
 // Belge ekranındaki sekmelerin (künye, cins, ürün, onaylı listeler, finansal, şartlar, destek) okuduğu alanlar —
 // frontend utils/belgeKunye + belgeFinansal. Burada olmayan hiçbir alan firmaya gitmez.
@@ -209,6 +219,7 @@ function belgeGorunumu(b) {
     firmaBilgileri: { unvan: (b.firmaBilgileri && b.firmaBilgileri.unvan) || '' },
     firma,
     belgeNo: b.belgeNo || '',
+    sonRevizeTarihi: b.revizyonlar?.at(-1)?.revizyonTarihi || b.updatedAt,
     kunyeBilgileri: b.kunyeBilgileri || {},
     yatirimBilgileri: b.yatirimBilgileri || {},
     belgeYonetimi: b.belgeYonetimi || {},

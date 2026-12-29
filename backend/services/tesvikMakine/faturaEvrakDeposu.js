@@ -7,7 +7,7 @@ const { isCloudinaryConfigured } = require('./storageService');
 
 const KLASOR = 'gm-fatura-evrak';
 const YEREL_DEPO = path.join(os.tmpdir(), KLASOR);
-const DOSYA_KIMLIGI = /^[a-f0-9-]{36}\.(pdf|xml|xls|xlsx|jpg|png)$/;
+const DOSYA_KIMLIGI = /^[a-f0-9-]{36}\.(pdf|xml|xls|xlsx|jpg|png|zip|rar)$/;
 const BULUT_AYARLARI = { resource_type: 'raw', type: 'authenticated' };
 
 function depoHatasi(status, message) {
@@ -30,6 +30,7 @@ function kayitYolu(depo) {
 
 async function kaydet({ buffer, mimeType }) {
   const uzantilar = { 'application/pdf': 'pdf', 'application/xml': 'xml',
+    'application/zip': 'zip', 'application/vnd.rar': 'rar',
     'image/jpeg': 'jpg', 'image/png': 'png',
     'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx' };
   const uzanti = uzantilar[mimeType];

@@ -2,16 +2,20 @@ const EVRAK_BOYUTU = 10 * 1024 * 1024;
 const EVRAK_SAYISI = 6;
 
 const pdf = (tur) => ({ tur, uzanti: '.pdf', mimeType: 'application/pdf' });
+// Arşivler ek belge olarak saklanır, zorunlu PDF/XML belgelerinin yerine geçmez.
+const arsiv = { tur: 'arsiv', istegeBagli: true };
 const EVRAK_ALANLARI = {
   local: {
     faturaPdf: pdf('fatura_pdf'),
     faturaXml: { tur: 'fatura_xml', uzanti: '.xml', mimeType: 'application/xml' },
-    yevmiyePdf: pdf('yevmiye_pdf')
+    yevmiyePdf: pdf('yevmiye_pdf'),
+    arsiv
   },
   import: {
     beyannamePdf: pdf('beyanname_pdf'),
     yurtdisiFaturaPdf: pdf('yurtdisi_fatura_pdf'),
-    yevmiyePdf: pdf('yevmiye_pdf')
+    yevmiyePdf: pdf('yevmiye_pdf'),
+    arsiv
   }
 };
 
@@ -23,8 +27,8 @@ const EVRAK_ETIKETLERI = {
 };
 
 function eksikEvraklariBul(listType, evraklar = [], { finansalKiralamaMi = false } = {}) {
-  return Object.entries(EVRAK_ALANLARI[listType]).filter(([, { tur }]) =>
-    !(listType === 'local' && finansalKiralamaMi === true && tur === 'fatura_xml') && !evraklar.some((e) => e.tur === tur))
+  return Object.entries(EVRAK_ALANLARI[listType]).filter(([, { tur, istegeBagli }]) =>
+    !istegeBagli && !(listType === 'local' && finansalKiralamaMi === true && tur === 'fatura_xml') && !evraklar.some((e) => e.tur === tur))
     .map(([alan, { tur }]) => ({ alan, tur, etiket: EVRAK_ETIKETLERI[tur] }));
 }
 

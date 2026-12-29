@@ -8,6 +8,7 @@ const { belgeFiltresi } = require('./harcamaService');
 const depo = require('./faturaEvrakDeposu');
 const { istekIdDogrula } = require('./faturaEvrakService');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
+const { arsivMime } = require('../../utils/arsivDosyasi');
 
 const ALANLAR = ['krediTuru', 'bankaAdi', 'kullanimTarihi', 'kullanimMiktariTl', 'dovizCinsi', 'dovizTutari', 'krediKaynagi'];
 const OZEL_ALANLAR = '+evraklar.depo +evraklar.istekId +evraklar.istekOzeti +istekOzeti +silinmeTarihi';
@@ -101,9 +102,10 @@ function dosyayiOku(dosya) {
   const dosyaAdi = path.posix.basename(dosyaAdiDuzelt(dosya.originalname || '').replace(/\\/g, '/')).replace(/[\u0000-\u001f\u007f]/g, '').trim();
   const ext = path.extname(dosyaAdi).toLowerCase();
   const tipler = { '.pdf': 'application/pdf', '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
-  const mimeType = tipler[ext];
   const { buffer } = dosya;
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > 10 * 1024 * 1024) throw hata(400, 'Her itfa planı boş olmayan ve en fazla 10 MB boyutunda bir dosya olmalıdır.');
+  const arsiv = arsivMime(dosyaAdi, buffer);
+  const mimeType = arsiv || tipler[ext];
   const mime = String(dosya.mimetype || '').toLowerCase();
   let imza = false;
   if (ext === '.pdf') imza = /^%PDF-[12]\.\d/.test(buffer.subarray(0, 8).toString('ascii'));
@@ -116,7 +118,7 @@ function dosyayiOku(dosya) {
         && adlar.has('[Content_Types].xml') && adlar.has('xl/workbook.xml');
     } catch (_) { /* Geçersiz ZIP/Excel dosyası reddedilir. */ }
   }
-  if (!mimeType || !imza || ![mimeType, 'application/octet-stream'].includes(mime)) throw hata(400, `Geçerli bir PDF veya Excel (.xlsx, .xls) itfa planı seçin${dosyaAdi ? ` (${dosyaAdi})` : ''}.`);
+  if (!arsiv && (!mimeType || !imza || ![mimeType, 'application/octet-stream'].includes(mime))) throw hata(400, `Geçerli bir PDF, Excel (.xlsx, .xls), ZIP veya RAR itfa planı seçin${dosyaAdi ? ` (${dosyaAdi})` : ''}.`);
   return { _id: new mongoose.Types.ObjectId(), dosyaAdi: dosyaAdi.slice(0, -ext.length).slice(0, 180 - ext.length) + ext,
     mimeType, fileSize: buffer.length, yuklemeTarihi: new Date(), buffer };
 }
@@ -142,7 +144,7 @@ async function kaydet({ belge, kalemId, govde = {}, dosyalar = [], user, yetkiyi
   }
   if (dosyalar.length > 6) throw hata(400, 'Bir seferde en fazla 6 itfa planı yüklenebilir.');
   const ekler = dosyalar.map(dosyayiOku);
-  if (!(mevcut?.evraklar.length || ekler.length)) throw hata(400, 'İtfa planı yüklenmemiştir. En az bir PDF veya Excel itfa planı yükleyin.');
+  if (!(mevcut?.evraklar.length || ekler.length)) throw hata(400, 'İtfa planı yüklenmemiştir. En az bir PDF, Excel, ZIP veya RAR dosyası yükleyin.');
   const istekOzeti = ozet([veri, firma ? girenAdi : '', ekler.map((e) => [e.dosyaAdi, e.mimeType, createHash('sha256').update(e.buffer).digest('hex')])]);
   if (!kalemId && mevcut) {
     if (mevcut.istekOzeti !== istekOzeti) throw hata(409, 'Bu kayıt kimliği farklı finansman bilgileri için kullanılmış.');

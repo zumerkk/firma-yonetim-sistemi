@@ -2,17 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Grid, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import UploadProgress from '../common/UploadProgress';
+import { ARSIV_ACCEPT, uzantiUygun } from '../../utils/yuklemeTurleri';
 
+const ARSIV_EVRAK_TURU = { alan: 'arsiv', tur: 'arsiv', etiket: 'Ek arşiv (ZIP/RAR)', uzanti: ARSIV_ACCEPT, istegeBagli: true };
 const YEVMIYE_EVRAK_TURU = { alan: 'yevmiyePdf', tur: 'yevmiye_pdf', etiket: 'Yevmiye Kayıt PDF', uzanti: '.pdf' };
 export const FATURA_EVRAK_TURLERI = [
   { alan: 'faturaPdf', tur: 'fatura_pdf', etiket: 'Fatura PDF', uzanti: '.pdf' },
   { alan: 'faturaXml', tur: 'fatura_xml', etiket: 'Fatura XML', uzanti: '.xml' },
-  YEVMIYE_EVRAK_TURU
+  YEVMIYE_EVRAK_TURU,
+  ARSIV_EVRAK_TURU
 ];
 export const BEYANNAME_EVRAK_TURLERI = [
   { alan: 'beyannamePdf', tur: 'beyanname_pdf', etiket: 'Beyanname PDF', uzanti: '.pdf' },
   { alan: 'yurtdisiFaturaPdf', tur: 'yurtdisi_fatura_pdf', etiket: 'Yurt Dışı Fatura PDF', uzanti: '.pdf' },
-  { ...YEVMIYE_EVRAK_TURU, etiket: 'Yevmiye Kaydı PDF' }
+  { ...YEVMIYE_EVRAK_TURU, etiket: 'Yevmiye Kaydı PDF' },
+  ARSIV_EVRAK_TURU
 ];
 const EVRAK_SAYI_SINIRI = 6;
 const EVRAK_BOYUT_SINIRI = 10 * 1024 * 1024;
@@ -46,9 +50,9 @@ export default function KalemEvrakPaneli({ kalem, rowId, ithal, islem, onYukle, 
       setHata(`Bir seferde en fazla ${EVRAK_SAYI_SINIRI} dosya yükleyebilirsiniz.`);
       return;
     }
-    const yanlisUzanti = secilen.find((dosya) => !dosya.name.toLowerCase().endsWith(tur.uzanti));
+    const yanlisUzanti = secilen.find((dosya) => !uzantiUygun(dosya.name, tur.uzanti));
     if (yanlisUzanti) {
-      setHata(`${tur.etiket} için ${tur.uzanti.toUpperCase()} dosyası seçin.`);
+      setHata(`${tur.etiket} için ${tur.uzanti.toUpperCase().replace(',', ' veya ')} dosyası seçin.`);
       return;
     }
     const buyukDosya = secilen.find((dosya) => dosya.size > EVRAK_BOYUT_SINIRI);
@@ -90,7 +94,7 @@ export default function KalemEvrakPaneli({ kalem, rowId, ithal, islem, onYukle, 
         {evrakTurleri.map((tur) => {
           const yuklenenler = (kalem.evraklar || []).filter((evrak) => evrak.tur === tur.tur);
           return (
-            <Grid item key={tur.alan} xs={12} sm={4}>
+            <Grid item key={tur.alan} xs={12} sm={6} md={3}>
               <Button component="label" size="small" variant="outlined" startIcon={<AttachFileIcon />} disabled={!!islem}>
                 {tur.etiket}
                 <input hidden type="file" multiple accept={tur.uzanti} aria-label={tur.etiket}

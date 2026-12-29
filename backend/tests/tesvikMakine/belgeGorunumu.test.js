@@ -9,6 +9,27 @@ const { belgeGorunumu } = require('../../services/musteriPortal/portalService');
 const tesvikId = '0123456789abcdef01234567';
 const yanit = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
 
+test('PDF onay ve muafiyet alanlarını alır, iç karar notları ve revizyon sebebi gizli kalır', () => {
+  const tarih = new Date('2026-12-10');
+  const belge = belgeGorunumu({
+    revizyonlar: [{ revizyonTarihi: tarih, revizyonSebebi: 'özel' }],
+    makineListeleri: {
+      yerli: [{ kdvIstisnasi: 'EVET', finansalKiralamaMi: 'HAYIR',
+        karar: { kararTarihi: tarih, kararDurumu: 'onay', kararNotu: 'özel' } }],
+      ithal: [{ toplamTutarFobTl: 123, gumrukVergisiMuafiyeti: 'EVET', kdvMuafiyeti: 'HAYIR',
+        karar: { kararTarihi: tarih, kararDurumu: 'red', kararNotu: 'özel' } }]
+    }
+  });
+  expect(belge.sonRevizeTarihi).toEqual(tarih);
+  expect(belge.makineListeleri.yerli[0]).toEqual({
+    kdvIstisnasi: 'EVET', finansalKiralamaMi: 'HAYIR', karar: { kararTarihi: tarih }
+  });
+  expect(belge.makineListeleri.ithal[0]).toEqual({
+    toplamTutarFobTl: 123, gumrukVergisiMuafiyeti: 'EVET', kdvMuafiyeti: 'HAYIR'
+  });
+  expect(JSON.stringify(belge)).not.toContain('özel');
+});
+
 function sorgu(Model, veri) {
   const zincir = {
     select: jest.fn().mockReturnThis(),

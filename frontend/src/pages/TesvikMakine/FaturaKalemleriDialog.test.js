@@ -363,3 +363,14 @@ test('personel finansal kiralama onayıyla XML olmadan yerli kalem kaydeder ve d
   expect(api.patch).toHaveBeenCalledWith('/tesvik-makine/process/surec-1/fatura-kalemleri/kiralama',
     expect.objectContaining({ finansalKiralamaMi: false }));
 });
+
+test.each([['ek.RAR', 'application/vnd.rar'], ['fatura.zip', 'application/zip']])('arşiv PDF sekmesi açmadan özgün uzantısıyla indirilir (%s)', async (ad, mimeType) => {
+  const arsiv = { _id: 'a1', tur: 'arsiv', dosyaAdi: ad, mimeType };
+  api.post.mockResolvedValueOnce({ data: { data: { ...surec, faturalar: [{ ...surec.faturalar[0], evraklar: [arsiv] }] } } });
+  api.get.mockResolvedValueOnce({ data: new Blob(['arsiv'], { type: mimeType }) });
+  kur();
+  await evraklariAc();
+  fireEvent.click(screen.getByRole('button', { name: ad + ' indir' }));
+  await waitFor(() => expect(indirilen).toEqual([ad]));
+  expect(window.open).not.toHaveBeenCalled();
+});

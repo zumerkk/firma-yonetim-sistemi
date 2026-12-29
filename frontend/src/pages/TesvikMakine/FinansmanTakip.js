@@ -11,9 +11,11 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import TutarAlani from '../../components/common/TutarAlani';
 import svc from '../../services/tesvikMakineService';
 import { hataMesaji } from '../../utils/hataMesaji';
+import { ARSIV_ACCEPT, uzantiUygun } from '../../utils/yuklemeTurleri';
 import { formatMoney, saveBlobResponse } from './helpers';
 import useMusteriGirenAdi from '../../hooks/useMusteriGirenAdi';
 
+const PLAN_UZANTILARI = '.pdf,.xlsx,.xls,' + ARSIV_ACCEPT;
 const BOS_FORM = { krediTuru: 'kredi', bankaAdi: '', kullanimTarihi: '', kullanimMiktariTl: 0, dovizCinsi: '', dovizTutari: null, krediKaynagi: 'ic' };
 const TUR_ADLARI = { kredi: 'Kredi', finansalKiralama: 'Finansal Kiralama' };
 const KAYNAK_ADLARI = { ic: 'İç Kredi', dis: 'Dış Kredi' };
@@ -121,15 +123,15 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
     const secilen = Array.from(event.target.files || []); event.target.value = '';
     const yeni = [...new Map([...dosyalar, ...secilen].map((dosya) => [dosyaKimligi(dosya), dosya])).values()];
     if (yeni.length > 6) { setPencereHatasi('Bir seferde en fazla 6 itfa planı yüklenebilir.'); return; }
-    const gecersiz = yeni.find((dosya) => !/\.(pdf|xlsx|xls)$/i.test(dosya.name) || dosya.size === 0 || dosya.size > 10 * 1024 * 1024);
-    if (gecersiz) { setPencereHatasi(`${gecersiz.name}: PDF veya Excel dosyası seçin. Her dosya boş olmamalı ve en fazla 10 MB olmalıdır.`); return; }
+    const gecersiz = yeni.find((dosya) => !uzantiUygun(dosya.name, PLAN_UZANTILARI) || dosya.size === 0 || dosya.size > 10 * 1024 * 1024);
+    if (gecersiz) { setPencereHatasi(`${gecersiz.name}: PDF, Excel, ZIP veya RAR dosyası seçin. Her dosya boş olmamalı ve en fazla 10 MB olmalıdır.`); return; }
     setDosyalar(yeni); formDegisti();
   };
 
   const kaydet = (event) => {
     event.preventDefault();
     if (!eklenebilir || !formGecerli || (secili && !duzeltilebilir(secili))) return;
-    if (!dosyalar.length && !secili?.evraklar?.length) { setPencereHatasi('İtfa Planı yüklenmemiştir. En az bir PDF veya Excel dosyası yükleyin.'); return; }
+    if (!dosyalar.length && !secili?.evraklar?.length) { setPencereHatasi('İtfa Planı yüklenmemiştir. En az bir PDF, Excel, ZIP veya RAR dosyası yükleyin.'); return; }
     const govde = formGovdesi(form);
     const ilkGovde = formGovdesi(pencere.ilkForm);
     const degisen = secili ? Object.fromEntries(Object.entries(govde).filter(([ad, deger]) => deger !== ilkGovde[ad])) : govde;
@@ -240,7 +242,7 @@ export default function FinansmanTakip({ tesvikModel, tesvikId, musteriToken, du
             {musteriToken && <Grid item xs={12}><TextField fullWidth label="Adınız Soyadınız" required={!secili} value={giren} disabled={!!islem} autoComplete="off" inputProps={{ maxLength: 120 }} onChange={(e) => { setGiren(e.target.value); formDegisti(); }} /></Grid>}
             {secili?.evraklar?.length > 0 && <Grid item xs={12}><Typography variant="subtitle2">Kayıtlı İtfa Planları</Typography>{evrakDugmeleri(secili)}</Grid>}
             <Grid item xs={12}><TextField fullWidth type="file" label="İtfa Planı" required={!secili?.evraklar?.length} InputLabelProps={{ shrink: true }} disabled={!!islem}
-              inputProps={{ multiple: true, accept: '.pdf,.xlsx,.xls' }} onChange={dosyaSec} helperText="PDF veya Excel. Her dosya en fazla 10 MB, bir seferde en fazla 6 dosya. Kayıtlı planlar korunur." />
+              inputProps={{ multiple: true, accept: PLAN_UZANTILARI }} onChange={dosyaSec} helperText="PDF, Excel, ZIP veya RAR. Her dosya en fazla 10 MB, bir seferde en fazla 6 dosya. Kayıtlı planlar korunur." />
               <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{dosyalar.map((dosya) => <Chip key={dosyaKimligi(dosya)} label={dosya.name} disabled={!!islem}
                 onDelete={() => { setDosyalar((onceki) => onceki.filter((ek) => ek !== dosya)); formDegisti(); }} />)}</Stack>
             </Grid>

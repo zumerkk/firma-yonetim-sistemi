@@ -3,6 +3,7 @@
 // Müşteri yüklemeleri yalnız ilgili talebin bağlantısıyla açılır.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import { useParams } from 'react-router-dom';
 import {
   Box, Paper, Typography, Stack, Button, TextField, Chip, Alert,
@@ -418,7 +419,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                 <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={kilitli}
                   onClick={() => setSeciliEvrak(e.id)}>
                   Dosya yükle
-                  <input hidden type="file" multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
+                  <input hidden type="file" accept={EVRAK_ACCEPT} multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
                 </Button>
                 {!bilgiNotu && <Button size="small" disabled={yukleniyor} onClick={() => {
                   setNedenAcik(prev => ({ ...prev, [e.id]: !prev[e.id] }));
@@ -475,7 +476,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
                 <Button component="label" variant="contained" size="small" startIcon={<CloudUploadIcon />} disabled={kilitli}
                   onClick={() => setSeciliEvrak(e.id)}>
                   Dosya yükle
-                  <input hidden type="file" multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
+                  <input hidden type="file" accept={EVRAK_ACCEPT} multiple disabled={kilitli} aria-label={`${e.ad} yükle`} onChange={(event) => dosyaSec(event, e.id)} />
                 </Button>
                 <Tooltip title="Ek belge satırını listeden kaldır">
                   <span>
@@ -516,7 +517,7 @@ const IslemEvrakPublicUpload = ({ token: verilenToken, gomulu = false, bilgiNotu
           {sonuc && <Alert severity="success">{sonuc}</Alert>}
           {hata && <Alert severity="error" onClose={() => setHata('')}>{hata}</Alert>}
           <Typography variant="caption" color="text.secondary">
-            Her evrakın yanındaki düğmeden birden fazla dosya seçebilirsiniz. Dosya başına en fazla {bilgi.maxUploadMB} MB.
+            Her evrakın yanındaki düğmeden birden fazla dosya seçebilirsiniz. ZIP ve RAR arşivleri de yükleyebilirsiniz. Dosya başına en fazla {bilgi.maxUploadMB} MB.{' '}
             {bilgiNotu ? 'Evrak hakkında bilgi notu ekleyebilirsiniz.' : 'Yükleyemediğiniz evrak için neden belirtmeniz yanıt olarak kabul edilir.'}
           </Typography>
         </Stack>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton, Stack, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
@@ -62,7 +63,7 @@ export default function EvrakListesiEditoru({ value = [], onChange, disabled = f
         </Stack>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
           <Button component="label" size="small" variant="outlined" disabled={kilitli} startIcon={<AttachFileIcon />}>Örnek Ekle
-            <input hidden type="file" multiple disabled={kilitli} aria-label={`${i + 1}. evrak örneği`} onChange={(event) => {
+            <input hidden type="file" accept={EVRAK_ACCEPT} multiple disabled={kilitli} aria-label={`${i + 1}. evrak örneği`} onChange={(event) => {
               const files = Array.from(event.target.files || []); event.target.value = ''; ornekEkle(i, files);
             }} />
           </Button>

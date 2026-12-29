@@ -18,6 +18,7 @@
 
 const { Readable } = require('stream');
 const { once } = require('events');
+const arsivDogrulamaliDepo = require('../middleware/arsivDogrulama');
 
 const MIB = 1024 * 1024;
 // Cloudinary sınırı 10 MiB; çok parçalı yükleme gövdesinin payı için biraz altında kalınır
@@ -221,7 +222,7 @@ function kur({ cloudinary, getir = (...a) => fetch(...a) } = {}) {
      * (file.path = adres, file.filename = public_id), üstündeki parçalı saklanır.
      */
     function depolama({ params }) {
-        return {
+        return arsivDogrulamaliDepo({
             _handleFile(req, file, cb) {
                 Promise.resolve()
                     .then(() => params(req, file))
@@ -242,7 +243,7 @@ function kur({ cloudinary, getir = (...a) => fetch(...a) } = {}) {
                 sil(file.filename, { resourceType: /^image\//.test(file.mimetype || '') ? 'image' : 'raw' })
                     .then(() => cb(null), cb);
             }
-        };
+        });
     }
 
     return { akistanYukle, bufferdanYukle, manifestOku, indir, akit, sil, depolama, parcalariTemizle };

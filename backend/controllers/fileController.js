@@ -5,6 +5,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const Activity = require('../models/Activity');
+const arsivDogrulamaliDepo = require('../middleware/arsivDogrulama');
 
 // 📁 File storage configuration
 const storage = multer.diskStorage({
@@ -29,13 +30,13 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({
-  storage: storage,
+  storage: arsivDogrulamaliDepo(storage),
   limits: {
     fileSize: 10 * 1024 * 1024 // 10MB limit
   },
   fileFilter: (req, file, cb) => {
     // Allow common file types
-    const allowedTypes = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|png|jpg|jpeg|gif|txt|csv)$/i;
+    const allowedTypes = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|png|jpg|jpeg|gif|txt|csv|zip|rar)$/i;
     if (allowedTypes.test(file.originalname)) {
       cb(null, true);
     } else {
@@ -100,7 +101,7 @@ const getFiles = async (req, res) => {
           _id: item,
           name: item,
           size: stats.size,
-          type: `application/${ext.substring(1)}`,
+          type: ext === '.rar' ? 'application/vnd.rar' : `application/${ext.substring(1)}`,
           description: '',
           uploadedBy: { adSoyad: 'Sistem', email: 'system@company.com' },
           createdAt: stats.birthtime,
@@ -427,4 +428,4 @@ module.exports = {
   deleteFile,
   createFolder,
   deleteFolder
-}; 
+};

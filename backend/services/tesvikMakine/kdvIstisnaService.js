@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const KdvIstisna = require('../../models/KdvIstisna');
 const { EVRAK_BOYUTU, EVRAK_SAYISI } = require('../../constants/faturaEvrak');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
+const { arsivMime } = require('../../utils/arsivDosyasi');
 const { modelFor } = require('./certificateResolver');
 const depo = require('./faturaEvrakDeposu');
 
@@ -39,12 +40,13 @@ function dosyaOku({ originalname, buffer, mimetype }, bilgi) {
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > EVRAK_BOYUTU) {
     throw hata(400, 'Her dosya boş olmayan, en fazla 10 MB boyutunda bir dosya olmalıdır.');
   }
-  let mimeType;
+  const arsiv = !bilgi && arsivMime(dosyaAdi, buffer);
+  let mimeType = arsiv;
   if (ext === '.pdf' && /^%PDF-[12]\.\d/.test(buffer.subarray(0, 8).toString('latin1'))) mimeType = 'application/pdf';
   if (!bilgi && ext === '.png' && buffer.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) mimeType = 'image/png';
   if (!bilgi && ['.jpg', '.jpeg'].includes(ext) && buffer.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) mimeType = 'image/jpeg';
-  if (!mimeType || ![mimeType, 'application/octet-stream'].includes(mimetype)) {
-    throw hata(400, bilgi ? 'Bilgilendirme için geçerli bir PDF seçin.' : 'Yalnızca geçerli PDF, PNG ve JPEG dosyaları yüklenebilir.');
+  if (!mimeType || (!arsiv && ![mimeType, 'application/octet-stream'].includes(mimetype))) {
+    throw hata(400, bilgi ? 'Bilgilendirme için geçerli bir PDF seçin.' : 'Yalnızca geçerli PDF, PNG, JPEG, ZIP ve RAR dosyaları yüklenebilir.');
   }
   return { dosyaAdi: dosyaAdi.slice(0, -ext.length).slice(0, 180 - ext.length) + ext, mimeType, fileSize: buffer.length, buffer };
 }

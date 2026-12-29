@@ -69,6 +69,16 @@ const kalemEkle = (baglanti, girdi = veri) => request(sunucu).post(adres(baglant
 const evrakYolu = (baglanti, id) => `${adres(baglanti)}/${id}/evrak`;
 const ekYukle = (baglanti, id) => request(sunucu).post(evrakYolu(baglanti, id)).attach('faturaPdf', pdf, 'fatura.pdf');
 
+test('harcama kaleminde arşiv eklenebilir, zorunlu PDF/XML belgeleri yine gereklidir', async () => {
+  const zip = Buffer.from('504b0506' + '00'.repeat(18), 'hex');
+  const kaydet = jest.spyOn(depo, 'kaydet').mockResolvedValue({ provider: 'local', dosyaYolu: 'test' });
+  const eksik = await request(sunucu).post(adres(token)).field('veri', JSON.stringify(veri)).attach('arsiv', zip, 'ekler.zip').expect(400);
+  expect(eksik.body.eksikEvraklar.map(e => e.tur)).toEqual(['fatura_pdf', 'fatura_xml', 'yevmiye_pdf']);
+  expect(kaydet).not.toHaveBeenCalled();
+  const tam = await kalemEkle(token).attach('arsiv', zip, 'ekler.zip').expect(200);
+  expect(tam.body.data.evraklar[3]).toMatchObject({ tur: 'arsiv', mimeType: 'application/zip', dosyaAdi: 'ekler.zip' });
+});
+
 test('firma kalemleri yalnız linkin belge modelinde oluşturulur ve personel alanları gizlenir', async () => {
   const staff = await harcama.ekle(belgeFiltresi, { ...veri, icerik: 'Özel personel açıklaması' }, personel);
   await HarcamaKalemi.collection.updateOne({ _id: staff._id }, { $unset: { kaynak: 1 }, $set: { evraklar: [{

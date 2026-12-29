@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ARSIV_ACCEPT, uzantiUygun } from '../../utils/yuklemeTurleri';
 import {
   Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, IconButton, MenuItem, TextField, Typography, useMediaQuery, useTheme
@@ -16,6 +17,7 @@ const mimeTuru = (mime) => mime === 'application/pdf' ? 'pdf' : RESIM_MIMELERI.i
   : mime === DOCX_MIME ? 'docx' : EXCEL_MIMELERI.includes(mime) ? 'excel' : '';
 
 export const onizlemeTuru = (dosya, blob) => {
+  if (uzantiUygun(dosya?.ad || '', ARSIV_ACCEPT)) return '';
   const gelenMime = (blob?.type || '').split(';')[0].toLowerCase();
   const mime = (gelenMime && gelenMime !== 'application/octet-stream'
     ? gelenMime : (dosya?.mimeType || gelenMime)).split(';')[0].toLowerCase();
@@ -328,7 +330,9 @@ export default function DosyaOnizlemeDialog({ dosya, onClose }) {
             : icerik?.tur === 'pdf' ? <PdfSayfasi blob={icerik.blob} />
               : icerik?.tur === 'resim' ? <Box sx={{ overflow: 'auto', height: '100%', p: 1.5, bgcolor: '#f1f5f9', textAlign: 'center' }}><Box component="img" src={icerik.url} alt={dosya?.ad || 'Evrak'} onError={() => setHata('Görsel görüntülenemedi. Dosyayı indirerek açabilirsiniz.')} sx={{ maxWidth: '100%', height: 'auto' }} /></Box>
                 : icerik?.office ? <OfficeSayfasi icerik={icerik} />
-                  : <Alert severity="info" sx={{ m: 2 }}>Bu dosya türü uygulama içinde görüntülenemiyor. {String(dosya?.ad || '').toLowerCase().endsWith('.doc') ? 'Eski Word (.doc) dosyalarını indirerek açabilirsiniz.' : 'Dosyayı indirerek açabilirsiniz.'}</Alert>}
+                  : uzantiUygun(dosya?.ad || '', ARSIV_ACCEPT)
+                    ? <Alert severity="info" sx={{ m: 2 }}>Arşivi açmak için İndir düğmesini kullanın.</Alert>
+                    : <Alert severity="info" sx={{ m: 2 }}>Bu dosya türü uygulama içinde görüntülenemiyor. {String(dosya?.ad || '').toLowerCase().endsWith('.doc') ? 'Eski Word (.doc) dosyalarını indirerek açabilirsiniz.' : 'Dosyayı indirerek açabilirsiniz.'}</Alert>}
       </DialogContent>
       <DialogActions sx={{ px: 2, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={onClose}>Kapat</Button>

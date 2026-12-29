@@ -174,3 +174,15 @@ test('yükleme hatasında seçim korunur, belge değiştiğinde form sıfırlan�
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(api.get).toHaveBeenLastCalledWith('/kdv-istisna/eski/2', expect.anything());
 });
+
+test('müşteri tarihli yazıya ZIP ve RAR ekleyebilir', async () => {
+  render(<KdvIstisnaYazi musteriToken="firma" />);
+  const bolum = within(await screen.findByRole('region', { name: /Bildirim Yazısı/ }));
+  fireEvent.click(bolum.getByText('Yazı Ekle'));
+  const arsivler = [new File(['bir'], 'Belge.zip'), new File(['iki'], 'Ekler.RAR')];
+  fireEvent.change(screen.getByLabelText(/Yazı Tarihi/), { target: { value: yazi.tarih } });
+  fireEvent.change(screen.getByLabelText('Resmî Yazı ve Ekleri'), { target: { files: arsivler } });
+  fireEvent.click(dugme('Kaydet'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(uploadPost.mock.calls[0][1].getAll('dosyalar')).toEqual(arsivler);
+});

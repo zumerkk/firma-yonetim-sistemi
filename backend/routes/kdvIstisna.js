@@ -5,6 +5,7 @@ const { authenticate, authorize, adminAuth } = require('../middleware/auth');
 const { EVRAK_BOYUTU, EVRAK_SAYISI } = require('../constants/faturaEvrak');
 const kdv = require('../services/tesvikMakine/kdvIstisnaService');
 const portal = require('../services/musteriPortal/portalService');
+const { arsivMi } = require('../utils/arsivDosyasi');
 
 const istek = fn => async (req, res, next) => {
   try {
@@ -42,7 +43,7 @@ const goster = fn => istek(async (req, res) => {
   if (req.kdv.yetkiyiDogrula) await req.kdv.yetkiyiDogrula();
   res.set({
     'Content-Type': mimeType,
-    'Content-Disposition': "inline; filename*=UTF-8''" + encodeURIComponent(dosyaAdi).replace(/'/g, '%27'),
+    'Content-Disposition': (arsivMi(dosyaAdi) ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(dosyaAdi).replace(/'/g, '%27'),
     'X-Content-Type-Options': 'nosniff'
   });
   res.send(buffer);

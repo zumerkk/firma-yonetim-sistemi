@@ -163,7 +163,7 @@ describe('multer depolama motoru (Belge Takip / Cari yükleme yolu)', () => {
     });
     const app = express();
     app.post('/yukle', yukle.single('dosya'), (req, res) => res.json({
-      path: req.file.path, filename: req.file.filename, size: req.file.size, parcali: req.file.parcali
+      path: req.file.path, filename: req.file.filename, size: req.file.size, parcali: req.file.parcali, mime: req.file.mimetype
     }));
     app.use((err, req, res, next) => res.status(400).json({ message: err.message })); // eslint-disable-line no-unused-vars
     return { app, p };
@@ -188,5 +188,24 @@ describe('multer depolama motoru (Belge Takip / Cari yükleme yolu)', () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ filename: 'dosya-takip/123-dekont.pdf', size: 500 * 1024 });
     expect(r.body.parcali).toBeFalsy();
+  });
+
+  test('RAR olarak adlandırılmış başka bir dosya buluta yazılmadan reddedilir', async () => {
+    const s = sahteCloudinary();
+    const { app } = uygulama(s);
+    await request(app).post('/yukle').attach('dosya', Buffer.from('not a rar'), 'evrak.rar').expect(400);
+    expect(s.yuklemeler).toHaveLength(0);
+  });
+
+  test('büyük RAR farklı MIME etiketiyle yüklenir, parçalar birleştirilince baytlar aynıdır', async () => {
+    const s = sahteCloudinary();
+    const { app, p } = uygulama(s);
+    const veri = Buffer.concat([Buffer.from('526172211a070100', 'hex'), rastgele(TEK_DOSYA_SINIRI)]);
+    const r = await request(app).post('/yukle')
+      .attach('dosya', veri, { filename: 'Rapor.RAR', contentType: 'application/rar' }).expect(200);
+    expect(r.body).toMatchObject({ mime: 'application/vnd.rar', size: veri.length, parcali: true });
+    const indirilen = await p.indir(r.body.filename);
+    expect(indirilen.contentType).toBe('application/vnd.rar');
+    expect(ozet(indirilen.buffer)).toEqual(ozet(veri));
   });
 });

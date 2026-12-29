@@ -29,6 +29,7 @@ import GerceklesmeOzeti from './GerceklesmeOzeti';
 import FinansmanTakip from './FinansmanTakip';
 import GerceklesenIndir from './GerceklesenIndir';
 import { GERCEKLESME_SEKMESI, HARCAMA_SEKMELERI, FINANSMAN_SEKMESI } from '../../components/Tesvik/harcamaSekmeleri';
+import BelgeIndir, { BELGE_SEKMELERI } from '../../components/Tesvik/BelgeIndir';
 import BelgeMakineListesi from '../../components/Tesvik/BelgeMakineListesi';
 import MusteriLinkiDugmesi from '../../components/Tesvik/MusteriLinkiDugmesi';
 import { LISTE_ADRESI_ANAHTARI } from './TesvikMakineList';
@@ -43,17 +44,6 @@ const miktarSutunu = {
 };
 
 const planlananTutar = ({ row }) => formatMoney(row.totalPrice, row.listType === 'import' ? 'USD' : 'TRY');
-
-const BELGE_SEKMELERI = [
-  { anahtar: 'kunye', baslik: 'Belge Künye Bilgileri' },
-  { anahtar: 'cins', baslik: 'Yatırım Cinsi' },
-  { anahtar: 'urun', baslik: 'Ürün Bilgileri' },
-  { anahtar: 'yerli', baslik: 'Onaylı Yerli Liste' },
-  { anahtar: 'ithal', baslik: 'Onaylı İthal Liste' },
-  { anahtar: 'finansal', baslik: 'Finansal Bilgiler' },
-  { anahtar: 'sart', baslik: 'Özel Şartlar' },
-  { anahtar: 'destek', baslik: 'Destek Unsurları' }
-];
 
 const PERSONEL_SEKMELERI = [
   { anahtar: 1, baslik: 'Gerçekleşen Yerli Liste' },
@@ -359,6 +349,7 @@ export default function TesvikMakineDetail() {
             </Typography>
           </Box>
           {/* Firmanın belgeyi + yerli/ithal listeyi görüp fatura kalemi girdiği tek link (müşteri, 13.10.2026) */}
+          <BelgeIndir key={tesvikModel + tesvikId} tesvikModel={tesvikModel} tesvikId={tesvikId} />
           <MusteriLinkiDugmesi tesvikModel={tesvikModel} tesvikId={tesvikId} />
           <Tooltip title="Yenile"><IconButton onClick={refreshAll}><RefreshIcon /></IconButton></Tooltip>
         </Stack>
@@ -541,7 +532,7 @@ export default function TesvikMakineDetail() {
                         ))}
                       </Stack>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                        Beyanname listesi gibi dosyalar maile ek olarak gider (PDF, Excel, Word, görsel).
+                        Beyanname listesi gibi dosyalar maile ek olarak gider (PDF, Excel, Word, görsel, ZIP, RAR).
                       </Typography>
                     </Box>
                   </Stack>

@@ -101,30 +101,43 @@ export const silinenSatirlariEkle = (govde, silinenler, kolonSayisi, satirYap) =
 // secenek: { tur: 'eski' | 'yeni', oecdGoster, konuGoster } — belge görünümüyle aynı (utils/belgeKunye.js)
 //          silinenler: { yerli, ithal } — revizyonlarda silinmiş makineler (utils/silinenMakineler.js)
 export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
+  // Seçim yoksa Teşvik Listesi'ndeki tam çıktı korunur. Seçmeli çıktıda
+  // başlık, tablo ve boş bölüm notu aynı izinle birlikte basılır.
+  const secmeli = Array.isArray(secenek.bolumler);
+  const dahil = kod => !secmeli || secenek.bolumler.includes(kod);
+  const metinVar = ['kunye', 'cins', 'urun', 'finansal', 'sart', 'destek'].some(dahil);
+  const yerli = dahil('yerli') ? aktifMakineler(tesvik.makineListeleri?.yerli) : [];
+  const ithal = dahil('ithal') ? aktifMakineler(tesvik.makineListeleri?.ithal) : [];
+  if (!metinVar && !yerli.length && !ithal.length) throw new Error('En az bir bölüm veya makine seçin.');
   const { normal, bold } = await fontlariYukle();
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: metinVar ? 'portrait' : 'landscape', unit: 'pt', format: 'a4' });
   doc.addFileToVFS('Roboto-Regular.ttf', normal);
   doc.addFont('Roboto-Regular.ttf', 'Roboto', 'normal');
   doc.addFileToVFS('Roboto-Bold.ttf', bold);
   doc.addFont('Roboto-Bold.ttf', 'Roboto', 'bold');
   doc.setFont('Roboto', 'normal');
 
-  const sayfaGenisligi = doc.internal.pageSize.getWidth();
+  const sayfaGenisligi = () => doc.internal.pageSize.getWidth();
   let y = 48;
 
   const baslik = (metin, boyut = 16) => {
     doc.setFont('Roboto', 'bold'); doc.setFontSize(boyut);
     doc.setTextColor(...RENK.baslik);
-    doc.text(metin, sayfaGenisligi / 2, y, { align: 'center' });
+    doc.text(metin, sayfaGenisligi() / 2, y, { align: 'center' });
     doc.setTextColor(0, 0, 0);
     y += boyut + 8;
   };
 
+  let sira = 0;
   const bolum = (metin) => {
+    if (y > doc.internal.pageSize.getHeight() - 105) {
+      doc.addPage();
+      y = 48;
+    }
     doc.setFont('Roboto', 'bold'); doc.setFontSize(11);
     doc.setTextColor(...RENK.baslik);
-    doc.text(metin, 40, y);
+    doc.text(String(++sira) + '. ' + metin, 40, y);
     doc.setTextColor(0, 0, 0);
     y += 6;
   };
@@ -182,130 +195,148 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
   const yb = tesvik.yatirimBilgileri || {};
 
   // ── 1-3. Künye ─────────────────────────────────────────────────────────
-  // Müşteri (01.10.2026): "PDF Müşteri görünümü çıktısını da bütün bilgiler görünecek şekilde
-  // düzenleyelim." Alanlar belge görünümüyle aynı tanımdan (E-TUYS künyesi birebir); boş olan
-  // satır da yazılır — önceki sürüm boş alanları atlıyordu, "cazibe merkezi görünmüyor" buydu.
-  const kunyeT = kunyeBolumleri(tesvik, secenek);
-  const cift = (liste) => liste.map((r) => [r.etiket, r.deger]);
+  if (dahil('kunye')) {
+    // Müşteri (01.10.2026): "PDF Müşteri görünümü çıktısını da bütün bilgiler görünecek şekilde
+    // düzenleyelim." Alanlar belge görünümüyle aynı tanımdan (E-TUYS künyesi birebir); boş olan
+    // satır da yazılır — önceki sürüm boş alanları atlıyordu, "cazibe merkezi görünmüyor" buydu.
+    const kunyeT = kunyeBolumleri(tesvik, secenek);
+    const cift = (liste) => liste.map((r) => [r.etiket, r.deger]);
 
-  bolum('1. Yatırımcı ile ilgili bilgiler'); y += 6;
-  bilgiTablosu([
-    ...cift(kunyeT.yatirimci),
-    // E-TUYS künyesinde yok ama firmaya giden çıktıda isteniyordu
-    doluysa('Vergi Dairesi', fb.vergiDairesi || tesvik.firma?.vergiDairesi),
-    doluysa('Vergi No', fb.vergiNo || tesvik.firma?.vergiNo)
-  ]);
+    bolum('Yatırımcı ile ilgili bilgiler'); y += 6;
+    bilgiTablosu([
+      ...cift(kunyeT.yatirimci),
+      // E-TUYS künyesinde yok ama firmaya giden çıktıda isteniyordu
+      doluysa('Vergi Dairesi', fb.vergiDairesi || tesvik.firma?.vergiDairesi),
+      doluysa('Vergi No', fb.vergiNo || tesvik.firma?.vergiNo)
+    ]);
 
-  bolum('2. Yatırım ile ilgili bilgiler'); y += 6;
-  bilgiTablosu(cift(kunyeT.yatirim));
+    bolum('Yatırım ile ilgili bilgiler'); y += 6;
+    bilgiTablosu(cift(kunyeT.yatirim));
 
-  bolum('3. Belge ile ilgili bilgiler'); y += 6;
-  bilgiTablosu(cift(kunyeT.belge));
+    bolum('Belge ile ilgili bilgiler'); y += 6;
+    bilgiTablosu(cift(kunyeT.belge));
+  }
 
   // ── 4. Yatırım Cinsi (E-TUYS'te ayrı sekme) ─────────────────────────────
-  const cinsler = [yb.sCinsi1, yb.tCinsi2, yb.uCinsi3, yb.vCinsi4].filter(Boolean);
-  if (!cinsler.length && yb.yatirimCinsi) cinsler.push(yb.yatirimCinsi);
-  bolum('4. Yatırım Cinsi'); y += 6;
-  if (cinsler.length) {
-    bilgiTablosu(cinsler.map((c, i) => [`Yatırım Cinsi ${i + 1}`, etiketNormalle(c)]));
-  } else {
-    bosSatir('Yatırım cinsi tanımlanmamış.');
+  if (dahil('cins')) {
+    const cinsler = [yb.sCinsi1, yb.tCinsi2, yb.uCinsi3, yb.vCinsi4].filter(Boolean);
+    if (!cinsler.length && yb.yatirimCinsi) cinsler.push(yb.yatirimCinsi);
+    bolum('Yatırım Cinsi'); y += 6;
+    if (cinsler.length) {
+      bilgiTablosu(cinsler.map((c, i) => [`Yatırım Cinsi ${i + 1}`, etiketNormalle(c)]));
+    } else {
+      bosSatir('Yatırım cinsi tanımlanmamış.');
+    }
   }
 
   // ── 5. Ürünler ──────────────────────────────────────────────────────────
-  // Tamamen boş satırlar atlanır: müşterinin ilk çıktısında "-" dolu satırlar vardı
-  const urunler = (tesvik.urunler || []).filter((u) => {
-    const kod = u.u97Kodu || u.us97Kodu || u.naceKodu || u.kodu;
-    const ad = u.urunAdi || u.cinsi || u.adi || u.urunCinsi;
-    return kod || ad || u.mevcutKapasite || u.ilaveKapasite;
-  });
-  bolum('5. Ürün Bilgileri'); y += 6;
-  if (urunler.length) {
-    tablo(
-      ['Kod', 'Ürün Adı / Cinsi', 'Mevcut', 'İlave', 'Toplam', 'Birim'],
-      urunler.map((u) => {
-        const mevcut = u.mevcutKapasite; const ilave = u.ilaveKapasite;
-        const toplamDb = u.toplamKapasite;
-        const toplam = (toplamDb !== undefined && toplamDb !== null && toplamDb !== '')
-          ? toplamDb : (Number(mevcut) || 0) + (Number(ilave) || 0);
-        return [
-          str(u.u97Kodu || u.us97Kodu || u.naceKodu || u.kodu),
-          str(u.urunAdi || u.cinsi || u.adi || u.urunCinsi),
-          num(mevcut), num(ilave), num(toplam),
-          str(u.kapasiteBirimi || u.birim)
-        ];
-      }),
-      { columnStyles: { 1: { cellWidth: 200 } } }
-    );
-  } else {
-    bosSatir('Ürün bilgisi girilmemiş.');
+  if (dahil('urun')) {
+    // Tamamen boş satırlar atlanır: müşterinin ilk çıktısında "-" dolu satırlar vardı
+    const urunler = (tesvik.urunler || []).filter((u) => {
+      const kod = u.u97Kodu || u.us97Kodu || u.naceKodu || u.kodu;
+      const ad = u.urunAdi || u.cinsi || u.adi || u.urunCinsi;
+      return kod || ad || u.mevcutKapasite || u.ilaveKapasite;
+    });
+    bolum('Ürün Bilgileri'); y += 6;
+    if (urunler.length) {
+      tablo(
+        ['Kod', 'Ürün Adı / Cinsi', 'Mevcut', 'İlave', 'Toplam', 'Birim'],
+        urunler.map((u) => {
+          const mevcut = u.mevcutKapasite; const ilave = u.ilaveKapasite;
+          const toplamDb = u.toplamKapasite;
+          const toplam = (toplamDb !== undefined && toplamDb !== null && toplamDb !== '')
+            ? toplamDb : (Number(mevcut) || 0) + (Number(ilave) || 0);
+          return [
+            str(u.u97Kodu || u.us97Kodu || u.naceKodu || u.kodu),
+            str(u.urunAdi || u.cinsi || u.adi || u.urunCinsi),
+            num(mevcut), num(ilave), num(toplam),
+            str(u.kapasiteBirimi || u.birim)
+          ];
+        }),
+        { columnStyles: { 1: { cellWidth: 200 } } }
+      );
+    } else {
+      bosSatir('Ürün bilgisi girilmemiş.');
+    }
   }
 
   // ── 6. Finansal ────────────────────────────────────────────────────────
-  // Önceki sürüm yalnız 8 özet satır basıyordu (diğer harcamalar tek toplam, ithal $ hiç yok).
-  // Artık belge görünümündeki bütün kalemler, E-TUYS grup sırasıyla.
-  const finansalBicim = (r) => {
-    if (r.tur === 'metin') return str(String(r.deger ?? '').trim());
-    if (r.tur === 'usd') return usd(r.deger || 0);
-    if (r.tur === 'adet') return num(r.deger || 0);
-    return tl(r.deger || 0);
-  };
-  const finansalTablo = (gruplar) => {
-    const govde = [];
-    gruplar.forEach((g) => {
-      govde.push([{ content: g.baslik, colSpan: 2, styles: { fontStyle: 'bold', fillColor: RENK.grupBaslik } }]);
-      g.satirlar.forEach((r) => govde.push([
-        r.etiket,
-        { content: finansalBicim(r), styles: { halign: r.tur === 'metin' ? 'left' : 'right', fontStyle: r.hesap ? 'bold' : 'normal' } }
-      ]));
-    });
-    bilgiTablosu(govde);
-  };
-  const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik, secenek.tur);
-  bolum('6. Finansal Bilgiler'); y += 6;
-  finansalTablo(finSol);
-  finansalTablo(finSag);
+  if (dahil('finansal')) {
+    // Önceki sürüm yalnız 8 özet satır basıyordu (diğer harcamalar tek toplam, ithal $ hiç yok).
+    // Artık belge görünümündeki bütün kalemler, E-TUYS grup sırasıyla.
+    const finansalBicim = (r) => {
+      if (r.tur === 'metin') return str(String(r.deger ?? '').trim());
+      if (r.tur === 'usd') return usd(r.deger || 0);
+      if (r.tur === 'adet') return num(r.deger || 0);
+      return tl(r.deger || 0);
+    };
+    const finansalTablo = (gruplar) => {
+      const govde = [];
+      gruplar.forEach((g) => {
+        govde.push([{ content: g.baslik, colSpan: 2, styles: { fontStyle: 'bold', fillColor: RENK.grupBaslik } }]);
+        g.satirlar.forEach((r) => govde.push([
+          r.etiket,
+          { content: finansalBicim(r), styles: { halign: r.tur === 'metin' ? 'left' : 'right', fontStyle: r.hesap ? 'bold' : 'normal' } }
+        ]));
+      });
+      bilgiTablosu(govde);
+    };
+    const { sol: finSol, sag: finSag } = finansalBolumleri(tesvik, secenek.tur);
+    bolum('Finansal Bilgiler'); y += 6;
+    finansalTablo(finSol);
+    finansalTablo(finSag);
+  }
 
   // ── 7. Özel şartlar ─────────────────────────────────────────────────────
-  const sartlar = (tesvik.ozelSartlar || []).filter((sa) =>
-    (sa?.koşulMetni || sa?.kisaltma || '').trim() || (sa?.aciklamaNotu || sa?.sart || sa?.metin || sa?.aciklama || '').trim());
-  bolum('7. Özel Şartlar'); y += 6;
-  if (sartlar.length) {
-    tablo(
-      ['Şart', 'Açıklama'],
-      sartlar.map((sa, i) => [
-        str(sa?.koşulMetni || sa?.kisaltma || `Şart ${i + 1}`),
-        str(sa?.aciklamaNotu || sa?.sart || sa?.metin || sa?.aciklama)
-      ]),
-      { columnStyles: { 0: { cellWidth: 130 }, 1: { cellWidth: 'auto' } } }
-    );
-  } else {
-    bosSatir('Özel şart bulunmuyor.');
+  if (dahil('sart')) {
+    const sartlar = (tesvik.ozelSartlar || []).filter((sa) =>
+      (sa?.koşulMetni || sa?.kisaltma || '').trim() || (sa?.aciklamaNotu || sa?.sart || sa?.metin || sa?.aciklama || '').trim());
+    bolum('Özel Şartlar'); y += 6;
+    if (sartlar.length) {
+      tablo(
+        ['Şart', 'Açıklama'],
+        sartlar.map((sa, i) => [
+          str(sa?.koşulMetni || sa?.kisaltma || `Şart ${i + 1}`),
+          str(sa?.aciklamaNotu || sa?.sart || sa?.metin || sa?.aciklama)
+        ]),
+        { columnStyles: { 0: { cellWidth: 130 }, 1: { cellWidth: 'auto' } } }
+      );
+    } else {
+      bosSatir('Özel şart bulunmuyor.');
+    }
   }
 
   // ── 8. Destek unsurları ─────────────────────────────────────────────────
-  const destekler = (tesvik.destekUnsurlari || []).filter((d) =>
-    (d.destekUnsuru || d.adi || d.destekAdi || '').trim());
-  bolum('8. Destek Unsurları'); y += 6;
-  if (destekler.length) {
-    tablo(
-      ['Destek Adı', 'Şartı', 'Açıklama'],
-      destekler.map((d) => [
-        str(d.destekUnsuru || d.adi || d.destekAdi),
-        str(d.sarti || d.sart),
-        str(d.aciklama || (d.orani ? `${d.orani} %` : d.tutari ? `${d.tutari} TL` : ''))
-      ]),
-      { columnStyles: { 0: { cellWidth: 150 }, 1: { cellWidth: 110 } } }
-    );
-  } else {
-    bosSatir('Destek unsuru bulunmuyor.');
+  if (dahil('destek')) {
+    const destekler = (tesvik.destekUnsurlari || []).filter((d) =>
+      (d.destekUnsuru || d.adi || d.destekAdi || '').trim());
+    bolum('Destek Unsurları'); y += 6;
+    if (destekler.length) {
+      tablo(
+        ['Destek Adı', 'Şartı', 'Açıklama'],
+        destekler.map((d) => [
+          str(d.destekUnsuru || d.adi || d.destekAdi),
+          str(d.sarti || d.sart),
+          str(d.aciklama || (d.orani ? `${d.orani} %` : d.tutari ? `${d.tutari} TL` : ''))
+        ]),
+        { columnStyles: { 0: { cellWidth: 150 }, 1: { cellWidth: 110 } } }
+      );
+    } else {
+      bosSatir('Destek unsuru bulunmuyor.');
+    }
   }
 
   // ── Makine listeleri: HER BİRİ YENİ SAYFADA, BAŞLIKLI ───────────────────
   // Müşterinin asıl şikayeti buydu: Excel'den PDF'e çevirince listelerin
   // hangisi yerli hangisi ithal olduğu anlaşılmıyordu.
-  const yerli = aktifMakineler(tesvik.makineListeleri?.yerli || []);
-  const yerliSilinen = secenek.silinenler?.yerli || [];
+  const belgeNo = tesvik.belgeYonetimi?.belgeNo || tesvik.belgeNo;
+  let ilkListe = !metinVar;
+  const listeSayfasi = () => {
+    if (!ilkListe) doc.addPage('a4', 'landscape');
+    ilkListe = false;
+    y = 44;
+  };
+  const yerliSilinen = secmeli ? [] : secenek.silinenler?.yerli || [];
   const yerliSatir = (m) => [
     str(m.siraNo), str(m.makineId), str(m.adiVeOzelligi),
     num(m.miktar), birimEtiketi(m.birim, m.birimAciklamasi) || '-',
@@ -314,9 +345,8 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     onayTarihi(m)
   ];
   if (yerli.length || yerliSilinen.length) {
-    doc.addPage('a4', 'landscape');
-    y = 44;
-    baslik(`YERLİ MAKİNE LİSTESİ${tesvik.belgeNo ? ` — Belge No: ${tesvik.belgeNo}` : ''}`, 14);
+    listeSayfasi();
+    baslik(`YERLİ MAKİNE LİSTESİ${belgeNo ? ` — Belge No: ${belgeNo}` : ''}`, 14);
     // Müşteri: "yerli makinelerde GTİP sütununa gerek yok, gizleyebiliriz."
     // Yerine onay tarihi geldi; sütun sayısı değişmediği için sayfa düzeni bozulmuyor.
     tablo(
@@ -326,8 +356,7 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     );
   }
 
-  const ithal = aktifMakineler(tesvik.makineListeleri?.ithal || []);
-  const ithalSilinen = secenek.silinenler?.ithal || [];
+  const ithalSilinen = secmeli ? [] : secenek.silinenler?.ithal || [];
   const ithalSatir = (m) => [
     str(m.siraNo), str(m.gtipKodu), str(m.adiVeOzelligi), num(m.miktar),
     birimEtiketi(m.birim, m.birimAciklamasi) || '-', num(m.birimFiyatiFob), str(m.gumrukDovizKodu),
@@ -338,9 +367,8 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     onayTarihi(m)
   ];
   if (ithal.length || ithalSilinen.length) {
-    doc.addPage('a4', 'landscape');
-    y = 44;
-    baslik(`İTHAL MAKİNE LİSTESİ${tesvik.belgeNo ? ` — Belge No: ${tesvik.belgeNo}` : ''}`, 14);
+    listeSayfasi();
+    baslik(`İTHAL MAKİNE LİSTESİ${belgeNo ? ` — Belge No: ${belgeNo}` : ''}`, 14);
     tablo(
       ['Sıra', 'GTİP', 'Adı ve Özelliği', 'Miktar', 'Birim', 'Birim Fiyatı', 'Döviz', 'Toplam ($)', 'Toplam (TL)', 'Kullanılmış', 'Gümrük İstisnası', 'KDV İstisnası', 'Finansal Kiralama', 'Onay Tarihi'],
       silinenSatirlariEkle(ithal.map(ithalSatir), ithalSilinen, 14, ithalSatir),
@@ -370,11 +398,11 @@ export const exportTesvikToPdf = async (tesvik, secenek = {}) => {
     doc.setFont('Roboto', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(150);
-    doc.text(damga, sayfaGenisligi - 28, doc.internal.pageSize.getHeight() - 14, { align: 'right' });
+    doc.text(damga, sayfaGenisligi() - 28, doc.internal.pageSize.getHeight() - 14, { align: 'right' });
     doc.setTextColor(0);
   }
 
-  doc.save(`${disaAktarimAdi(tesvik)}.pdf`);
+  doc.save(`${disaAktarimAdi(tesvik)}${secmeli ? '-Secmeli' : ''}.pdf`);
 };
 
 export default exportTesvikToPdf;

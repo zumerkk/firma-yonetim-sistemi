@@ -24,6 +24,7 @@ import TutarAlani from '../../components/common/TutarAlani';
 import KalemEvrakPaneli, { BEYANNAME_EVRAK_TURLERI, FATURA_EVRAK_TURLERI } from '../../components/Tesvik/KalemEvrakPaneli';
 import KalemEvrakGirdileri, { BEYANNAME_ACIKLAMALARI, evrakliFormData } from '../../components/Tesvik/KalemEvrakGirdileri';
 import svc from '../../services/tesvikMakineService';
+import { ARSIV_TURLERI } from '../../utils/yuklemeTurleri';
 import { hataMesaji } from '../../utils/hataMesaji';
 import { birimEtiketi } from '../../utils/makineFormat';
 import { isoGun, tarihYaz } from '../../utils/cariFormat';
@@ -34,16 +35,20 @@ const PARA_SIMGESI = { TRY: '₺', USD: '$', EUR: '€' };
 const kalemEvraklari = (kalem, turler) => (Array.isArray(kalem.evraklar) ? kalem.evraklar : [])
   .filter((evrak) => evrak?._id && turler.some(({ tur }) => tur === evrak.tur));
 const evrakAnahtari = (kalemId, evrakId) => `${kalemId}/${evrakId}`;
+const pdfMi = (evrak) => evrak.tur.endsWith('_pdf');
 const dosyaAdi = (evrak) => {
-  const uzanti = evrak.tur === 'fatura_xml' ? '.xml' : '.pdf';
+  const uzanti = evrak.tur === 'arsiv'
+    ? ARSIV_TURLERI[evrak.mimeType]?.[0] || ''
+    : pdfMi(evrak) ? '.pdf' : '.xml';
   const ad = evrak.dosyaAdi?.trim().replace(/[\\/]/g, '_') || evrak.tur;
   return ad.toLowerCase().endsWith(uzanti) ? ad : `${ad}${uzanti}`;
 };
 
 function evrakiGoster(veri, evrak, pencere) {
-  const pdf = evrak.tur !== 'fatura_xml';
+  const pdf = pdfMi(evrak);
   const mime = veri?.type?.split(';')[0];
-  const tipler = pdf ? ['application/pdf'] : ['application/xml', 'text/xml', 'text/plain'];
+  const tipler = evrak.tur === 'arsiv' ? Object.keys(ARSIV_TURLERI)
+    : pdf ? ['application/pdf'] : ['application/xml', 'text/xml', 'text/plain'];
   if (!(veri instanceof Blob) || !veri.size || (mime && mime !== 'application/octet-stream' && !tipler.includes(mime))) {
     throw new Error('Sunucu geçerli bir evrak göndermedi.');
   }
@@ -235,7 +240,7 @@ export default function FaturaKalemleriDialog({ open, onClose, tesvikModel, tesv
 
     // PDF sekmesini doğrudan tıklamada aç. Sonradan yalnız doğrulanan blob'a yönlendir.
     let pencere = null;
-    if (evrak.tur !== 'fatura_xml') {
+    if (pdfMi(evrak)) {
       try {
         pencere = window.open('', '_blank');
         if (pencere) {
@@ -456,7 +461,6 @@ function KalemEvraklari({ id, kalem, evraklar, evrakTurleri, yuklenenler, onAc, 
         {evrakTurleri.map(({ tur, etiket }) => {
           const ayniTur = evraklar.filter((evrak) => evrak.tur === tur);
           if (!ayniTur.length) return null;
-          const xml = tur === 'fatura_xml';
           return <Box key={tur}>
             <Typography variant="caption" component="div" sx={{ fontWeight: 700 }}>{etiket}</Typography>
             <Stack direction="row" flexWrap="wrap" gap={0.5}>
@@ -464,9 +468,9 @@ function KalemEvraklari({ id, kalem, evraklar, evrakTurleri, yuklenenler, onAc, 
                 const bekliyor = yuklenenler.includes(evrakAnahtari(kalem._id, evrak._id));
                 const ad = dosyaAdi(evrak);
                 return <Button key={evrak._id} size="small" disabled={bekliyor}
-                  startIcon={bekliyor ? <CircularProgress size={14} /> : (xml ? <DownloadIcon /> : <OpenInNewIcon />)}
+                  startIcon={bekliyor ? <CircularProgress size={14} /> : (pdfMi(evrak) ? <OpenInNewIcon /> : <DownloadIcon />)}
                   sx={{ textTransform: 'none', overflowWrap: 'anywhere' }}
-                  aria-label={`${ad} ${xml ? 'indir' : 'aç'}`} onClick={() => onAc(kalem, evrak)}>
+                  aria-label={`${ad} ${pdfMi(evrak) ? 'aç' : 'indir'}`} onClick={() => onAc(kalem, evrak)}>
                   {ad}
                 </Button>;
               })}

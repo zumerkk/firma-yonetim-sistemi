@@ -213,3 +213,13 @@ test('SVG ve HTML görüntülenmez; genel MIME kayıtlı PDF türünü kaybettir
   expect(onizlemeTuru({ ad: 'proje.docx' })).toBe('docx');
   expect(onizlemeTuru({ ad: 'proje.docx' }, new Blob(['html'], { type: 'text/html' }))).toBe('');
 });
+
+test.each([['Ek.RAR', 'application/vnd.rar'], ['Plan.zip', 'application/pdf']])('arşiv önizlenmez, kullanıcının isteğiyle özgün adıyla indirilir (%s)', async (ad, mimeType) => {
+  const dosya = { ad, mimeType, yukle: jest.fn(async () => new Blob(['test'])) };
+  render(<DosyaOnizlemeDialog dosya={dosya} onClose={() => {}} />);
+  expect(await screen.findByText(/Arşivi açmak için/)).toBeInTheDocument();
+  expect(dosya.yukle).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'İndir' }));
+  await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
+  expect(anchorClick.mock.instances[0].download).toBe(ad);
+});

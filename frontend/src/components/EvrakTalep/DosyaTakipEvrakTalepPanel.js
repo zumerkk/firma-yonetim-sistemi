@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, CircularProgress,
   Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, TextField, Typography
@@ -372,7 +373,7 @@ export default function DosyaTakipEvrakTalepPanel({ dosyaTakipId, firma, onMesaj
             <Stack direction="row" spacing={1} sx={{ width: '7cm', maxWidth: '100%' }}>
               <Button component="label" variant="outlined" startIcon={<AttachFileIcon />} disabled={kilitli} sx={{ width: '2cm', minWidth: 0, fontSize: 11 }}>
                 Dosya Ekle
-                <input hidden type="file" multiple aria-label="Talep eki seç" disabled={kilitli} onChange={(event) => { const secilenler = Array.from(event.target.files || []); setEkDosyalar((onceki) => [...onceki, ...secilenler]); event.target.value = ''; }} />
+                <input hidden type="file" accept={EVRAK_ACCEPT} multiple aria-label="Talep eki seç" disabled={kilitli} onChange={(event) => { const secilenler = Array.from(event.target.files || []); setEkDosyalar((onceki) => [...onceki, ...secilenler]); event.target.value = ''; }} />
               </Button>
               <TextField size="small" label="Ek açıklaması" value={ekAciklama} disabled={kilitli} sx={{ flex: 1, minWidth: 0 }} inputProps={{ maxLength: 500 }} onChange={(e) => setEkAciklama(e.target.value)} />
             </Stack>

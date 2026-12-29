@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const MachineProcess = require('../../models/MachineProcess');
 const { EVRAK_ALANLARI, EVRAK_BOYUTU, EVRAK_SAYISI, zorunluEvraklariDogrula } = require('../../constants/faturaEvrak');
 const { dosyaAdiDuzelt } = require('../../utils/dosyaAdiKodlama');
+const { arsivMime } = require('../../utils/arsivDosyasi');
 const mps = require('./machineProcessService');
 const resolver = require('./certificateResolver');
 const faturaEvrakDeposu = require('./faturaEvrakDeposu');
@@ -43,19 +44,25 @@ function faturaEvrakDosyasi(dosya, ayarlar) {
     .replace(/[\u0000-\u001f\u007f]/g, '').trim();
   const uzanti = path.extname(ad);
   const { buffer } = dosya;
-  const mime = String(dosya.mimetype || '').toLowerCase();
-  const pdf = ayarlar.uzanti === '.pdf';
-  const mimeUygun = mime === ayarlar.mimeType || mime === 'application/octet-stream'
-    || (!pdf && (mime === 'text/xml' || /^application\/[a-z0-9.+-]+\+xml$/.test(mime)));
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > EVRAK_BOYUTU) {
     throw hata('Fatura eki boş olamaz ve 10 MB sınırını aşamaz.', 'FATURA_EVRAK_BOYUTU', 400);
   }
-  const imzaUygun = pdf ? /^%PDF-[12]\.\d/.test(buffer.subarray(0, 8).toString('ascii')) : xmlBaslangici(buffer);
-  if (uzanti.toLowerCase() !== ayarlar.uzanti || !mimeUygun || !imzaUygun) {
-    throw hata(`Geçerli bir ${pdf ? 'PDF' : 'XML'} dosyası seçin${ad ? ` (${ad})` : ''}.`, 'FATURA_EVRAK_TURU', 400);
+  let mimeType = ayarlar.mimeType;
+  if (ayarlar.tur === 'arsiv') {
+    mimeType = arsivMime(ad, buffer);
+    if (!mimeType) throw hata('Geçerli bir ZIP veya RAR dosyası seçin.', 'FATURA_EVRAK_TURU', 400);
+  } else {
+    const mime = String(dosya.mimetype || '').toLowerCase();
+    const pdf = ayarlar.uzanti === '.pdf';
+    const mimeUygun = mime === mimeType || mime === 'application/octet-stream'
+      || (!pdf && (mime === 'text/xml' || /^application\/[a-z0-9.+-]+\+xml$/.test(mime)));
+    const imzaUygun = pdf ? /^%PDF-[12]\.\d/.test(buffer.subarray(0, 8).toString('ascii')) : xmlBaslangici(buffer);
+    if (uzanti.toLowerCase() !== ayarlar.uzanti || !mimeUygun || !imzaUygun) {
+      throw hata(`Geçerli bir ${pdf ? 'PDF' : 'XML'} dosyası seçin${ad ? ` (${ad})` : ''}.`, 'FATURA_EVRAK_TURU', 400);
+    }
   }
   return {
-    _id: new mongoose.Types.ObjectId(), tur: ayarlar.tur, mimeType: ayarlar.mimeType,
+    _id: new mongoose.Types.ObjectId(), tur: ayarlar.tur, mimeType,
     dosyaAdi: `${ad.slice(0, -uzanti.length).slice(0, 180 - uzanti.length)}${uzanti}`,
     fileSize: buffer.length, yuklemeTarihi: new Date(), buffer
   };

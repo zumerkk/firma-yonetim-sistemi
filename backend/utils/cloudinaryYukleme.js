@@ -13,6 +13,7 @@ const path = require('path');
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const parcaliDosya = require('./parcaliDosya');
+const { arsivMi } = require('./arsivDosyasi');
 
 const IZINLI_UZANTILAR = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt', '.zip', '.rar', '.ppt', '.pptx'];
 
@@ -51,7 +52,7 @@ function tekDosyaYukleyici(klasor, alan = 'dosya') {
         fileFilter: (req, file, cb) => {
             const ext = (path.extname(file.originalname || '') || '').toLowerCase();
             if (IZINLI_UZANTILAR.includes(ext)) return cb(null, true);
-            cb(new Error(`Bu dosya türü desteklenmiyor (${ext || 'bilinmiyor'}). İzin verilenler: PDF, Word, Excel, resim, txt, zip.`));
+            cb(new Error(`Bu dosya türü desteklenmiyor (${ext || 'bilinmiyor'}). İzin verilenler: ${IZINLI_UZANTILAR.join(', ')}.`));
         }
     });
 
@@ -116,7 +117,7 @@ function dosyaGonder(res, dosya, icerik, indir) {
     res.setHeader('Content-Type', dosya.dosyaTipi || icerik.tip || 'application/octet-stream');
     res.setHeader('Content-Length', icerik.buf.length);
     const ad = encodeURIComponent(dosya.dosyaAdi || 'dosya');
-    res.setHeader('Content-Disposition', `${indir ? 'attachment' : 'inline'}; filename*=UTF-8''${ad}`);
+    res.setHeader('Content-Disposition', `${indir || arsivMi(dosya.dosyaAdi) ? 'attachment' : 'inline'}; filename*=UTF-8''${ad}`);
     res.send(icerik.buf);
 }
 

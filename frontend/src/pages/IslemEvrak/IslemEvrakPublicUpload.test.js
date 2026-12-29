@@ -244,3 +244,17 @@ test('sayfadan çıkınca işlem kilidi bırakılır ve geç gelen bilgi üst bi
   await act(async () => { bitir(bilgi); });
   expect(onBilgi).not.toHaveBeenCalled();
 });
+
+test('müşteri bağlantısında ZIP ve RAR birlikte ve özgün adlarıyla ilgili evraka yüklenir', async () => {
+  svc.publicYukle.mockResolvedValue({ message: 'Arşivler yüklendi.' });
+  ac({ bilgiNotu: true });
+  const input = await screen.findByLabelText('İmza Sirküleri yükle');
+  expect(input.accept).toContain('.zip');
+  expect(input.accept).toContain('.rar');
+  const ekler = [new File(['x'], 'İmzalar.RAR', { type: 'application/rar' }), new File(['y'], 'ekler.zip')];
+  fireEvent.change(input, { target: { files: ekler } });
+  await screen.findByText('Arşivler yüklendi.');
+  const [, form] = svc.publicYukle.mock.calls[0];
+  expect(form.get('istenenEvrakId')).toBe('b');
+  expect(form.getAll('dosyalar').map(f => f.name)).toEqual(['İmzalar.RAR', 'ekler.zip']);
+});

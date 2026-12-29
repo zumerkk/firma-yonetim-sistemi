@@ -275,7 +275,7 @@ exports.getCertificateView = wrap(async (req, res) => {
   const { tesvikModel, tesvikId } = req.params;
   const Model = getModel(tesvikModel);
   const belge = mongoose.isObjectIdOrHexString(tesvikId) && await Model.findOne({ _id: tesvikId, aktif: true })
-    .select('yatirimciUnvan firmaBilgileri.unvan firma belgeNo kunyeBilgileri yatirimBilgileri belgeYonetimi istihdam maliHesaplamalar makineListeleri.yerli makineListeleri.ithal urunler ozelSartlar destekUnsurlari')
+    .select('yatirimciUnvan firmaBilgileri.unvan firma belgeNo kunyeBilgileri yatirimBilgileri belgeYonetimi istihdam maliHesaplamalar makineListeleri.yerli makineListeleri.ithal urunler ozelSartlar destekUnsurlari updatedAt revizyonlar.revizyonTarihi')
     .populate('firma', 'tamUnvan yabanciSermayeli').lean();
   if (!belge) throw Object.assign(new Error('Teşvik belgesi bulunamadı.'), { code: 'CERT_NOT_FOUND' });
   const { belgeGorunumu, etiketleriCoz } = require('../services/musteriPortal/portalService');
@@ -484,7 +484,7 @@ exports.faturaEvrakiIndir = wrap(async (req, res) => {
 
   res.attachment(evrak.dosyaAdi);
   res.set({
-    'Content-Type': evrak.tur === 'fatura_xml' ? 'application/xml' : 'application/pdf',
+    'Content-Type': evrak.mimeType || (evrak.tur === 'fatura_xml' ? 'application/xml' : 'application/pdf'),
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff'
   });

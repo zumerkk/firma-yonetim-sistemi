@@ -5,6 +5,8 @@
 
 const multer = require('multer');
 const path = require('path');
+const arsivDogrulamaliDepo = require('./arsivDogrulama');
+const { arsivMi } = require('../utils/arsivDosyasi');
 
 // TXT/ZIP/RAR/7Z (23.10.2026) — müşteri: "bu desteklenen dosya türlerine .txt, .zip, .rar gibi şeyleri de
 // ekleyebilir miyiz?" Belge Takip yükleme listesinde zaten vardı (utils/cloudinaryYukleme IZINLI_UZANTILAR).
@@ -19,8 +21,7 @@ const ALLOWED_MIME = new Set([
   'application/msword', // doc
   'application/xml', 'text/xml', // xml (e-fatura XML)
   'text/plain', // txt
-  'application/zip', 'application/x-zip-compressed', 'multipart/x-zip', // zip
-  'application/vnd.rar', 'application/x-rar-compressed', 'application/x-rar', // rar
+  'application/zip', 'application/x-zip-compressed', 'multipart/x-zip', // bazı tarayıcılarda xlsx/docx
   'application/x-7z-compressed', // 7z
   'application/octet-stream', // bazı tarayıcılar xlsx/docx/xml/rar'ı böyle gönderir → uzantı ile doğrulanır
   '' // tarayıcı türünü bilmediği dosyada (çoğunlukla .rar) boş gönderir → yine uzantı belirleyici
@@ -34,7 +35,8 @@ function maxBytes() {
 function fileFilter(req, file, cb) {
   const ext = path.extname(file.originalname || '').toLowerCase();
   const extOk = ALLOWED_EXT.includes(ext);
-  const mimeOk = ALLOWED_MIME.has(file.mimetype);
+  // ZIP/RAR türünü tarayıcının MIME etiketinden bağımsız olarak depo doğrular.
+  const mimeOk = arsivMi(file.originalname) || ALLOWED_MIME.has(file.mimetype);
   if (extOk && mimeOk) return cb(null, true);
   const err = new Error(`Desteklenmeyen dosya türü. İzinli: ${ALLOWED_EXT.join(', ')}`);
   err.code = 'UNSUPPORTED_FILE_TYPE';
@@ -44,14 +46,14 @@ function fileFilter(req, file, cb) {
 const MAX_FILES = Number(process.env.MAX_UPLOAD_FILES) || 10;
 
 const uploadMemory = multer({
-  storage: multer.memoryStorage(),
+  storage: arsivDogrulamaliDepo(multer.memoryStorage()),
   limits: { fileSize: maxBytes(), files: 1 },
   fileFilter
 });
 
 // Çoklu dosya için ayrı instance (ör. XML + PDF aynı anda)
 const uploadMemoryMulti = multer({
-  storage: multer.memoryStorage(),
+  storage: arsivDogrulamaliDepo(multer.memoryStorage()),
   limits: { fileSize: maxBytes(), files: MAX_FILES },
   fileFilter
 });

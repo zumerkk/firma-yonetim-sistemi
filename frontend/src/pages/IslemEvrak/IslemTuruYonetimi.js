@@ -9,6 +9,7 @@
 //   • varyant yoksa türün kendi listesi/metni kullanılır (IslemTuru.varyantCoz mantığı)
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { EVRAK_ACCEPT } from '../../utils/yuklemeTurleri';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Paper, Typography, Stack, Button, TextField, Chip, IconButton, Tooltip,
@@ -175,7 +176,7 @@ const EvrakListesiEditoru = ({
                 color={ornekDosyalari(e).length ? 'success' : 'primary'}
                 startIcon={<AttachFileIcon sx={{ fontSize: 16 }} />}>
                 {ornekDosyalari(e).length ? `Örnek (${ornekDosyalari(e).length}) +` : 'Örnek'}
-                <input type="file" hidden multiple aria-label={`${e.ad || 'Yeni evrak'} örnek ekle`}
+                <input type="file" accept={EVRAK_ACCEPT} hidden multiple aria-label={`${e.ad || 'Yeni evrak'} örnek ekle`}
                   onChange={async (ev) => {
                     const files = Array.from(ev.target.files || []);
                     ev.target.value = '';

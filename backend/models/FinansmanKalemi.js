@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 
 const planSchema = new mongoose.Schema({
   dosyaAdi: { type: String, required: true, maxlength: 180 },
-  mimeType: { type: String, enum: ['application/pdf', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], required: true },
+  mimeType: { type: String, enum: ['application/pdf', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip', 'application/vnd.rar'], required: true },
   fileSize: { type: Number, required: true, min: 1, max: 10 * 1024 * 1024 },
   yuklemeTarihi: { type: Date, default: Date.now },
   depo: { type: mongoose.Schema.Types.Mixed, required: true, select: false },

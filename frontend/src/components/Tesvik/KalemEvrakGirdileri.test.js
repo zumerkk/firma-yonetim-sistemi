@@ -56,9 +56,24 @@ test('finansal kiralama yalnız yerli XML zorunluluğunu kaldırır ve onay kald
   expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'true');
   fireEvent.click(kutu);
   expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'false');
-  expect(screen.getByText('İsteğe bağlı')).toBeInTheDocument();
+  expect(screen.getAllByText('İsteğe bağlı')).toHaveLength(2);
   expect(screen.getByLabelText('Fatura PDF')).toHaveAttribute('aria-required', 'true');
   expect(screen.getByLabelText('Yevmiye Kayıt PDF')).toHaveAttribute('aria-required', 'true');
   fireEvent.click(kutu);
   expect(screen.getByLabelText('Fatura XML')).toHaveAttribute('aria-required', 'true');
+});
+
+test.each([true, false])('ZIP/RAR ekleri isteğe bağlıdır ve zorunlu evrakların yerini tutmaz (ithal=%s)', ithal => {
+  const onChange = jest.fn();
+  render(<KalemEvrakGirdileri ithal={ithal} onChange={onChange} />);
+  const girdi = screen.getByLabelText('Ek arşiv (ZIP/RAR)');
+  expect(girdi).toHaveAttribute('aria-required', 'false');
+  expect(girdi).toHaveAttribute('accept', '.zip,.rar');
+  fireEvent.change(girdi, { target: { files: [new File(['x'], 'teklif.zip.exe')] } });
+  expect(onChange).not.toHaveBeenCalled();
+  const arsiv = [new File(['x'], 'Ek.ZIP'), new File(['x'], 'faturalar.Rar', { type: 'application/x-rar-compressed' })];
+  fireEvent.change(girdi, { target: { files: arsiv } });
+  expect(onChange).toHaveBeenCalledWith({ arsiv });
+  expect(eksikEvrakMesaji({ ithal, dosyalar: { arsiv } })).toBe(eksikEvrakMesaji({ ithal }));
+  expect(evrakliFormData({}, { arsiv }).getAll('arsiv').map(f => f.name)).toEqual(['Ek.ZIP', 'faturalar.Rar']);
 });

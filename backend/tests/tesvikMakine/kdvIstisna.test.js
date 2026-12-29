@@ -142,6 +142,23 @@ test('hatalı tarih, tür, içerik, eksik ve çok sayıda dosya depoya ulaşmada
   expect(yaz).not.toHaveBeenCalled();
 });
 
+test('KDV yazısındaki ZIP ve RAR indirilebilir, bilgilendirme yalnızca PDF kabul eder', async () => {
+  const url = await firmaAdresi();
+  const rar = Buffer.from('526172211a0700cf907300000d00000000000000c43d7b00400700', 'hex');
+  const zip = Buffer.from('504b0506' + '00'.repeat(18), 'hex');
+  await bilgi().attach('dosya', rar, 'bilgi.rar').expect(400);
+  await yukle().attach('dosyalar', pdf, 'sahte.zip').expect(400);
+  await request(app).post(url + '/yazi').field('kategori', 'bildirim').field('tarih', '2026-12-29')
+    .attach('dosyalar', zip, { filename: 'ek.zip', contentType: 'application/x-zip' })
+    .attach('dosyalar', rar, { filename: 'ek.RAR', contentType: 'application/rar' }).expect(201);
+  const dosyalar = (await oku()).body.data.yazilar[0].dosyalar;
+  expect(dosyalar.map(d => d.mimeType)).toEqual(['application/zip', 'application/vnd.rar']);
+  for (const ek of dosyalar) {
+    await request(app).get(url + '/dosya/' + ek._id).expect(200)
+      .expect('Content-Type', ek.mimeType).expect('Content-Disposition', /^attachment/);
+  }
+});
+
 test('ikinci ek yüklenemezse ilki geri alınır, yarım kayıt oluşmaz', async () => {
   const sil = jest.spyOn(depo, 'sil');
   const kaydet = depo.kaydet;

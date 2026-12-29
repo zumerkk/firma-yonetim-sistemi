@@ -245,7 +245,7 @@ test('geçersiz dosya ve silinen seçili plan kayıt oluşturmaz', async () => {
   render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir />);
   await yeniForm();
   fireEvent.change(screen.getByLabelText(/İtfa Planı/), { target: { files: [new File(['html'], 'plan.html')] } });
-  expect(screen.getByRole('alert')).toHaveTextContent('PDF veya Excel dosyası seçin');
+  expect(screen.getByRole('alert')).toHaveTextContent('PDF, Excel, ZIP veya RAR dosyası seçin');
   dosyalariSec();
   for (const ad of ['plan.pdf', 'taksitler.xlsx']) fireEvent.keyUp(screen.getByRole('button', { name: ad }), { key: 'Delete' });
   fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
@@ -261,4 +261,16 @@ test('yüklenirken ayrılmak isteği iptal eder ve geç gelen eski listeyi yans�
   const signal = svc.finansmanlariGetir.mock.calls[0][2].signal;
   unmount(); expect(signal.aborted).toBe(true);
   await act(async () => { coz(liste([ilk])); });
+});
+
+test('itfa planı arşivleri farklı tarayıcı türleriyle yüklenebilir', async () => {
+  svc.finansmanlariGetir.mockResolvedValue(liste());
+  svc.finansmanEkle.mockResolvedValue(ilk);
+  render(<FinansmanTakip tesvikModel="Tesvik" tesvikId="belge-1" duzenlenebilir />);
+  await yeniForm();
+  const dosyalar = [new File(['x'], 'plan.RAR'), new File(['x'], 'ek.zip', { type: 'application/x-zip' })];
+  fireEvent.change(screen.getByLabelText(/İtfa Planı/), { target: { files: dosyalar } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(svc.finansmanEkle.mock.calls[0][2].getAll('itfaPlani')).toEqual(dosyalar);
 });

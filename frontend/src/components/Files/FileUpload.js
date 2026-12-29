@@ -28,6 +28,7 @@ import {
 } from '@mui/icons-material';
 import { useDropzone } from 'react-dropzone';
 import api from '../../utils/axios';
+import { ARSIV_ACCEPT, ARSIV_TURLERI, uzantiUygun } from '../../utils/yuklemeTurleri';
 import usePanoDosyaYapistir from '../../hooks/usePanoDosyaYapistir';
 
 const FileUpload = ({ open, onClose, onUploadComplete, currentPath = '' }) => {
@@ -56,7 +57,7 @@ const FileUpload = ({ open, onClose, onUploadComplete, currentPath = '' }) => {
 
     const maxSize = 10 * 1024 * 1024; // 10MB
 
-    if (!allowedTypes.includes(file.type)) {
+    if (!allowedTypes.includes(file.type) && !uzantiUygun(file.name, ARSIV_ACCEPT)) {
       return { valid: false, error: 'Desteklenmeyen dosya türü' };
     }
 
@@ -99,6 +100,7 @@ const FileUpload = ({ open, onClose, onUploadComplete, currentPath = '' }) => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     accept: {
+      ...ARSIV_TURLERI,
       'application/pdf': ['.pdf'],
       'application/msword': ['.doc'],
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
@@ -283,7 +285,7 @@ const FileUpload = ({ open, onClose, onUploadComplete, currentPath = '' }) => {
             transition: 'all 0.2s'
           }}
         >
-          <input {...getInputProps()} disabled={uploading} />
+          <input {...getInputProps()} aria-label="Yüklenecek dosyaları seçin" disabled={uploading} />
           <UploadIcon sx={{ fontSize: 48, color: 'text.secondary', mb: 1 }} />
           <Typography variant="h6" color="text.secondary">
             {isDragActive
@@ -292,7 +294,7 @@ const FileUpload = ({ open, onClose, onUploadComplete, currentPath = '' }) => {
             }
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            PDF, DOC, XLS, PPT, resim dosyaları desteklenir (Max 10MB)
+            PDF, Word, Excel, PowerPoint, resim, TXT, CSV, ZIP ve RAR yükleyebilirsiniz. Dosya başına en fazla 10 MB.
           </Typography>
         </Box>
 

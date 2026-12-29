@@ -128,6 +128,21 @@ test.each(['Tesvik', 'YeniTesvik'])('%s: yerli orijinal 6 ve 8 sırası, tüm ka
   expect(wb.getWorksheet('Evraklar').rowCount).toBe(10);
 });
 
+test('ithal listede arşiv eki PDF ile birleştirilmeden özgün içeriğiyle dışa aktarılır', async () => {
+  const icerik = new AdmZip();
+  icerik.addFile('belge.txt', Buffer.from('Belge'));
+  const orijinal = icerik.toBuffer();
+  await proc('Tesvik', 1, 'import', [kalem('B-1', [
+    ek('beyanname_pdf', await pdf(100)),
+    { ...ek('arsiv', orijinal, 'ekler.zip'), mimeType: 'application/zip' },
+    { ...ek('arsiv', orijinal, 'ş'.repeat(160) + '.ZIP'), mimeType: 'application/zip' }
+  ])]);
+  const zip = new AdmZip((await indir('import').expect(200)).body);
+  expect(zip.readFile('000102576169/001_arsiv_002_ekler.zip')).toEqual(orijinal);
+  expect(zip.readFile('000102576169/001_arsiv_003_' + 'ş'.repeat(110) + '.zip')).toEqual(orijinal);
+  expect((await PDFDocument.load(zip.readFile('000102576169/B-1.pdf'))).getPageCount()).toBe(1);
+});
+
 test.each(['Tesvik', 'YeniTesvik'])('%s: ithal PDF her beyanname numarasıyla adlandırılır, aynı numaranın çoklu kalemleri sıralı birleşir', async (model) => {
   await proc(model, 2, 'import', [
     kalem('B-2-1', [ek('yevmiye_pdf', await pdf(301)), ek('beyanname_pdf', await pdf(101)), ek('yurtdisi_fatura_pdf', await pdf(201)), ek('beyanname_pdf', await pdf(102))]),

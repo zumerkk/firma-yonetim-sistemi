@@ -1,4 +1,5 @@
 const express = require('express');
+const AdmZip = require('adm-zip');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');
@@ -199,18 +200,28 @@ test.each([
   const kalemId = kalem.body.data.yeniKalemId;
   const ilkEkler = kalem.body.data.kalemler.find((k) => k._id === kalemId).evraklar;
   expect(kalem.body.data).toMatchObject({ faturaTutarToplamlari: { TRY: 123 }, faturaToplami: 123 });
+  const zip = new AdmZip();
+  zip.addFile('fatura.pdf', icerik);
+  const arsivler = { 'ekler.ZIP': zip.toBuffer(), 'fis.rar': Buffer.from('526172211a0700cf907300000d00000000000000c43d7b00400700', 'hex') };
   try {
+    const hatali = (alan, ad, buf) => request(app).post(`${musteriYolu}/fatura-kalemi/${kalemId}/evrak`)
+      .field('rowId', rowId).attach(alan, buf, ad).expect(400);
+    await hatali('arsiv', 'yanlis.rar', arsivler['ekler.ZIP']);
+    await hatali(pdfAlan, 'evrak.zip', arsivler['ekler.ZIP']);
     const yukleme = await request(app).post(`${musteriYolu}/fatura-kalemi/${kalemId}/evrak`)
       .field('rowId', rowId).field('istekId', 'sentetik-yukleme-1')
       .attach(pdfAlan, icerik, { filename: 'ek-1.pdf', contentType: 'application/pdf' })
       .attach(pdfAlan, icerik, { filename: 'ek-2.pdf', contentType: 'application/pdf' })
       .attach(ucuncuAlan, ithalMi ? icerik : xml, { filename: ucuncuAd, contentType: ithalMi ? 'application/pdf' : 'application/xml' })
       .attach('yevmiyePdf', icerik, { filename: 'yevmiye.pdf', contentType: 'application/pdf' })
+      .attach('arsiv', arsivler['ekler.ZIP'], { filename: 'ekler.ZIP', contentType: 'application/x-zip' })
+      .attach('arsiv', arsivler['fis.rar'], { filename: 'fis.rar', contentType: 'application/rar' })
       .expect(200);
     const ekler = yukleme.body.data.kalemler.find((k) => k._id === kalemId).evraklar;
     expect(ekler.map((e) => e.dosyaAdi)).toEqual([
-      ...ilkEkler.map((e) => e.dosyaAdi), 'ek-1.pdf', 'ek-2.pdf', ucuncuAd, 'yevmiye.pdf'
+      ...ilkEkler.map((e) => e.dosyaAdi), 'ek-1.pdf', 'ek-2.pdf', ucuncuAd, 'yevmiye.pdf', 'ekler.ZIP', 'fis.rar'
     ]);
+    expect(ekler.slice(-2).map(e => [e.tur, e.mimeType])).toEqual([['arsiv', 'application/zip'], ['arsiv', 'application/vnd.rar']]);
     const surec = await MachineProcess.findOne({ tesvikId: belgeId, rowId });
     for (const ek of ekler) {
       const yanit = await request(app).get(evrakYolu(surec, kalemId, ek._id)).auth(token, { type: 'bearer' })
@@ -220,7 +231,7 @@ test.each([
           res.on('end', () => done(null, Buffer.concat(parcalar)));
         }).expect(200);
       expect(yanit.headers['content-type']).toBe(ek.mimeType);
-      expect(yanit.body).toEqual(ek.tur === 'fatura_xml' ? xml : icerik);
+      expect(yanit.body).toEqual(arsivler[ek.dosyaAdi] || (ek.tur === 'fatura_xml' ? xml : icerik));
     }
   } finally {
     const surec = await MachineProcess.findOne({ tesvikId: belgeId, rowId }).select('+faturalar.evraklar.depo');

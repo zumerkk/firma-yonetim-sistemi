@@ -79,6 +79,23 @@ test('PDF/XLS/XLSX gerçek baytları saklanır; yanlış imza/tür, boyut ve faz
   }
 });
 
+test('firma itfa planı olarak ZIP ve RAR yükleyebilir, yanlış arşiv imzası reddedilir', async () => {
+  const arsiv = new AdmZip();
+  arsiv.addFile('plan.pdf', pdf);
+  const ekler = [
+    { bytes: arsiv.toBuffer(), name: 'plan.ZIP', mime: 'application/x-zip' },
+    { bytes: Buffer.from('526172211a070100', 'hex'), name: 'plan.rar', mime: 'application/rar' }
+  ];
+  const url = firmaUrl(token);
+  const { body } = await ekle(url, { giren: 'Firma' }, ekler, null).expect(200);
+  expect(body.data.evraklar.map(e => e.mimeType)).toEqual(['application/zip', 'application/vnd.rar']);
+  const ek = body.data.evraklar[1];
+  await request(app).get(`${url}/${body.data._id}/evrak/${ek._id}`).expect(200)
+    .expect('Content-Type', 'application/vnd.rar').expect('Content-Disposition', /attachment/);
+  await ekle(url, { giren: 'Firma' }, [{ ...ekler[0], bytes: pdf }], null).expect(400);
+  expect(storage.size).toBe(2);
+});
+
 test('istek tekrarları çift kayıt/dosya oluşturmaz; kısmi düzenleme önceki alanları ve planı korur', async () => {
   const girdi = { istekId: 'finance-idempotent-fixture' }; const a = (await ekle(staffUrl(), girdi).expect(201)).body.data;
   expect((await ekle(staffUrl(), girdi).expect(201)).body.data._id).toBe(a._id); expect(storage.size).toBe(1);

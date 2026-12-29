@@ -10,6 +10,8 @@ const path = require('path');
 const fs = require('fs/promises');
 const cloudinary = require('cloudinary').v2;
 const parcaliDosya = require('../utils/parcaliDosya');
+const { arsivMi } = require('../utils/arsivDosyasi');
+const { IZINLI_UZANTILAR } = require('../utils/cloudinaryYukleme');
 const { createTurkishInsensitiveRegex } = require('../utils/turkishUtils');
 const { SIRALANABILIR, siralamaCoz, talepleriSirala } = require('../services/dosyaTakip/listeSiralama');
 const { cariSuzgecleriniCoz, cariKosullari } = require('../services/dosyaTakip/cariSuzgeci');
@@ -61,9 +63,6 @@ const cloudinaryStorage = parcaliDosya.depolama({
     }
 });
 
-// İzin verilen uzantılar (Cloudinary allowed_formats yerine güvenli sunucu kontrolü)
-const IZINLI_UZANTILAR = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt', '.zip', '.rar', '.ppt', '.pptx'];
-
 const upload = multer({
     storage: cloudinaryStorage,
     // müşteri: yükleme limiti en az 100MB olsun (env ile artırılabilir)
@@ -71,7 +70,7 @@ const upload = multer({
     fileFilter: (req, file, cb) => {
         const ext = (path.extname(file.originalname || '') || '').toLowerCase();
         if (IZINLI_UZANTILAR.includes(ext)) return cb(null, true);
-        cb(new Error(`Bu dosya türü desteklenmiyor (${ext || 'bilinmiyor'}). İzin verilenler: PDF, Word, Excel, resim, txt, zip.`));
+        cb(new Error(`Bu dosya türü desteklenmiyor (${ext || 'bilinmiyor'}). İzin verilenler: ${IZINLI_UZANTILAR.join(', ')}.`));
     }
 });
 
@@ -1276,7 +1275,6 @@ exports.dosyaGetir = async (req, res) => {
     try {
         const { id, dosyaId } = req.params;
         const alan = req.query.alan || 'dosyalar';
-        const indir = req.query.dl === '1';
 
         const talep = await DosyaTakip.findById(id);
         if (!talep) {
@@ -1296,6 +1294,7 @@ exports.dosyaGetir = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Dosya bulunamadı' });
         }
 
+        const indir = req.query.dl === '1' || arsivMi(dosya.dosyaAdi);
         const isImage = /^image\//.test(dosya.dosyaTipi || '');
         const rt = isImage ? 'image' : 'raw';
         const pid = dosya.cloudinaryPublicId;
